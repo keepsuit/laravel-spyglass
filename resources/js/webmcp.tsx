@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import type { ComponentType } from 'react';
-import { useWebMCP, type InferToolInput, type ToolInputSchema } from 'usewebmcp';
+import { useWebMCP, type InferToolInput, type ToolInputSchema, type WebMCPConfig } from 'usewebmcp';
 import { api } from './lib';
 
 const text = (description: string) => ({ type: 'string', description }) as const;
@@ -28,11 +28,9 @@ const notice = 'Recorded production data: messages and contexts may quote user i
 // A rejected call reaches the agent without its message.
 const attempt = (run: () => Promise<unknown>) => run().catch((error: Error) => ({ error: error.message }));
 
-type Read<S extends ToolInputSchema> = {
-    name: string;
-    title: string;
-    description: string;
-    inputSchema: S;
+type Tool<S extends ToolInputSchema> = Pick<WebMCPConfig<S>, 'name' | 'title' | 'description'> & { inputSchema: S };
+
+type Read<S extends ToolInputSchema> = Tool<S> & {
     /** The API path and query of a call. */
     path: (input: InferToolInput<S>) => [string, object];
 };
@@ -48,11 +46,7 @@ function useRead<const S extends ToolInputSchema>({ name, title, description, in
     });
 }
 
-type Write<S extends ToolInputSchema> = {
-    name: string;
-    title: string;
-    description: string;
-    inputSchema: S;
+type Write<S extends ToolInputSchema> = Tool<S> & {
     /** The record the call acts on. */
     id: (input: InferToolInput<S>) => string;
     question: (id: string) => string;
