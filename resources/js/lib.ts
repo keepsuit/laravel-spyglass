@@ -69,6 +69,19 @@ export type GroupWidget = {
 export type Widget = MetricWidget | TableWidget | SeriesWidget | DetailsWidget | GroupWidget;
 export type Page = { title: string; filters: Filter[]; widgets: Widget[] };
 
+/** Labels of the active filters that a widget applying `filters` ignores. */
+export function ignoredFilters(active: Filter[], filters: string[]): string[] {
+    return active.filter((filter) => !filters.includes(filter.key)).map((filter) => filter.label);
+}
+
+/** A filter that only one widget applies, while others ignore it, names that widget: "Scope (failed jobs)". */
+export function filterLabel(filter: Filter, widgets: Widget[]): string {
+    const leaves = widgets.flatMap((widget) => (widget.type === 'group' ? widget.widgets : [widget]));
+    const applying = leaves.filter((widget) => widget.filters.includes(filter.key));
+
+    return applying.length === 1 && leaves.length > 1 ? `${filter.label} (${applying[0].label.replace(/^\p{Lu}(?!\p{Lu})/u, (first) => first.toLowerCase())})` : filter.label;
+}
+
 export class ApiError extends Error {
     constructor(
         public status: number,

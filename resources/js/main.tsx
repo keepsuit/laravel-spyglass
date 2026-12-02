@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { Fragment, StrictMode, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
-import { api, ApiError, href, navigate, setParams, useLocation, type Choice, type Filter, type GroupWidget, type MetricWidget, type Page as PageData, type Widget } from './lib';
+import { api, ApiError, filterLabel, href, ignoredFilters, navigate, setParams, useLocation, type Choice, type Filter, type GroupWidget, type MetricWidget, type Page as PageData, type Widget } from './lib';
 import { Angle, breakable, card, Details, Group, Link, Metrics, NoticeContext, Series, Table, type Notice } from './widgets';
 
 const client = new QueryClient({
@@ -108,7 +108,7 @@ function Page({ path, search, module }: { path: string; search: string; module?:
     }, [gone, notice, module, path]);
     const params = new URLSearchParams(search);
     const active = (page?.filters ?? []).filter((filter) => params.get(filter.key));
-    const ignored = (filters: string[]) => active.filter((filter) => !filters.includes(filter.key)).map((filter) => filter.label);
+    const ignored = (filters: string[]) => ignoredFilters(active, filters);
     const pageParam = params.get('page');
 
     return (
@@ -148,7 +148,7 @@ function Page({ path, search, module }: { path: string; search: string; module?:
                 </p>
             )}
 
-            {page && page.filters.length > 0 && <Filters filters={page.filters} params={params} />}
+            {page && page.filters.length > 0 && <Filters filters={page.filters.map((filter) => ({ ...filter, label: filterLabel(filter, page.widgets) }))} params={params} />}
 
             {query.error && !page ? (
                 <Problem error={query.error} back={module} />
@@ -175,7 +175,7 @@ function renderWidgets(page: PageData, ignored: (filters: string[]) => string[],
     const body = (widget: Exclude<Widget, MetricWidget | GroupWidget>): ReactNode => {
         if (widget.type === 'table') return <Table widget={widget} ignored={ignored(widget.filters)} filtered={filtered} page={pageParam} sort={sort} />;
         if (widget.type === 'series') return <Series widget={widget} ignored={ignored(widget.filters)} />;
-        return <Details widget={widget} />;
+        return <Details widget={widget} ignored={ignored(widget.filters)} />;
     };
 
     for (const widget of page.widgets) {
@@ -267,27 +267,35 @@ function TextFilter({ filter }: { filter: Filter }) {
             {(filter.suggestions?.length ?? 0) > 0 && (
                 <Autocomplete.Portal>
                     <Autocomplete.Positioner sideOffset={4} align="start" className="z-10 outline-none">
-                        <Autocomplete.Popup className="w-[var(--anchor-width)] max-w-[var(--available-width)] rounded-xl border border-line bg-surface p-1 text-ink shadow-lg shadow-ink/10">
+                        {/* As wide as the longest suggestion, between the field's width and the room on screen. */}
+                        <Autocomplete.Popup className="flex max-h-[min(20rem,var(--available-height))] w-max max-w-[var(--available-width)] min-w-[var(--anchor-width)] flex-col rounded-xl border border-line bg-surface p-1 text-ink shadow-lg shadow-ink/10">
                             <Autocomplete.Empty>
-                                <p className="px-3 py-2 text-muted">No known value matches: press Enter to filter by this text.</p>
+                                <p className="max-w-[var(--anchor-width)] px-3 py-2 text-muted">No known value matches: press Enter to filter by this text.</p>
                             </Autocomplete.Empty>
-                            <Autocomplete.List className="max-h-[min(20rem,var(--available-height))] overflow-y-auto">
-                                {(item: Choice) => (
-                                    <Autocomplete.Item
-                                        key={item.value}
-                                        value={item}
-                                        className="flex cursor-default flex-col rounded-lg px-3 py-1.5 outline-none select-none data-highlighted:bg-bg pointer-coarse:py-3"
-                                    >
-                                        <span className="break-words">{item.label}</span>
-                                        {item.label !== item.value && <span className="text-xs text-muted">{item.value}</span>}
-                                    </Autocomplete.Item>
-                                )}
+                            <Autocomplete.List className="min-h-0 overflow-y-auto">
+                                {(item: Choice) => <Suggestion key={item.value} item={item} />}
                             </Autocomplete.List>
                         </Autocomplete.Popup>
                     </Autocomplete.Positioner>
                 </Autocomplete.Portal>
             )}
         </Autocomplete.Root>
+    );
+}
+
+/** The short name and the full value on one line, cut with an ellipsis only when the popup has no more room, the value first. */
+function Suggestion({ item }: { item: Choice }) {
+    const full = item.label === item.value ? item.label : `${item.label} ${item.value}`;
+
+    return (
+        <Autocomplete.Item
+            value={item}
+            title={full}
+            className="flex min-w-0 cursor-default items-baseline gap-2 rounded-lg px-3 py-1.5 whitespace-nowrap outline-none select-none data-highlighted:bg-bg pointer-coarse:py-3"
+        >
+            <span className="min-w-0 truncate">{item.label}</span>
+            {item.label !== item.value && <span className="min-w-0 shrink-[4] truncate text-xs text-muted">{item.value}</span>}
+        </Autocomplete.Item>
     );
 }
 

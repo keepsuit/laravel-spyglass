@@ -103,7 +103,7 @@ class ExceptionsController extends Controller
                 $group['status'] === 'resolved'
                     ? Widget::action('reopen', "Reopen{$everyScope}", "exceptions/{$fingerprint}/reopen")
                     : Widget::action('resolve', "Resolve{$everyScope}", "exceptions/{$fingerprint}/resolve"),
-            ], note: $scope === null ? null : self::SCOPED_NOTE),
+            ], note: $scope === null ? null : self::SCOPED_NOTE, filters: ['scope']),
             $this->sources($this->queries->sources($fingerprint)),
             Widget::table('occurrences', 'Occurrences', [
                 Widget::field('occurred_at', 'Occurred at', 'datetime'),
