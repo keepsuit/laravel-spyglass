@@ -1,11 +1,11 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import { Select } from '@base-ui/react/select';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { Fragment, StrictMode, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, StrictMode, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
 import { api, ApiError, filterLabel, href, ignoredFilters, navigate, setParams, useLocation, type Choice, type Filter, type GroupWidget, type MetricWidget, type Page as PageData, type Widget } from './lib';
-import { registerTools } from './webmcp';
+import { moduleTools } from './webmcp';
 import { Angle, breakable, card, Details, Group, Link, Metrics, NoticeContext, Series, Table, type Notice } from './widgets';
 
 const client = new QueryClient({
@@ -32,10 +32,6 @@ function App() {
     useEffect(() => {
         nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', container: 'nearest' } as ScrollIntoViewOptions);
     }, [current, list.length]);
-
-    const enabled = useMemo(() => modules.data?.modules.map((module) => module.key), [modules.data]);
-
-    useEffect(() => (enabled ? registerTools(enabled, () => client.invalidateQueries()) : undefined), [enabled]);
 
     useEffect(() => {
         if (path === '' && list.length > 0) navigate(href(list[0].key), true);
@@ -69,6 +65,10 @@ function App() {
                     ))}
                 </nav>
             </aside>
+            {list.map((module) => {
+                const Tools = moduleTools[module.key];
+                return Tools && <Tools key={module.key} />;
+            })}
             <main className="min-w-0 px-4 py-5 md:px-10 md:py-8">
                 {modules.error ? (
                     <Problem error={modules.error} />
