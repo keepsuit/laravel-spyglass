@@ -28,7 +28,7 @@ Later: scheduler and queue heartbeats, alerts, on-demand request tracing, and an
 
 ## Stored data
 
-Spyglass never stores job payloads, query bindings or the driver message of query errors, and masks query string values unless allowed by the `query_allowlist` option of the exceptions module. It does store exception messages, the authenticated user id of an occurrence, log messages with their context and the configured Context keys: these can hold personal data, so treat the Spyglass tables like application logs when it comes to retention and access.
+Spyglass never stores job payloads, query bindings or the driver message of query errors (only their SQLSTATE, the driver error code and the SQL with placeholders), and masks query string values unless allowed by the `query_allowlist` option of the exceptions module. It does store exception messages, the authenticated user id of an occurrence, log messages with their context and the configured Context keys: these can hold personal data, so treat the Spyglass tables like application logs when it comes to retention and access.
 
 ## Known limitations
 
@@ -58,6 +58,7 @@ Spyglass never stores job payloads, query bindings or the driver message of quer
 - An exception thrown in the `catch()` callback of a queued closure is located in the closure's file, at a wrong line.
 - Exceptions of queued closures run synchronously (`sync` driver, `dispatchSync()`) are located at the `dispatch()` call, not at the throw.
 - Closures run by `Concurrency::run()` with the `process` driver are not supported: their exceptions are located in `artisan`.
+- A console command stopped by a signal (Ctrl+C, the `SIGTERM` of a Kubernetes pod) loses the entries still in memory, recorded since its last flush. Queue workers are not affected: they flush on `WorkerStopping`. To try Spyglass from tinker, run `php artisan tinker --execute="..."` or leave the session with `exit`.
 
 ## Requirements
 
@@ -110,6 +111,16 @@ Or list it in the stack channels of a customised `config/logging.php`:
 ### Modules
 
 Modules are listed in `spyglass.modules`, keyed by class, in dashboard order. Each one can be turned off with its `SPYGLASS_<MODULE>_ENABLED` variable (for example `SPYGLASS_LOGS_ENABLED=false`). A module missing from a published config file is disabled: after an upgrade that adds a module, copy its entry from the package config to enable it.
+
+### Exceptions
+
+An exception is located, and grouped, at the first frame of application code outside `vendor/`. When an error thrown inside a package is better read in that package (a CMS installed in `vendor/` that the application wraps, for example), list it in the `application_packages` option of the exceptions module, `*` allowed:
+
+```php
+'application_packages' => ['acme/cms', 'acme-modules/*'],
+```
+
+The files of those packages then count as application code. After adding a package, the exceptions thrown inside it form new groups: the old ones receive no more occurrences and are pruned with their retention.
 
 ### Storage and cache
 

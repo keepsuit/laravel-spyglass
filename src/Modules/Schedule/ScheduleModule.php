@@ -247,7 +247,7 @@ class ScheduleModule extends Module
         $artisan = Application::formatCommandString('');
 
         [$type, $label] = match (true) {
-            $job !== null => ['job', preg_match(self::CLASS_NAME, $name) ? class_basename($name) : $name],
+            $job !== null => ['job', $name],
             $task instanceof CallbackEvent => ['closure', $name],
             is_string($task->command) && str_starts_with($task->command, $artisan) => ['command', Str::after($name, Task::normalizeCommand($artisan))],
             default => ['exec', $name],
@@ -255,10 +255,18 @@ class ScheduleModule extends Module
 
         return [
             'key' => sha1(implode("\0", [$name, ...array_column($arguments, 0)])),
-            'label' => Text::clip($label, 240),
+            'label' => Text::clip(self::shortenClasses($label), 240),
             'type' => $type,
             'detail' => $arguments === [] ? null : Text::clip(implode(', ', array_column($arguments, 1)), 255),
         ];
+    }
+
+    /**
+     * Fully qualified class names in `$name` by their short name: `tenants:App\Jobs\Sync` is `tenants:Sync`.
+     */
+    protected static function shortenClasses(string $name): string
+    {
+        return (string) preg_replace_callback('/(?<![\\w\\\\])\\\\?[A-Za-z_]\\w*(?:\\\\[A-Za-z_]\\w*)+(?![\\w\\\\])/', fn (array $class) => class_basename($class[0]), $name);
     }
 
     /**

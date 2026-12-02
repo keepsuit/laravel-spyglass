@@ -82,6 +82,9 @@ return [
             ],
             // Query string keys stored with their value. Every other value is stored as `***`.
             'query_allowlist' => [],
+            // Composer packages whose files count as application code, for the location and the grouping of
+            // exceptions: `*` matches any part of a name (`acme/*`).
+            'application_packages' => [],
         ],
 
         // Records what reaches the `spyglass` log channel: add it to the application's log stack.

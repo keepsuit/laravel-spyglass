@@ -183,11 +183,11 @@ class ExceptionsModule extends Module
     public static function safeMessage(Throwable $e): string
     {
         if ($e instanceof QueryException) {
-            return 'SQLSTATE['.self::sqlState($e)."]: {$e->getSql()}";
+            return 'SQLSTATE['.self::sqlState($e).']'.self::driverCode($e).": {$e->getSql()}";
         }
 
         if ($e instanceof PDOException) {
-            return 'SQLSTATE['.self::sqlState($e).']';
+            return 'SQLSTATE['.self::sqlState($e).']'.self::driverCode($e);
         }
 
         $message = $e->getMessage();
@@ -212,6 +212,16 @@ class ExceptionsModule extends Module
         }
 
         return preg_match('/^SQLSTATE\[(\w+)]/', $e->getMessage(), $match) ? $match[1] : (string) $e->getCode();
+    }
+
+    /**
+     * The driver's error code (e.g. MySQL 1146) tells apart errors that share a SQLSTATE such as HY000.
+     */
+    protected static function driverCode(QueryException|PDOException $e): string
+    {
+        $code = $e->errorInfo[1] ?? null;
+
+        return is_int($code) || (is_string($code) && $code !== '') ? " {$code}" : '';
     }
 
     protected function userId(): ?string
