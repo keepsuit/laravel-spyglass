@@ -12,7 +12,7 @@ class EnsureModuleEnabled
     public function handle(Request $request, Closure $next, string $module): Response
     {
         // At request time, not when routes are registered: cached routes outlive config changes.
-        abort_unless(isset(app(Spyglass::class)->moduleClasses()[$module]), 404);
+        abort_unless(app(Spyglass::class)->enabled($module), 404);
 
         return $next($request);
     }

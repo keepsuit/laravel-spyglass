@@ -68,13 +68,14 @@ class QueueQueries
     /**
      * Failed jobs index, newest first. The payload and the stack trace stay in the failer: see `failedJob()`.
      *
-     * @param  array{connection?: string, queue?: string, job?: string, scope?: string}  $filters
+     * @param  array{uuid?: string, connection?: string, queue?: string, job?: string, scope?: string, from?: CarbonInterface}  $filters
      * @return LengthAwarePaginator<int, object>
      */
     public function failedJobs(array $filters = [], int $perPage = 25, int $page = 1): LengthAwarePaginator
     {
         return $this->spyglass->connection()->table(QueueModule::FAILED_JOBS)
             ->where($this->filters($filters))
+            ->when($filters['from'] ?? null, fn (Builder $query, CarbonInterface $from) => $query->where('failed_at', '>=', Spyglass::utc($from)))
             ->orderByDesc('failed_at')
             ->orderByDesc('id')
             ->paginate($this->clamp($perPage, 100), page: $page);
@@ -150,7 +151,7 @@ class QueueQueries
     {
         return $this->spyglass->connection()->table(QueueModule::AGGREGATES)
             ->where('scope', '')
-            ->where('bucket', '>=', $this->utc($since))
+            ->where('bucket', '>=', Spyglass::utc($since))
             ->distinct()
             ->orderBy('connection')
             ->orderBy('queue')
@@ -224,7 +225,7 @@ class QueueQueries
     {
         $this->spyglass->connection()->table(QueueModule::FAILED_JOBS)
             ->where('uuid', $uuid)
-            ->when($failedBefore, fn (Builder $query, CarbonInterface $before) => $query->where('failed_at', '<=', $this->utc($before)))
+            ->when($failedBefore, fn (Builder $query, CarbonInterface $before) => $query->where('failed_at', '<=', Spyglass::utc($before)))
             ->delete();
     }
 
@@ -238,7 +239,7 @@ class QueueQueries
             ->select($groups)
             ->selectRaw('sum(queued) as queued, sum(processed) as processed, sum(failed) as failed, sum(released) as released, '
                 .'sum(timed_out) as timed_out, sum(duration_sum) as duration_sum, max(duration_max) as duration_max')
-            ->whereBetween('bucket', [$this->utc($from), $this->utc($to)])
+            ->whereBetween('bucket', [Spyglass::utc($from), Spyglass::utc($to)])
             // Unfiltered reads take the total rows: summing scoped rows too would count jobs twice.
             ->where($this->filters($filters + ['scope' => '']))
             ->when($groups !== [], fn (Builder $query) => $query->groupBy($groups));
@@ -262,12 +263,12 @@ class QueueQueries
     }
 
     /**
-     * @param  array{connection?: string, queue?: string, job?: string, scope?: string}  $filters
+     * @param  array{uuid?: string, connection?: string, queue?: string, job?: string, scope?: string}  $filters
      * @return array<string, string>
      */
     protected function filters(array $filters): array
     {
-        return array_intersect_key($filters, array_flip(['connection', 'queue', 'job', 'scope']));
+        return array_intersect_key($filters, array_flip(['uuid', 'connection', 'queue', 'job', 'scope']));
     }
 
     /**
@@ -294,11 +295,6 @@ class QueueQueries
     protected function clamp(int $limit, int $max): int
     {
         return max(1, min($limit, $max));
-    }
-
-    protected function utc(CarbonInterface $time): string
-    {
-        return $time->copy()->utc()->toDateTimeString();
     }
 
     /**

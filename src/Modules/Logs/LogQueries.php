@@ -39,13 +39,14 @@ class LogQueries
     /**
      * Entries, newest first. `log_context` is JSON cut at 4096 characters, so it may not decode.
      *
-     * @param  array{level?: string, scope?: string, from?: CarbonInterface, to?: CarbonInterface}  $filters
+     * @param  array{level?: string, levels?: list<string>, scope?: string, from?: CarbonInterface, to?: CarbonInterface}  $filters
      * @return Paginator<int, object>
      */
     public function entries(array $filters = [], int $perPage = 50, int $page = 1): Paginator
     {
         return $this->entriesTable()
             ->where(array_intersect_key($filters, array_flip(['level', 'scope'])))
+            ->when(isset($filters['levels']), fn (Builder $query) => $query->whereIn('level', $filters['levels'] ?? []))
             // Whole seconds at both ends: `to` takes in the milliseconds of its second.
             ->when($filters['from'] ?? null, fn (Builder $query, CarbonInterface $from) => $query->where('recorded_at', '>=', $from->copy()->utc()->startOfSecond()->format('Y-m-d H:i:s.v')))
             ->when($filters['to'] ?? null, fn (Builder $query, CarbonInterface $to) => $query->where('recorded_at', '<', $to->copy()->utc()->startOfSecond()->addSecond()->format('Y-m-d H:i:s.v')))

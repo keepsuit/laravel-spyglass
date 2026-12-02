@@ -18,7 +18,16 @@ use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Keepsuit\Spyglass\Commands\ExceptionCommand;
+use Keepsuit\Spyglass\Commands\ExceptionsCommand;
+use Keepsuit\Spyglass\Commands\ForgetCommand;
+use Keepsuit\Spyglass\Commands\JobsCommand;
+use Keepsuit\Spyglass\Commands\LogsCommand;
 use Keepsuit\Spyglass\Commands\PruneCommand;
+use Keepsuit\Spyglass\Commands\ResolveCommand;
+use Keepsuit\Spyglass\Commands\RetryCommand;
+use Keepsuit\Spyglass\Commands\ScheduleCommand;
+use Keepsuit\Spyglass\Commands\StatusCommand;
 use Keepsuit\Spyglass\Http\Controllers\DashboardController;
 use Keepsuit\Spyglass\Http\Controllers\ExceptionsController;
 use Keepsuit\Spyglass\Http\Controllers\HealthController;
@@ -48,7 +57,18 @@ class SpyglassServiceProvider extends PackageServiceProvider
             ->name('laravel-spyglass')
             ->hasConfigFile()
             ->hasMigration('create_spyglass_tables')
-            ->hasCommand(PruneCommand::class);
+            ->hasCommands([
+                PruneCommand::class,
+                StatusCommand::class,
+                ExceptionsCommand::class,
+                ExceptionCommand::class,
+                JobsCommand::class,
+                ScheduleCommand::class,
+                LogsCommand::class,
+                ResolveCommand::class,
+                RetryCommand::class,
+                ForgetCommand::class,
+            ]);
     }
 
     public function packageRegistered(): void

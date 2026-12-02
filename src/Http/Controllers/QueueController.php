@@ -24,8 +24,6 @@ class QueueController extends Controller
 
     public const array COUNTERS = ['queued' => 'Dispatched', 'processed' => 'Processed', 'failed' => 'Failed', 'released' => 'Released', 'timed_out' => 'Timed out'];
 
-    protected const string MISSING = 'Already retried or removed.';
-
     public function __construct(Spyglass $spyglass, protected QueueQueries $queries)
     {
         parent::__construct($spyglass);
@@ -145,7 +143,7 @@ class QueueController extends Controller
     {
         $job = $this->queries->failedJob($uuid);
 
-        abort_if($job === null, 404, self::MISSING);
+        abort_if($job === null, 404, Outcome::Missing->message() ?? '');
 
         $job = $this->rows([$job])[0];
 
@@ -189,12 +187,12 @@ class QueueController extends Controller
 
     protected function outcome(Outcome $outcome): JsonResponse
     {
-        [$status, $message] = match ($outcome) {
-            Outcome::Done => [200, null],
-            Outcome::Missing => [404, self::MISSING],
-            Outcome::Failed => [409, 'The command failed.'],
+        $status = match ($outcome) {
+            Outcome::Done => 200,
+            Outcome::Missing => 404,
+            Outcome::Failed => 409,
         };
 
-        return response()->json(['outcome' => $outcome->value, 'message' => $message], $status);
+        return response()->json(['outcome' => $outcome->value, 'message' => $outcome->message()], $status);
     }
 }

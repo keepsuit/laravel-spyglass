@@ -4,7 +4,6 @@ namespace Keepsuit\Spyglass\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Keepsuit\Spyglass\Dashboard\Widget;
-use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Spyglass;
 
@@ -78,17 +77,7 @@ abstract class Controller
      */
     protected function rows(iterable $rows): array
     {
-        $rows = array_map(fn ($row) => (array) $row, is_array($rows) ? array_values($rows) : iterator_to_array($rows, false));
-        $scopes = array_values(array_unique(array_filter(array_column($rows, 'scope'), 'is_string')));
-        $labels = $scopes === [] ? [] : $this->spyglass->scopeLabels($scopes);
-
-        foreach ($rows as &$row) {
-            if (array_key_exists('scope', $row)) {
-                $row['scope_label'] = is_string($row['scope']) ? $labels[$row['scope']] : null;
-            }
-        }
-
-        return $rows;
+        return $this->spyglass->withScopeLabels($rows);
     }
 
     /**
@@ -143,6 +132,6 @@ abstract class Controller
      */
     protected function exceptionLink(?string $class, ?string $fingerprint): ?array
     {
-        return Widget::link($class, $fingerprint === null || ! ExceptionsModule::config('enabled') ? null : "exceptions/{$fingerprint}");
+        return Widget::link($class, $fingerprint === null || ! $this->spyglass->enabled('exceptions') ? null : "exceptions/{$fingerprint}");
     }
 }

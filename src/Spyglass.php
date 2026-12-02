@@ -2,6 +2,7 @@
 
 namespace Keepsuit\Spyglass;
 
+use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
@@ -110,6 +111,27 @@ class Spyglass
         $this->resolveScopeLabelsUsing = $callback;
 
         return $this;
+    }
+
+    /**
+     * Rows as arrays, with the label of their scope as `scope_label`.
+     *
+     * @param  iterable<object|array<string, mixed>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    public function withScopeLabels(iterable $rows): array
+    {
+        $rows = array_map(fn ($row) => (array) $row, is_array($rows) ? array_values($rows) : iterator_to_array($rows, false));
+        $scopes = array_values(array_unique(array_filter(array_column($rows, 'scope'), 'is_string')));
+        $labels = $scopes === [] ? [] : $this->scopeLabels($scopes);
+
+        foreach ($rows as &$row) {
+            if (array_key_exists('scope', $row)) {
+                $row['scope_label'] = is_string($row['scope']) ? $labels[$row['scope']] : null;
+            }
+        }
+
+        return $rows;
     }
 
     /**
@@ -304,6 +326,23 @@ class Spyglass
         }
 
         return $classes;
+    }
+
+    /**
+     * Whether the module with this name is enabled. Read at call time: cached routes and long-running
+     * processes outlive config changes.
+     */
+    public function enabled(string $module): bool
+    {
+        return isset($this->moduleClasses()[$module]);
+    }
+
+    /**
+     * A datetime as stored: UTC, to the second.
+     */
+    public static function utc(CarbonInterface $time): string
+    {
+        return $time->copy()->utc()->toDateTimeString();
     }
 
     /**

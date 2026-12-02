@@ -8,6 +8,7 @@ use Keepsuit\Spyglass\Modules\Logs\LogQueries;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Support\Buckets;
+use Keepsuit\Spyglass\Support\Text;
 
 /**
  * The home page: what needs attention in each enabled module. Health is left out: its checks can take
@@ -38,7 +39,7 @@ class OverviewController extends Controller
             $unresolved = $queries->groups(['status' => 'unresolved'], perPage: self::COUNTED);
             $count = count($unresolved->items());
 
-            $metrics[] = Widget::metric('unresolved_exceptions', 'Unresolved exceptions', $this->count($count, $unresolved->hasMorePages()), link: 'exceptions?status=unresolved', tone: $count > 0 ? 'error' : 'ok');
+            $metrics[] = Widget::metric('unresolved_exceptions', 'Unresolved exceptions', Text::count($count, $unresolved->hasMorePages()), link: 'exceptions?status=unresolved', tone: $count > 0 ? 'error' : 'ok');
             $groups['exceptions'] = Widget::group('exceptions', 'Exceptions', [
                 ExceptionsController::chart($queries->hourly($from = Buckets::start(24, self::HOUR)), $from, 'Recorded in 24h'),
                 Widget::table('unresolved', 'Unresolved', [
@@ -72,9 +73,8 @@ class OverviewController extends Controller
 
         if (isset($modules['schedule'])) {
             $tasks = app(ScheduleQueries::class)->tasks()
-                ->map(ScheduleController::flatten(...))
                 ->reject(fn (array $task) => $task['stale'])
-                ->map(fn (array $task) => [...$task, 'attention' => $task['missed'] || in_array($task['last_status'], ['failed', 'interrupted'], true)]);
+                ->map(fn (array $task) => [...ScheduleController::flatten($task), 'attention' => ScheduleQueries::failing($task)]);
             $attention = $tasks->where('attention', true)->count();
 
             $metrics[] = Widget::metric('tasks_attention', 'Tasks needing attention', $attention, link: 'schedule', tone: $attention === 0 ? 'ok' : 'warning');
@@ -96,7 +96,7 @@ class OverviewController extends Controller
             $queries = app(LogQueries::class);
             $entries = $queries->entries(['from' => now()->subDay()], perPage: self::COUNTED);
 
-            $metrics[] = Widget::metric('log_entries', 'Log entries in 24h', $this->count(count($entries->items()), $entries->hasMorePages()), link: 'logs');
+            $metrics[] = Widget::metric('log_entries', 'Log entries in 24h', Text::count(count($entries->items()), $entries->hasMorePages()), link: 'logs');
             $groups['logs'] = Widget::group('logs', 'Logs', [
                 LogsController::chart($queries->hourly($from = Buckets::start(24, self::HOUR)), $from, 'Recorded in 24h'),
                 Widget::table('latest_logs', 'Latest entries', [
@@ -112,10 +112,5 @@ class OverviewController extends Controller
         uksort($groups, fn (string $a, string $b) => $order[$a] <=> $order[$b]);
 
         return Widget::page('Overview', [...$metrics, ...array_values($groups)]);
-    }
-
-    protected function count(int $count, bool $more): int|string
-    {
-        return $more ? "{$count}+" : $count;
     }
 }

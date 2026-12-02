@@ -15,4 +15,12 @@ final class Text
     {
         return mb_substr(mb_scrub(str_replace("\0", '', $value), 'UTF-8'), 0, $length, 'UTF-8');
     }
+
+    /**
+     * A count of the items read, `100+` when more were left unread.
+     */
+    public static function count(int $count, bool $more): int|string
+    {
+        return $more ? "{$count}+" : $count;
+    }
 }
