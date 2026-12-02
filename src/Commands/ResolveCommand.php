@@ -8,28 +8,28 @@ use Keepsuit\Spyglass\Spyglass;
 
 class ResolveCommand extends Command
 {
-    protected $signature = 'spyglass:resolve {id : The fingerprint} {--reopen}';
+    protected $signature = 'spyglass:resolve {fingerprint} {--reopen}';
 
     protected $description = 'Resolve an exception group in every scope, or reopen it. A newer occurrence reopens it';
 
     public function handle(Spyglass $spyglass, ExceptionQueries $queries): int
     {
-        if (! isset($spyglass->moduleClasses()['exceptions'])) {
+        if (! $spyglass->enabled('exceptions')) {
             $this->components->error('The Spyglass exceptions module is disabled.');
 
             return self::FAILURE;
         }
 
-        $id = (string) $this->argument('id');
+        $fingerprint = (string) $this->argument('fingerprint');
 
-        if ($queries->group($id) === null) {
-            $this->components->error("No exception [{$id}].");
+        if ($queries->group($fingerprint) === null) {
+            $this->components->error("No exception [{$fingerprint}].");
 
             return self::FAILURE;
         }
 
-        // Idempotent, as in the dashboard.
-        $this->option('reopen') ? $queries->unresolve($id) : $queries->resolve($id);
+        // Idempotent.
+        $this->option('reopen') ? $queries->unresolve($fingerprint) : $queries->resolve($fingerprint);
         $this->components->info($this->option('reopen') ? 'Reopened.' : 'Resolved.');
 
         return self::SUCCESS;

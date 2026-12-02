@@ -7,7 +7,7 @@ use Keepsuit\Spyglass\Agent\Reports;
 
 class ExceptionCommand extends ReportCommand
 {
-    protected $signature = 'spyglass:exception {id : The fingerprint} {--json}';
+    protected $signature = 'spyglass:exception {fingerprint} {--scope= : Totals and occurrences of this scope} {--limit=5 : Occurrences} {--json}';
 
     protected $description = 'Show an exception group with its trace and latest occurrences';
 
@@ -17,6 +17,9 @@ class ExceptionCommand extends ReportCommand
 
     protected function build(Reports $reports): array
     {
-        return $reports->exception((string) $this->argument('id')) ?? throw new InvalidArgumentException("No exception [{$this->argument('id')}].");
+        $fingerprint = (string) $this->argument('fingerprint');
+
+        return $reports->exception($fingerprint, $this->scope($this->option('scope')), $this->limit($this->option('limit')))
+            ?? throw new InvalidArgumentException("No exception [{$fingerprint}].");
     }
 }

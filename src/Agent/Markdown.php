@@ -3,8 +3,7 @@
 namespace Keepsuit\Spyglass\Agent;
 
 /**
- * Compact Markdown of a `Reports` array: scalars as `key: value` bullets, lists of rows as one bullet per row,
- * nested objects as sub-sections. Stored text stays on one line: no tables, which pipes and newlines would break.
+ * Compact Markdown of a `Reports` array. No tables, and stored text on one line: pipes and newlines would break them.
  *
  * @internal
  */

@@ -20,10 +20,12 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Commands\ExceptionCommand;
 use Keepsuit\Spyglass\Commands\ExceptionsCommand;
+use Keepsuit\Spyglass\Commands\ForgetCommand;
 use Keepsuit\Spyglass\Commands\JobsCommand;
 use Keepsuit\Spyglass\Commands\LogsCommand;
 use Keepsuit\Spyglass\Commands\PruneCommand;
 use Keepsuit\Spyglass\Commands\ResolveCommand;
+use Keepsuit\Spyglass\Commands\RetryCommand;
 use Keepsuit\Spyglass\Commands\ScheduleCommand;
 use Keepsuit\Spyglass\Commands\StatusCommand;
 use Keepsuit\Spyglass\Http\Controllers\DashboardController;
@@ -64,6 +66,8 @@ class SpyglassServiceProvider extends PackageServiceProvider
                 ScheduleCommand::class,
                 LogsCommand::class,
                 ResolveCommand::class,
+                RetryCommand::class,
+                ForgetCommand::class,
             ]);
     }
 

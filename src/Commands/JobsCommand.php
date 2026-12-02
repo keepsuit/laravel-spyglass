@@ -7,9 +7,9 @@ use Keepsuit\Spyglass\Agent\Reports;
 
 class JobsCommand extends ReportCommand
 {
-    protected $signature = 'spyglass:jobs {--failed : Failed jobs, the only listing} {--since=24h} {--scope=} {--limit=20} {--json}';
+    protected $signature = 'spyglass:jobs {uuid? : Show this failed job} {--failed : List the failed jobs} {--since=24h} {--scope=} {--limit=20} {--json}';
 
-    protected $description = 'List failed jobs, newest first. Retry or delete them with queue:retry and queue:forget';
+    protected $description = 'List failed jobs, newest first, or show one. Retry or delete them with spyglass:retry and spyglass:forget';
 
     protected ?string $module = 'queue';
 
@@ -17,14 +17,16 @@ class JobsCommand extends ReportCommand
 
     protected function build(Reports $reports): array
     {
-        // Required: a listing of other jobs may come later, without changing what this one means.
-        if (! $this->option('failed')) {
-            throw new InvalidArgumentException('Pass --failed: only failed jobs can be listed.');
+        if (is_string($uuid = $this->argument('uuid'))) {
+            $this->title = 'Failed job';
+
+            return $reports->failedJob($uuid) ?? throw new InvalidArgumentException("No failed job [{$uuid}].");
         }
 
-        return [
-            ...$reports->failedJobs($this->since($this->option('since')), $this->scope($this->option('scope')), $this->limit($this->option('limit'))),
-            'actions' => 'php artisan queue:retry <uuid> | php artisan queue:forget <uuid> | php artisan spyglass:exception <fingerprint>',
-        ];
+        if (! $this->option('failed')) {
+            throw new InvalidArgumentException('Pass --failed to list the failed jobs, or a uuid to show one.');
+        }
+
+        return $reports->failedJobs($this->since($this->option('since')), $this->scope($this->option('scope')), $this->limit($this->option('limit')));
     }
 }

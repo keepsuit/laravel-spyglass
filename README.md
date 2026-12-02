@@ -144,12 +144,13 @@ Spyglass data can be read from the console, so a coding agent working in the app
 
 | Command | Shows |
 |---|---|
-| `spyglass:status` | What needs attention in each enabled module: open exceptions, failed jobs and warning+ logs in the last 24 hours, failing scheduled tasks and health checks |
-| `spyglass:exceptions` | Exception groups (`--since`, `--scope`, `--open`, `--limit`) |
-| `spyglass:exception {fingerprint}` | An exception with its application frames, sources and last 5 occurrences |
-| `spyglass:jobs --failed` | Failed jobs; retry or delete them with Laravel's `queue:retry` and `queue:forget` |
-| `spyglass:schedule --failed` | Scheduled tasks whose last run failed or was interrupted, or that missed a run |
+| `spyglass:status` | What needs attention in each enabled module: unresolved exceptions, failed jobs and warning+ logs in the last 24 hours, failing scheduled tasks and health checks |
+| `spyglass:exceptions` | Exception groups (`--since`, `--scope`, `--unresolved`, `--limit`) |
+| `spyglass:exception {fingerprint}` | An exception with its application frames, sources and latest occurrences (`--scope`, `--limit`, default 5) |
+| `spyglass:jobs --failed` | Failed jobs, or one with `spyglass:jobs {uuid}` |
+| `spyglass:schedule --failed` | Scheduled tasks whose last run failed or was interrupted, or that missed a run, or one with its last failed run with `spyglass:schedule {key}` |
 | `spyglass:logs` | Log entries at `--level` (default `warning`) and above (`--since`, `--scope`, `--limit`) |
+| `spyglass:retry {uuid}`, `spyglass:forget {uuid}` | Retries or deletes a failed job, as the dashboard does. Laravel's `queue:retry` and `queue:forget` leave the job in the Spyglass list until it is pruned |
 | `spyglass:resolve {fingerprint}` | Resolves an exception in every scope, or reopens it with `--reopen` |
 
 The read commands print compact Markdown, or JSON with `--json`. Lists default to 20 items from the last 24 hours (`--since` takes `30m`, `24h`, `7d` or a date, `--limit` up to 100), and long messages are cut at 1000 characters. They show only what the dashboard shows: never job payloads.

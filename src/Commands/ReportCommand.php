@@ -31,7 +31,7 @@ abstract class ReportCommand extends Command
 
     public function handle(Spyglass $spyglass, Reports $reports): int
     {
-        if ($this->module !== null && ! isset($spyglass->moduleClasses()[$this->module])) {
+        if ($this->module !== null && ! $spyglass->enabled($this->module)) {
             return $this->failWith("The Spyglass {$this->module} module is disabled.");
         }
 
@@ -41,12 +41,12 @@ abstract class ReportCommand extends Command
             return $this->failWith($e->getMessage());
         }
 
-        return $this->write($this->option('json') ? $this->json($report) : Markdown::render($this->title, $report));
+        return $this->write($this->option('json') ? $this->encode($report) : Markdown::render($this->title, $report));
     }
 
     protected function failWith(string $message): int
     {
-        $this->write($this->option('json') ? $this->json(['error' => $message]) : "Error: {$message}\n");
+        $this->write($this->option('json') ? $this->encode(['error' => $message]) : "Error: {$message}\n");
 
         return self::FAILURE;
     }
@@ -54,7 +54,7 @@ abstract class ReportCommand extends Command
     /**
      * @param  array<string, mixed>  $data
      */
-    protected function json(array $data): string
+    protected function encode(array $data): string
     {
         return json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)."\n";
     }

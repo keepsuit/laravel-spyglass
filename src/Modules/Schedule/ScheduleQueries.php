@@ -68,6 +68,16 @@ class ScheduleQueries
     }
 
     /**
+     * Whether a task of `tasks()` needs attention: its last run failed or was interrupted, or a due run is missing.
+     *
+     * @param  array<string, mixed>  $task
+     */
+    public static function failing(array $task): bool
+    {
+        return $task['missed'] || in_array($task['last_run']['status'] ?? null, ['failed', 'interrupted'], true);
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $runs  newest first
      * @return array<string, mixed>
      */
