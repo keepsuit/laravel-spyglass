@@ -106,7 +106,7 @@ it('summarizes each enabled module in the status', function () {
 
     $status = agentJson('spyglass:status');
 
-    expect($status['since'])->toBe('2026-03-01 12:00:30')
+    expect($status['since'])->toBe('2026-03-01T12:00:30Z')
         ->and(array_keys($status['modules']))->toBe(['exceptions', 'queue', 'schedule', 'logs', 'health'])
         ->and($status['modules']['exceptions'])->toMatchArray(['summary' => '1 unresolved exceptions', 'count' => 1, 'has_more' => false, 'next' => 'spyglass:exceptions --unresolved'])
         ->and($status['modules']['exceptions']['items'][0]['fingerprint'])->toBe(str_repeat('a', 40))
@@ -148,7 +148,7 @@ it('lists exception groups seen since a time, with filters and a limit', functio
 
     expect($fingerprints($all))->toBe(['a', 'b'])
         ->and(array_keys($all['items'][0]))->toBe(['fingerprint', 'class', 'message', 'location', 'count', 'status', 'first_seen_at', 'last_seen_at', 'resolved_at'])
-        ->and($all['items'][0])->toMatchArray(['location' => 'app/Foo.php:1', 'status' => 'unresolved'])
+        ->and($all['items'][0])->toMatchArray(['location' => 'app/Foo.php:1', 'status' => 'unresolved', 'first_seen_at' => '2026-03-01T10:00:00Z', 'last_seen_at' => '2026-03-02T10:00:00Z', 'resolved_at' => null])
         ->and(mb_strlen($all['items'][0]['message']))->toBe(1001)
         ->and($all['items'][0]['message'])->toEndWith('…')
         ->and($fingerprints(agentJson('spyglass:exceptions', ['--unresolved' => true])))->toBe(['a'])
@@ -192,8 +192,8 @@ it('shows an exception with application frames, folded vendor frames and the lat
             ['file' => 'artisan', 'line' => 13, 'function' => 'handle'],
         ])
         ->and($exception['occurrences'])->toHaveCount(5)
-        ->and(array_column($exception['occurrences'], 'occurred_at'))->each->toStartWith('2026-03-02 10:0')
-        ->and(substr($exception['occurrences'][1]['occurred_at'], 0, 16))->toBe('2026-03-02 10:07')
+        ->and(array_column($exception['occurrences'], 'occurred_at'))->each->toStartWith('2026-03-02T10:0')
+        ->and(substr($exception['occurrences'][1]['occurred_at'], 0, 16))->toBe('2026-03-02T10:07')
         ->and($exception['occurrences'][1]['context'])->toBe(['tenant' => 'acme'])
         ->and(array_keys($exception['occurrences'][0]))->toBe(['occurred_at', 'message', 'cause_class', 'cause_message', 'source_type', 'source', 'user_id', 'scope', 'scope_label', 'context'])
         ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--limit' => 2])['occurrences'])->toHaveCount(2);
@@ -218,6 +218,7 @@ it('lists failed jobs without their payload', function () {
         ->and($jobs['total'])->toBe(2)
         ->and(array_keys($jobs['items'][0]))->toBe(['uuid', 'failed_at', 'job', 'connection', 'queue', 'attempts', 'exception_class', 'fingerprint', 'scope', 'scope_label'])
         ->and($jobs['items'][1]['scope_label'])->toBe('tenant:acme')
+        ->and($jobs['items'][0]['failed_at'])->toBe('2026-03-02T09:00:00Z')
         ->and($jobs['actions'])->toBe('php artisan spyglass:retry <uuid> | php artisan spyglass:forget <uuid> | php artisan spyglass:exception <fingerprint>')
         ->and(array_column(agentJson('spyglass:jobs', ['--failed' => true, '--scope' => 'tenant:acme'])['items'], 'uuid'))->toBe(['job-2'])
         ->and(json_encode($jobs).$markdown)->not->toContain('SENTINEL')
@@ -287,7 +288,7 @@ it('lists failing scheduled tasks with the end of their output', function () {
         // Missed: due every hour, without a run.
         ->and(array_column($failed['items'], 'label'))->toBe(['never:run', 'reports:send'])
         ->and($failed['items'][0])->toMatchArray(['last_status' => null, 'missed' => true])
-        ->and($failed['items'][1])->toMatchArray(['last_status' => 'failed', 'missed' => false, 'schedules' => ['0 * * * * (UTC)'], 'next_run' => '2026-03-02 13:00:00']);
+        ->and($failed['items'][1])->toMatchArray(['last_status' => 'failed', 'missed' => false, 'schedules' => ['0 * * * * (UTC)'], 'next_run' => '2026-03-02T13:00:00Z']);
 });
 
 it('shows a scheduled task with its last failed run', function () {
@@ -299,7 +300,7 @@ it('shows a scheduled task with its last failed run', function () {
     $run = $task['last_failed_run'];
 
     expect($task)->toMatchArray(['label' => 'reports:send', 'last_status' => 'success'])
-        ->and($run)->toMatchArray(['status' => 'failed', 'started_at' => '2026-03-02 11:00:00', 'exit_code' => 1, 'scope_label' => 'tenant:acme', 'exception_class' => RuntimeException::class])
+        ->and($run)->toMatchArray(['status' => 'failed', 'started_at' => '2026-03-02T11:00:00Z', 'exit_code' => 1, 'scope_label' => 'tenant:acme', 'exception_class' => RuntimeException::class])
         ->and($run['exception'])->toMatchArray(['fingerprint' => str_repeat('f', 40), 'message' => 'Mailer down'])
         ->and($run['output_tail'])->toStartWith('…')->toEndWith('at the end')
         ->and(mb_strlen($run['output_tail']))->toBe(1001)
@@ -317,6 +318,7 @@ it('lists log entries at a level and above', function () {
 
     expect(array_column($logs['items'], 'level'))->toBe(['critical', 'error', 'warning'])
         ->and($logs['level'])->toBe('warning')
+        ->and($logs['items'][0]['logged_at'])->toBe('2026-03-02T11:30:00Z')
         ->and(mb_strlen($logs['items'][1]['message']))->toBe(1001)
         ->and($logs['items'][1]['log_context'])->toBe('{"order":42}')
         ->and($logs['items'][2]['scope_label'])->toBe('tenant:acme')
@@ -332,7 +334,7 @@ it('prints compact Markdown by default, stored text raw and on one line', functi
     [$exitCode, $output] = agentCommand('spyglass:exceptions');
 
     expect($exitCode)->toBe(0)
-        ->and($output)->toStartWith("# Exceptions\n\n- since: 2026-03-01 12:00:30\n- scope: -\n- has_more: no\n\n## items\n\n- fingerprint: ".str_repeat('a', 40).' · ')
+        ->and($output)->toStartWith("# Exceptions\n\n- since: 2026-03-01T12:00:30Z\n- scope: -\n- has_more: no\n\n## items\n\n- fingerprint: ".str_repeat('a', 40).' · ')
         ->and($output)->toContain('message: Unexpected <error>tag</error> in Århus ⏎ on line two · ');
 });
 
