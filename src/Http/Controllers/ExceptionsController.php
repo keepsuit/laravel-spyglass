@@ -5,6 +5,7 @@ namespace Keepsuit\Spyglass\Http\Controllers;
 use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Spyglass;
@@ -27,10 +28,16 @@ class ExceptionsController extends Controller
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<string, mixed>|Response
      */
-    public function index(Request $request): array
+    public function index(Request $request): array|Response
     {
+        if ($format = $this->format($request)) {
+            $options = $this->agentOptions($request);
+
+            return $this->report($format, 'Exceptions', app(Reports::class)->exceptions($options['since'], $options['scope'], $request->boolean('unresolved'), $options['limit']));
+        }
+
         $filters = $this->filters($request, ['range' => 'in:'.implode(',', array_keys(self::HOURS)), 'status' => 'in:unresolved,resolved', 'class' => '', 'scope' => '']);
         $range = $filters['range'] ?? '24h';
         $groups = $this->queries->groups(array_filter([
@@ -75,10 +82,16 @@ class ExceptionsController extends Controller
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<string, mixed>|Response
      */
-    public function show(Request $request, string $fingerprint): array
+    public function show(Request $request, string $fingerprint): array|Response
     {
+        if ($format = $this->format($request)) {
+            $options = $this->agentOptions($request, Reports::OCCURRENCES);
+
+            return $this->report($format, 'Exception', app(Reports::class)->exception($fingerprint, $options['scope'], $options['limit']));
+        }
+
         $page = $this->page($request);
         $scope = $this->filters($request, ['scope' => ''])['scope'] ?? null;
         $group = $this->queries->group($fingerprint, $scope);
@@ -103,7 +116,8 @@ class ExceptionsController extends Controller
                 $group['status'] === 'resolved'
                     ? Widget::action('reopen', "Reopen{$everyScope}", "exceptions/{$fingerprint}/reopen")
                     : Widget::action('resolve', "Resolve{$everyScope}", "exceptions/{$fingerprint}/resolve"),
-            ], note: $scope === null ? null : self::SCOPED_NOTE, filters: ['scope']),
+            ], note: $scope === null ? null : self::SCOPED_NOTE, filters: ['scope'],
+                prompt: "exceptions/{$fingerprint}?".http_build_query(['scope' => $scope, 'format' => 'agent-markdown'])),
             $this->sources($this->queries->sources($fingerprint)),
             Widget::table('occurrences', 'Occurrences', [
                 Widget::field('occurred_at', 'Occurred at', 'datetime'),

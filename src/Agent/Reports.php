@@ -5,6 +5,7 @@ namespace Keepsuit\Spyglass\Agent;
 use Carbon\CarbonInterface;
 use DateTimeInterface;
 use Illuminate\Support\Facades\Date;
+use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\Logs\LogQueries;
@@ -13,6 +14,7 @@ use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\Text;
+use Throwable;
 
 /**
  * Spyglass data as plain arrays. Only what the dashboard shows: never job payloads. Datetimes are UTC.
@@ -39,6 +41,31 @@ class Reports
     protected const int RUNS = 100;
 
     public function __construct(protected Spyglass $spyglass) {}
+
+    /**
+     * A duration (`30m`, `24h`, `7d`) or a date, in UTC when it has no timezone. `$name` names the option in errors.
+     */
+    public static function since(string $since, string $name = 'since'): CarbonInterface
+    {
+        if (preg_match('/^(\d+)([mhd])$/', $since, $match)) {
+            return Date::now()->sub(['m' => 'minutes', 'h' => 'hours', 'd' => 'days'][$match[2]], (int) $match[1]);
+        }
+
+        try {
+            return Date::parse($since, 'UTC');
+        } catch (Throwable) {
+            throw new InvalidArgumentException("Invalid {$name} [{$since}]: use a duration such as 30m, 24h, 7d, or a date.");
+        }
+    }
+
+    public static function limit(mixed $limit, string $name = 'limit'): int
+    {
+        if (! is_numeric($limit) || (int) $limit != $limit || $limit < 1 || $limit > self::MAX_LIMIT) {
+            throw new InvalidArgumentException("Invalid {$name}: use a number from 1 to ".self::MAX_LIMIT.'.');
+        }
+
+        return (int) $limit;
+    }
 
     /**
      * What needs attention in each enabled module: lists since `$since`, current state for tasks and checks.

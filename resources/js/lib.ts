@@ -56,7 +56,17 @@ export type SeriesWidget = {
     /** Seconds per bucket: every bucket is present and holds counts. */
     step?: number;
 };
-export type DetailsWidget = { type: 'details'; key: string; label: string; items: (Field & { value: unknown })[]; actions: Action[]; filters: string[]; note?: string };
+export type DetailsWidget = {
+    type: 'details';
+    key: string;
+    label: string;
+    items: (Field & { value: unknown })[];
+    actions: Action[];
+    filters: string[];
+    note?: string;
+    /** API path of the Markdown the "Copy prompt" button copies. */
+    prompt?: string;
+};
 export type GroupWidget = {
     type: 'group';
     key: string;
@@ -103,7 +113,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
         return null as T;
     }
 
-    const body = await response.json().catch(() => null);
+    const body = response.headers.get('Content-Type')?.startsWith('text/markdown') ? await response.text() : await response.json().catch(() => null);
 
     if (!response.ok) {
         throw new ApiError(response.status, errorMessage(response.status, body));

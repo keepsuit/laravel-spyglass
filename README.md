@@ -157,6 +157,14 @@ The read commands print compact Markdown, or JSON with `--json`. Lists default t
 
 The package ships a [Laravel Boost](https://github.com/laravel/boost) skill, `spyglass`, in `resources/boost/skills`. It points the agent at `spyglass:status --json` first. Document in the application's `AGENTS.md` how to run Artisan in production (for example a `kubectl exec` or `ssh` prefix): the skill tells the agent to look for it there.
 
+### In the dashboard
+
+The same reports are available from the browser, behind the same authorization:
+
+- **JSON API.** The read endpoints under `/spyglass/api` (`overview`, `exceptions`, `exceptions/{fingerprint}`, `queue`, `queue/failed-jobs/{uuid}`, `schedule`, `schedule/{key}`, `logs`) answer `?format=agent` with the report of the matching command, and `?format=agent-markdown` with its Markdown. They take the command options as query values: `since`, `scope`, `limit`, `unresolved`, `failed`, `level`.
+- **Copy prompt.** The pages of an exception, a failed job and a scheduled task whose last run failed or was interrupted have a "Copy prompt" button. It copies an instruction and the Markdown report of the page, within the page's scope filter, to paste into a coding agent.
+- **WebMCP tools.** When the browser exposes [WebMCP](https://github.com/webmachinelearning/webmcp) (`document.modelContext`), the dashboard registers tools for the enabled modules: `spyglass_status`, `spyglass_list_exceptions`, `spyglass_get_exception`, `spyglass_failed_jobs`, `spyglass_schedule` and `spyglass_search_logs` to read, and `spyglass_resolve_exception`, `spyglass_reopen_exception`, `spyglass_retry_job` and `spyglass_forget_job` to write. Each write asks the user to confirm in the page first. Without WebMCP the dashboard is unchanged.
+
 ## Testing
 
 ```bash

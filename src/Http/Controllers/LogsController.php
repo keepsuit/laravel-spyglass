@@ -4,6 +4,8 @@ namespace Keepsuit\Spyglass\Http\Controllers;
 
 use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Logs\LogQueries;
 use Keepsuit\Spyglass\Spyglass;
@@ -27,10 +29,18 @@ class LogsController extends Controller
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<string, mixed>|Response
      */
-    public function index(Request $request): array
+    public function index(Request $request): array|Response
     {
+        if ($format = $this->format($request)) {
+            $options = $this->agentOptions($request);
+            /** @var value-of<Reports::LEVELS> $level */
+            $level = $this->filters($request, ['level' => 'in:'.implode(',', Reports::LEVELS)])['level'] ?? 'warning';
+
+            return $this->report($format, 'Logs', app(Reports::class)->logs($options['since'], $level, $options['scope'], $options['limit']));
+        }
+
         $filters = $this->filters($request, ['range' => 'in:'.implode(',', array_keys(self::HOURS)), 'level' => 'in:'.implode(',', array_keys(self::TONES)), 'scope' => '']);
         $range = $filters['range'] ?? '24h';
         $from = Buckets::start(self::HOURS[$range], self::HOUR);

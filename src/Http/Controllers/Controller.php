@@ -2,7 +2,14 @@
 
 namespace Keepsuit\Spyglass\Http\Controllers;
 
+use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
+use Keepsuit\Spyglass\Agent\Markdown;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Spyglass;
@@ -42,6 +49,56 @@ abstract class Controller
         $validated = $request->validate(array_map(fn (string $rule) => ['sometimes', 'nullable', 'string', ...array_filter([$rule])], $rules));
 
         return array_filter(array_intersect_key($validated, $rules), fn ($value) => $value !== null && $value !== '');
+    }
+
+    /**
+     * `agent` asks for the `Reports` array of the page instead of its widgets, `agent-markdown` for its Markdown.
+     */
+    protected function format(Request $request): ?string
+    {
+        return $request->validate(['format' => ['sometimes', 'nullable', 'in:agent,agent-markdown']])['format'] ?? null;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $report  null when not found
+     * @return array<string, mixed>|Response
+     */
+    protected function report(string $format, string $title, ?array $report): array|Response
+    {
+        abort_if($report === null, 404);
+
+        return $format === 'agent' ? $report : response(Markdown::render($title, $report), 200, ['Content-Type' => 'text/markdown; charset=utf-8']);
+    }
+
+    /**
+     * The options of the agent commands, from the query.
+     *
+     * @return array{since: CarbonInterface, scope: ?string, limit: int}
+     */
+    protected function agentOptions(Request $request, int $limit = Reports::LIMIT): array
+    {
+        $options = $this->filters($request, ['since' => '', 'scope' => '', 'limit' => '']);
+
+        return [
+            'since' => $this->option('since', fn () => Reports::since($options['since'] ?? '24h')),
+            'scope' => $options['scope'] ?? null,
+            'limit' => $this->option('limit', fn () => Reports::limit($options['limit'] ?? $limit)),
+        ];
+    }
+
+    /**
+     * @template T
+     *
+     * @param  Closure(): T  $parse
+     * @return T
+     */
+    protected function option(string $key, Closure $parse): mixed
+    {
+        try {
+            return $parse();
+        } catch (InvalidArgumentException $e) {
+            throw ValidationException::withMessages([$key => $e->getMessage()]);
+        }
     }
 
     protected function page(Request $request): int

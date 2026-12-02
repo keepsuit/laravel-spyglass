@@ -5,6 +5,7 @@ import { Fragment, StrictMode, useEffect, useRef, useState, type ReactNode } fro
 import { createRoot } from 'react-dom/client';
 import './app.css';
 import { api, ApiError, filterLabel, href, ignoredFilters, navigate, setParams, useLocation, type Choice, type Filter, type GroupWidget, type MetricWidget, type Page as PageData, type Widget } from './lib';
+import { registerTools } from './webmcp';
 import { Angle, breakable, card, Details, Group, Link, Metrics, NoticeContext, Series, Table, type Notice } from './widgets';
 
 const client = new QueryClient({
@@ -31,6 +32,10 @@ function App() {
     useEffect(() => {
         nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', container: 'nearest' } as ScrollIntoViewOptions);
     }, [current, list.length]);
+
+    const enabled = list.map((module) => module.key).join(',');
+
+    useEffect(() => (enabled ? registerTools(enabled.split(','), () => client.invalidateQueries()) : undefined), [enabled]);
 
     useEffect(() => {
         if (path === '' && list.length > 0) navigate(href(list[0].key), true);
