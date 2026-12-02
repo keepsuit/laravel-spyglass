@@ -68,13 +68,14 @@ class QueueQueries
     /**
      * Failed jobs index, newest first. The payload and the stack trace stay in the failer: see `failedJob()`.
      *
-     * @param  array{connection?: string, queue?: string, job?: string, scope?: string}  $filters
+     * @param  array{connection?: string, queue?: string, job?: string, scope?: string, from?: CarbonInterface}  $filters
      * @return LengthAwarePaginator<int, object>
      */
     public function failedJobs(array $filters = [], int $perPage = 25, int $page = 1): LengthAwarePaginator
     {
         return $this->spyglass->connection()->table(QueueModule::FAILED_JOBS)
             ->where($this->filters($filters))
+            ->when($filters['from'] ?? null, fn (Builder $query, CarbonInterface $from) => $query->where('failed_at', '>=', $this->utc($from)))
             ->orderByDesc('failed_at')
             ->orderByDesc('id')
             ->paginate($this->clamp($perPage, 100), page: $page);

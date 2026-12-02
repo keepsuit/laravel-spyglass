@@ -25,7 +25,7 @@ class ExceptionQueries
      * With a scope, `count`, `first_seen_at`, `last_seen_at` and `message` come from the occurrences of that scope, which are throttled:
      * the count is a lower bound. The status stays the group's, across scopes.
      *
-     * @param  array{status?: 'resolved'|'unresolved', class?: string, scope?: string}  $filters
+     * @param  array{status?: 'resolved'|'unresolved', class?: string, scope?: string, from?: CarbonInterface}  $filters  `from` on the last seen
      * @param  array{string, bool}|null  $sort  only trusted columns
      * @return Paginator<int, object>
      */
@@ -44,6 +44,7 @@ class ExceptionQueries
             ->when(($filters['status'] ?? null) === 'unresolved', fn (Builder $query) => $this->whereUnresolved($query))
             ->when(($filters['status'] ?? null) === 'resolved', fn (Builder $query) => $this->whereResolved($query))
             ->when(isset($filters['class']), fn (Builder $query) => $query->where(ExceptionsModule::GROUPS.'.class', $filters['class'] ?? null))
+            ->when($filters['from'] ?? null, fn (Builder $query, CarbonInterface $from) => $query->where("{$table}.last_seen_at", '>=', $from->copy()->utc()->format('Y-m-d H:i:s.v')))
             ->when($sort, fn (Builder $query, array $sort) => $query->orderBy("{$table}.{$sort[0]}", $sort[1] ? 'desc' : 'asc'))
             ->orderByDesc("{$table}.last_seen_at")
             ->orderByDesc(ExceptionsModule::GROUPS.'.id')

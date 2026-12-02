@@ -81,14 +81,23 @@ final class ExceptionFingerprint
 
         $path = substr($file, strlen($base));
 
+        return self::isApplication($path) ? $path : null;
+    }
+
+    /**
+     * Whether `$path`, relative to the base path, is application code: outside `vendor/`, or in one of the
+     * `application_packages`.
+     */
+    public static function isApplication(string $path): bool
+    {
         if (! str_starts_with($path, 'vendor/')) {
-            return $path;
+            return true;
         }
 
         $package = implode('/', array_slice(explode('/', $path), 1, 2));
         $packages = ExceptionsModule::config('application_packages', []);
 
-        return is_array($packages) && $packages !== [] && Str::is($packages, $package) ? $path : null;
+        return is_array($packages) && $packages !== [] && Str::is($packages, $package);
     }
 
     /**
