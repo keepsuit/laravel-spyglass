@@ -799,6 +799,9 @@ it('answers schedule and log reports', function () {
         ->and(array_column($this->getJson('/spyglass/api/logs?format=agent')->json('items'), 'message'))->toBe(['Disk full'])
         ->and(array_column($this->getJson('/spyglass/api/logs?format=agent&level=debug')->json('items'), 'message'))->toBe(['Disk full', 'Hello']);
 
+    // Options an endpoint does not take are ignored, not validated.
+    $this->getJson('/spyglass/api/schedule?format=agent&since=bogus')->assertOk();
+    $this->getJson('/spyglass/api/overview?format=agent&limit=0')->assertOk();
     $this->getJson('/spyglass/api/schedule/missing?format=agent')->assertNotFound();
 });
 

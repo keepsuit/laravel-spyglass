@@ -36,10 +36,8 @@ class QueueController extends Controller
      */
     public function index(Request $request): array|Response
     {
-        if ($format = $this->format($request)) {
-            $options = $this->agentOptions($request);
-
-            return $this->report($format, 'Failed jobs', app(Reports::class)->failedJobs($options['since'], $options['scope'], $options['limit']));
+        if (($report = $this->agent($request, 'Failed jobs', fn (Reports $reports) => $reports->failedJobs($this->since($request), $this->scope($request), $this->limit($request)))) !== null) {
+            return $report;
         }
 
         $filters = $this->filters($request, ['range' => 'in:'.implode(',', array_keys(self::RANGES)), 'queue' => '', 'job' => '', 'scope' => '']);
@@ -149,8 +147,8 @@ class QueueController extends Controller
      */
     public function show(Request $request, string $uuid): array|Response
     {
-        if ($format = $this->format($request)) {
-            return $this->report($format, 'Failed job', app(Reports::class)->failedJob($uuid));
+        if (($report = $this->agent($request, 'Failed job', fn (Reports $reports) => $reports->failedJob($uuid))) !== null) {
+            return $report;
         }
 
         $job = $this->queries->failedJob($uuid);
@@ -174,7 +172,7 @@ class QueueController extends Controller
                 Widget::field('payload', 'Payload', 'json'),
             ], [...$job, 'exception_group' => $this->exceptionLink($job['exception_class'] ?? null, $job['fingerprint'] ?? null)], $this->actions($uuid),
                 // The agent report reads the Spyglass index, which a job failed before it was enabled lacks.
-                prompt: array_key_exists('fingerprint', $job) ? "queue/failed-jobs/{$uuid}?format=agent-markdown" : null),
+                prompt: array_key_exists('fingerprint', $job) ? 'queue/failed-jobs/'.rawurlencode($uuid).'?format=agent-markdown' : null),
         ]);
     }
 

@@ -310,13 +310,15 @@ function Actions({ actions, row = {} }: { actions: Action[]; row?: Row }) {
     );
 }
 
-export const PROMPT = 'Analyse this error in this repository, find the root cause and propose a fix.';
+const PROMPT = 'Analyse this error in this repository, find the root cause and propose a fix.';
 
 /** Copies an instruction and the Markdown report of the page, for a coding agent. */
 function CopyPrompt({ path }: { path: string }) {
     const notify = useContext(NoticeContext);
+    const [copying, setCopying] = useState(false);
 
     const copy = async () => {
+        setCopying(true);
         const text = api<string>(path).then((markdown) => `${PROMPT}\n\n${markdown}`);
 
         try {
@@ -333,11 +335,13 @@ function CopyPrompt({ path }: { path: string }) {
                 (error: Error) => (error instanceof ApiError ? error.message : 'The prompt could not be loaded.'),
             );
             notify({ tone: 'error', text: failed });
+        } finally {
+            setCopying(false);
         }
     };
 
     return (
-        <button type="button" onClick={copy} className="btn">
+        <button type="button" onClick={copy} disabled={copying} className="btn">
             Copy prompt
         </button>
     );

@@ -52,38 +52,43 @@ abstract class Controller
     }
 
     /**
-     * `agent` asks for the `Reports` array of the page instead of its widgets, `agent-markdown` for its Markdown.
+     * With `?format=agent`, the `Reports` array of the page instead of its widgets; with `agent-markdown`, its
+     * Markdown. Null without either, for the widgets.
+     *
+     * @param  Closure(Reports): (array<string, mixed>|null)  $build  null when not found
+     * @return array<string, mixed>|Response|null
      */
-    protected function format(Request $request): ?string
+    protected function agent(Request $request, string $title, Closure $build): array|Response|null
     {
-        return $request->validate(['format' => ['sometimes', 'nullable', 'in:agent,agent-markdown']])['format'] ?? null;
-    }
+        $format = $request->validate(['format' => ['sometimes', 'nullable', 'in:agent,agent-markdown']])['format'] ?? null;
 
-    /**
-     * @param  array<string, mixed>|null  $report  null when not found
-     * @return array<string, mixed>|Response
-     */
-    protected function report(string $format, string $title, ?array $report): array|Response
-    {
+        if ($format === null) {
+            return null;
+        }
+
+        $report = $build(app(Reports::class));
+
         abort_if($report === null, 404);
 
         return $format === 'agent' ? $report : response(Markdown::render($title, $report), 200, ['Content-Type' => 'text/markdown; charset=utf-8']);
     }
 
     /**
-     * The options of the agent commands, from the query.
-     *
-     * @return array{since: CarbonInterface, scope: ?string, limit: int}
+     * The `--since` of the agent commands, from the query.
      */
-    protected function agentOptions(Request $request, int $limit = Reports::LIMIT): array
+    protected function since(Request $request): CarbonInterface
     {
-        $options = $this->filters($request, ['since' => '', 'scope' => '', 'limit' => '']);
+        return $this->option('since', fn () => Reports::since($this->filters($request, ['since' => ''])['since'] ?? '24h'));
+    }
 
-        return [
-            'since' => $this->option('since', fn () => Reports::since($options['since'] ?? '24h')),
-            'scope' => $options['scope'] ?? null,
-            'limit' => $this->option('limit', fn () => Reports::limit($options['limit'] ?? $limit)),
-        ];
+    protected function scope(Request $request): ?string
+    {
+        return $this->filters($request, ['scope' => ''])['scope'] ?? null;
+    }
+
+    protected function limit(Request $request, int $default = Reports::LIMIT): int
+    {
+        return $this->option('limit', fn () => Reports::limit($this->filters($request, ['limit' => ''])['limit'] ?? $default));
     }
 
     /**

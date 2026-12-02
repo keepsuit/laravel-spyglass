@@ -26,8 +26,8 @@ class ScheduleController extends Controller
      */
     public function index(Request $request): array|Response
     {
-        if ($format = $this->format($request)) {
-            return $this->report($format, 'Scheduled tasks', app(Reports::class)->schedule($request->boolean('failed'), $this->agentOptions($request)['limit']));
+        if (($report = $this->agent($request, 'Scheduled tasks', fn (Reports $reports) => $reports->schedule($request->boolean('failed'), $this->limit($request)))) !== null) {
+            return $report;
         }
 
         return Widget::page('Schedule', [
@@ -51,8 +51,8 @@ class ScheduleController extends Controller
      */
     public function show(Request $request, string $task): array|Response
     {
-        if ($format = $this->format($request)) {
-            return $this->report($format, 'Scheduled task', app(Reports::class)->scheduledTask($task));
+        if (($report = $this->agent($request, 'Scheduled task', fn (Reports $reports) => $reports->scheduledTask($task))) !== null) {
+            return $report;
         }
 
         $page = $this->page($request);
@@ -80,7 +80,7 @@ class ScheduleController extends Controller
                 Widget::field('last_skip_reason', 'Last skip reason'),
                 Widget::field('first_seen_at', 'First seen at', 'datetime'),
                 Widget::field('last_seen_at', 'Last seen at', 'datetime'),
-            ], self::flatten($details), prompt: in_array($details['last_run']['status'] ?? null, ['failed', 'interrupted'], true) ? "schedule/{$task}?format=agent-markdown" : null),
+            ], self::flatten($details), prompt: in_array($details['last_run']['status'] ?? null, ['failed', 'interrupted'], true) ? 'schedule/'.rawurlencode($task).'?format=agent-markdown' : null),
             Widget::table('runs', 'Runs', [
                 Widget::field('started_at', 'Started at', 'datetime'),
                 Widget::field('status', 'Status', 'status', self::TONES),

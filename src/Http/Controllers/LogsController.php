@@ -33,12 +33,15 @@ class LogsController extends Controller
      */
     public function index(Request $request): array|Response
     {
-        if ($format = $this->format($request)) {
-            $options = $this->agentOptions($request);
+        $report = $this->agent($request, 'Logs', function (Reports $reports) use ($request) {
             /** @var value-of<Reports::LEVELS> $level */
             $level = $this->filters($request, ['level' => 'in:'.implode(',', Reports::LEVELS)])['level'] ?? 'warning';
 
-            return $this->report($format, 'Logs', app(Reports::class)->logs($options['since'], $level, $options['scope'], $options['limit']));
+            return $reports->logs($this->since($request), $level, $this->scope($request), $this->limit($request));
+        });
+
+        if ($report !== null) {
+            return $report;
         }
 
         $filters = $this->filters($request, ['range' => 'in:'.implode(',', array_keys(self::HOURS)), 'level' => 'in:'.implode(',', array_keys(self::TONES)), 'scope' => '']);

@@ -33,8 +33,8 @@ class OverviewController extends Controller
      */
     public function index(Request $request): array|Response
     {
-        if ($format = $this->format($request)) {
-            return $this->report($format, 'Spyglass status', app(Reports::class)->status($this->agentOptions($request)['since']));
+        if (($report = $this->agent($request, 'Spyglass status', fn (Reports $reports) => $reports->status($this->since($request)))) !== null) {
+            return $report;
         }
 
         $modules = $this->spyglass->modules();
