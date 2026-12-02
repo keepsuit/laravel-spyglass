@@ -471,6 +471,7 @@ it('keeps the scope from the list to the group, which it resolves in every scope
         ->and(apiWidget($page, 'group')['actions'][0]['label'])->toBe('Resolve in every scope')
         ->and(collect(apiWidget($page, 'group')['items'])->firstWhere('key', 'count')['value'])->toBe(1)
         ->and(apiWidget($page, 'occurrences'))->toMatchArray(['filters' => ['scope']])
+        ->and(apiWidget($page, 'group')['filters'])->toBe(['scope'])
         ->and(array_column(apiWidget($page, 'occurrences')['rows'], 'message'))->toBe(['Boom'])
         // Sources have no scope: the dashboard marks them as not filtered.
         ->and(apiWidget($page, 'sources')['filters'])->toBe([]);

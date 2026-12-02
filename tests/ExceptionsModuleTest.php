@@ -414,8 +414,8 @@ it('stores query errors without the driver message and the bindings', function (
     }
 
     expect($e->getMessage())->toContain('secret@example.com')
-        ->and(exceptionGroup()['message'])->toBe("SQLSTATE[{$e->getCode()}]: {$e->getSql()}")
-        ->and(exceptionOccurrences()[0]['message'])->toBe("SQLSTATE[{$e->getCode()}]: {$e->getSql()}")
+        ->and(exceptionGroup()['message'])->toBe("SQLSTATE[{$e->getCode()}] {$e->errorInfo[1]}: {$e->getSql()}")
+        ->and(exceptionOccurrences()[0]['message'])->toBe("SQLSTATE[{$e->getCode()}] {$e->errorInfo[1]}: {$e->getSql()}")
         ->and(json_encode([exceptionGroup(), exceptionOccurrences()]))->not->toContain('secret');
 });
 
@@ -635,6 +635,24 @@ it('stores the root cause of a wrapped exception, without query bindings', funct
         [null, null],
         [null, null],
     ]);
+});
+
+it('adds the driver error code to the SQLSTATE, still without the driver message, keeping the fingerprint', function () {
+    $error = function (?array $errorInfo) {
+        $driver = new PDOException("SQLSTATE[HY000]: General error: 1146 Table 'shop.secret_orders' doesn't exist");
+        $driver->errorInfo = $errorInfo;
+
+        return [$driver, new QueryException('testing', 'select * from orders where id = ?', [7], $driver)];
+    };
+    [$driver, $query] = $error(['HY000', 1146, "Table 'shop.secret_orders' doesn't exist"]);
+    [$plainDriver, $plainQuery] = $error(null);
+
+    expect(ExceptionsModule::safeMessage($query))->toBe('SQLSTATE[HY000] 1146: select * from orders where id = ?')
+        ->and(ExceptionsModule::safeMessage($driver))->toBe('SQLSTATE[HY000] 1146')
+        ->and(ExceptionsModule::safeMessage(new RuntimeException('Import failed: '.$query->getMessage(), previous: $query)))->toBe('Import failed: SQLSTATE[HY000] 1146: select * from orders where id = ?')
+        ->and(ExceptionsModule::safeMessage($plainQuery))->toBe('SQLSTATE[HY000]: select * from orders where id = ?')
+        ->and(ExceptionsModule::safeMessage($plainDriver))->toBe('SQLSTATE[HY000]')
+        ->and(ExceptionFingerprint::for($query))->toBe(ExceptionFingerprint::for($plainQuery));
 });
 
 it('keeps the driver message of a PDO error out, whether wrapped, wrapping or copied', function () {

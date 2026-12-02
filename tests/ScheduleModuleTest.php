@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Http\Controllers\ScheduleController;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
@@ -621,6 +622,17 @@ it('keys a task by its command or description, not by its cron expression', func
         ->and(ScheduleModule::identify($daily))->toBe(ScheduleModule::identify($hourly))
         ->and(ScheduleModule::identify((new Schedule)->exec('node script.js')))->toMatchArray(['label' => 'node script.js', 'type' => 'exec'])
         ->and(ScheduleModule::identify((new Schedule)->job('App\Jobs\Report')))->toMatchArray(['key' => sha1('App\Jobs\Report'), 'label' => 'Report', 'type' => 'job', 'detail' => null]);
+});
+
+it('shortens the classes inside a task name, keeping the full name on hover and the key', function () {
+    $named = (new Schedule)->call(fn () => null)->name('tenants:Vendor\\Pkg\\Jobs\\SomeJob');
+    $command = (new Schedule)->command('tenants:run \\App\\Jobs\\Sync --queue=App\\Default');
+
+    expect(ScheduleModule::identify($named))->toMatchArray(['key' => sha1('tenants:Vendor\\Pkg\\Jobs\\SomeJob'), 'label' => 'tenants:SomeJob'])
+        ->and(ScheduleModule::identify($command))->toMatchArray(['key' => sha1('php artisan tenants:run \\App\\Jobs\\Sync --queue=App\\Default'), 'label' => 'tenants:run Sync --queue=Default'])
+        ->and(ScheduleModule::identify((new Schedule)->call(fn () => null)->name('reports:send daily')))->toMatchArray(['label' => 'reports:send daily'])
+        ->and(ScheduleController::flatten(['label' => 'tenants:SomeJob', 'description' => 'tenants:Vendor\\Pkg\\Jobs\\SomeJob'])['name'])
+        ->toMatchArray(['text' => 'tenants:SomeJob', 'title' => 'tenants:Vendor\\Pkg\\Jobs\\SomeJob']);
 });
 
 it('labels a closure by its file and line relative to the base path', function () {

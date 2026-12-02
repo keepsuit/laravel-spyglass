@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\DB;
+use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 
 class FingerprintTarget
@@ -77,3 +78,24 @@ it('locates exceptions thrown by vendor code at the first application frame', fu
         ->and(ExceptionFingerprint::for($first))->not->toBe(ExceptionFingerprint::for($second))
         ->and(ExceptionFingerprint::for($query))->not->toBe(ExceptionFingerprint::for($otherQuery));
 });
+
+it('treats the files of the configured vendor packages as application code', function (array $packages, string $file, int $line) {
+    $exception = new RuntimeException('x');
+    (new ReflectionProperty(Exception::class, 'file'))->setValue($exception, base_path('vendor/acme/cms/src/Kernel.php'));
+    (new ReflectionProperty(Exception::class, 'line'))->setValue($exception, 10);
+    (new ReflectionProperty(Exception::class, 'trace'))->setValue($exception, [
+        ['file' => base_path('vendor/acme/cms/src/Pipeline.php'), 'line' => 30, 'function' => 'boot', 'class' => 'Acme\Cms\Kernel', 'type' => '->'],
+        ['file' => base_path('app/Http/Middleware/Wrap.php'), 'line' => 20, 'function' => 'run', 'class' => 'Acme\Cms\Pipeline', 'type' => '->'],
+        ['file' => base_path('vendor/laravel/framework/src/Pipeline.php'), 'line' => 40, 'function' => 'handle', 'class' => 'App\Http\Middleware\Wrap', 'type' => '->'],
+    ]);
+
+    config(['spyglass.modules.'.ExceptionsModule::class.'.application_packages' => $packages]);
+
+    expect(ExceptionFingerprint::location($exception))->toBe([$file, $line])
+        ->and(ExceptionFingerprint::for($exception))->toBe(sha1(RuntimeException::class."|{$file}|".($line === 10 ? 'Acme\Cms\Kernel->boot' : 'App\Http\Middleware\Wrap->handle')));
+})->with([
+    'not listed' => [[], 'app/Http/Middleware/Wrap.php', 20],
+    'another package' => [['acme/shop', 'other/*'], 'app/Http/Middleware/Wrap.php', 20],
+    'listed' => [['acme/cms'], 'vendor/acme/cms/src/Kernel.php', 10],
+    'wildcard' => [['acme/*'], 'vendor/acme/cms/src/Kernel.php', 10],
+]);

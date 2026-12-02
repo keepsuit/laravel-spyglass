@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { formatRelative, formatShort, type DetailsWidget, type Field, type SeriesWidget, type TableWidget } from './lib';
+import { filterLabel, formatRelative, formatShort, ignoredFilters, type DetailsWidget, type Field, type Filter, type MetricWidget, type SeriesWidget, type TableWidget, type Widget } from './lib';
 import { bucketSize, Details, Group, merge, Metrics, NoticeContext, Series, Table, Value, type Notice } from './widgets';
 
 afterEach(cleanup);
@@ -338,5 +338,37 @@ describe('Datetimes', () => {
         expect(formatRelative('2026-01-01T14:00:00.000Z', Date.parse('2026-01-01T12:00:00.000Z'))).toBe(
             new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(2, 'hour'),
         );
+    });
+});
+
+describe('filters a widget ignores', () => {
+    const filter = (key: string, label: string): Filter => ({ key, label, value: null, options: null });
+    const metric = (key: string, filters: string[]): MetricWidget => ({ type: 'metric', key, label: key, value: 1, filters });
+    const failed: TableWidget = { type: 'table', key: 'failed_jobs', label: 'Failed jobs', columns: [], rows: [], pagination: null, link: null, actions: [], filters: ['queue', 'scope'] };
+    const queue = filter('queue', 'Queue');
+    const scope = filter('scope', 'Scope');
+
+    it('lists the active filters a widget does not apply', () => {
+        expect(ignoredFilters([queue, scope], ['queue'])).toEqual(['Scope']);
+        expect(ignoredFilters([queue, scope], ['queue', 'scope'])).toEqual([]);
+        expect(ignoredFilters([], [])).toEqual([]);
+    });
+
+    it('names the only widget that applies a filter in its label', () => {
+        const page: Widget[] = [metric('processed', ['queue']), metric('failed', ['queue']), failed];
+
+        expect(filterLabel(scope, page)).toBe('Scope (failed jobs)');
+        expect(filterLabel(queue, page)).toBe('Queue');
+        expect(filterLabel(scope, [metric('processed', ['queue', 'scope']), failed])).toBe('Scope');
+        expect(filterLabel(scope, [failed])).toBe('Scope');
+        expect(filterLabel(scope, [metric('processed', ['queue']), { type: 'group', key: 'g', label: 'Queue', widgets: [{ ...failed, label: 'SQL errors' }], filters: [] }])).toBe('Scope (SQL errors)');
+    });
+
+    it('notes the ignored filters on a details widget', () => {
+        const widget: DetailsWidget = { type: 'details', key: 'group', label: 'Exception', items: [], actions: [], filters: [] };
+
+        wrap(<Details widget={widget} ignored={['Scope']} />);
+
+        expect(screen.getByText('Not filtered by Scope')).toBeTruthy();
     });
 });

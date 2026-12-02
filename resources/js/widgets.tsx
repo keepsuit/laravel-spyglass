@@ -488,11 +488,11 @@ function Note({ text }: { text: string }) {
 
 const alignRight = (field: Field) => field.type === 'number' || field.type === 'duration';
 
-export function Details({ widget }: { widget: DetailsWidget }) {
+export function Details({ widget, ignored = [] }: { widget: DetailsWidget; ignored?: string[] }) {
     const box = useBox();
     return (
         <section className={box}>
-            <Heading label={widget.label} ignored={[]}>
+            <Heading label={widget.label} ignored={ignored}>
                 {widget.actions.length > 0 && <Actions actions={widget.actions} />}
             </Heading>
             {widget.note && <Note text={widget.note} />}

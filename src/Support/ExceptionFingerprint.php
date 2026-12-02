@@ -2,6 +2,8 @@
 
 namespace Keepsuit\Spyglass\Support;
 
+use Illuminate\Support\Str;
+use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use Laravel\SerializableClosure\Support\ClosureStream;
 use Throwable;
 
@@ -65,14 +67,28 @@ final class ExceptionFingerprint
     }
 
     /**
-     * `$file` relative to the base path, or null outside the application or in `vendor/`.
+     * `$file` relative to the base path, or null outside the application or in `vendor/`, except for the
+     * packages listed in the `application_packages` option of the exceptions module.
      */
     public static function applicationPath(string $file): ?string
     {
         $base = rtrim(str_replace('\\', '/', base_path()), '/').'/';
         $file = str_replace('\\', '/', $file);
 
-        return str_starts_with($file, $base) && ! str_starts_with($file, $base.'vendor/') ? substr($file, strlen($base)) : null;
+        if (! str_starts_with($file, $base)) {
+            return null;
+        }
+
+        $path = substr($file, strlen($base));
+
+        if (! str_starts_with($path, 'vendor/')) {
+            return $path;
+        }
+
+        $package = implode('/', array_slice(explode('/', $path), 1, 2));
+        $packages = ExceptionsModule::config('application_packages', []);
+
+        return is_array($packages) && $packages !== [] && Str::is($packages, $package) ? $path : null;
     }
 
     /**

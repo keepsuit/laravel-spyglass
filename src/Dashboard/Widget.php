@@ -170,9 +170,10 @@ final class Widget
      * @param  list<Field>  $fields
      * @param  array<string, mixed>  $values
      * @param  list<Action>  $actions
+     * @param  list<string>  $filters
      * @return array<string, mixed>
      */
-    public static function details(string $key, string $label, array $fields, array $values, array $actions = [], ?string $note = null): array
+    public static function details(string $key, string $label, array $fields, array $values, array $actions = [], ?string $note = null, array $filters = []): array
     {
         $values = self::rows($fields, [$values])[0];
 
@@ -182,7 +183,7 @@ final class Widget
             'label' => $label,
             'items' => array_map(fn (array $field) => $field + ['value' => $values[$field['key']]], $fields),
             'actions' => $actions,
-            'filters' => [],
+            'filters' => $filters,
             ...($note === null ? [] : ['note' => $note]),
         ];
     }

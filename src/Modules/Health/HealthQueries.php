@@ -105,7 +105,15 @@ class HealthQueries
 
         foreach (HealthModule::config('packages') ?? [] as $label => $package) {
             if (InstalledVersions::isInstalled($package)) {
-                $checks[] = $this->check("package:{$package}", (string) $label, 'info', InstalledVersions::getPrettyVersion($package));
+                $version = (string) InstalledVersions::getPrettyVersion($package);
+                $reference = InstalledVersions::getReference($package);
+
+                // A branch name says nothing of the code deployed: its commit does.
+                if (str_starts_with($version, 'dev-') && $reference !== null && $reference !== '') {
+                    $version .= ' ('.substr($reference, 0, 7).')';
+                }
+
+                $checks[] = $this->check("package:{$package}", (string) $label, 'info', $version);
             }
         }
 

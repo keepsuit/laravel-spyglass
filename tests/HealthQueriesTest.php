@@ -1,5 +1,6 @@
 <?php
 
+use Composer\InstalledVersions;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -92,6 +93,28 @@ it('shows the application version and installed packages only when known', funct
         ->and($checks)->not->toHaveKey('package:keepsuit/laravel-spyglass');
 });
 
+it('shows the commit of a package installed from a branch, and a tagged version as it is', function () {
+    $installed = InstalledVersions::getRawData();
+    $package = fn (string $version, ?string $reference) => ['pretty_version' => $version, 'version' => $version, 'reference' => $reference, 'type' => 'library', 'install_path' => __DIR__, 'aliases' => [], 'dev_requirement' => false];
+    InstalledVersions::reload([...$installed, 'versions' => [
+        ...$installed['versions'],
+        'acme/branch' => $package('dev-main', '563d6b3f0a1e2b9c4d5e6f708192a3b4c5d6e7f8'),
+        'acme/tagged' => $package('2.1.0', '0123456789abcdef0123456789abcdef01234567'),
+        'acme/unknown' => $package('dev-main', null),
+    ]]);
+    config([moduleKey('health').'.packages' => ['Branch' => 'acme/branch', 'Tagged' => 'acme/tagged', 'Unknown' => 'acme/unknown']]);
+
+    try {
+        $checks = healthChecks();
+    } finally {
+        InstalledVersions::reload($installed);
+    }
+
+    expect($checks['package:acme/branch']['value'])->toBe('dev-main (563d6b3)')
+        ->and($checks['package:acme/tagged']['value'])->toBe('2.1.0')
+        ->and($checks['package:acme/unknown']['value'])->toBe('dev-main');
+});
+
 it('checks the default database once when Spyglass stores to a copy of it', function () {
     $checks = healthChecksOf('database');
     $check = $checks['database:'.config('database.default')];
@@ -134,7 +157,7 @@ it('checks the configured connections and cache stores', function () {
         ->and($checks['cache:second']['status'])->toBe('ok');
 });
 
-it('reports a database error with its SQLSTATE only', function () {
+it('reports a database error with its SQLSTATE and driver code only', function () {
     config([
         'database.connections.down' => ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => 1, 'database' => 'x', 'username' => 'secret-user', 'password' => 'x'],
         moduleKey('health').'.connections' => ['down'],
@@ -143,7 +166,7 @@ it('reports a database error with its SQLSTATE only', function () {
     $check = healthChecks()['database:down'];
 
     expect($check['status'])->toBe('error')
-        ->and($check['message'])->toBe('PDOException: SQLSTATE[HY000]');
+        ->and($check['message'])->toBe('PDOException: SQLSTATE[HY000] 2002');
 })->skip(! extension_loaded('pdo_mysql'), 'pdo_mysql is not installed.');
 
 it('gives up on a database server that does not answer after the timeout', function (string $driver) {
