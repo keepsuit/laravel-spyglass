@@ -36,7 +36,7 @@ class Reports
     public const int OCCURRENCES = 5;
 
     /** Frames of a trace always shown from the throw site. */
-    public const int THROW_SITE_FRAMES = 5;
+    protected const int THROW_SITE_FRAMES = 5;
 
     /** Items listed per module by `status()`. */
     protected const int LISTED = 5;
@@ -132,11 +132,9 @@ class Reports
     }
 
     /**
-     * A group with its sources, its latest occurrences and the trace of the latest one: application frames,
-     * consecutive vendor frames folded into their count, after the first frames from the throw site; all of them
-     * with `$full`. With a scope, as the dashboard page: totals and
-     * occurrences of that scope, sources across scopes. An occurrence message is null when it repeats the group's.
-     * Null when unknown.
+     * A group with its sources, its latest occurrences and the trace of the latest one, as `trace()` with `$full`.
+     * With a scope, as the dashboard page: totals and occurrences of that scope, sources across scopes. An
+     * occurrence message is null when it repeats the group's. Null when unknown.
      *
      * @return array<string, mixed>|null
      */
@@ -449,7 +447,9 @@ class Reports
             $last = array_key_last($frames);
 
             // Frames outside the base path are stored absolute.
-            if ($full || $index < self::THROW_SITE_FRAMES || (is_string($file) && ! preg_match('~^(/|[A-Za-z]:[/\\\\])~', $file) && ExceptionFingerprint::isApplication($file))) {
+            $application = is_string($file) && ! preg_match('~^(/|[A-Za-z]:[/\\\\])~', $file) && ExceptionFingerprint::isApplication($file);
+
+            if ($full || $index < self::THROW_SITE_FRAMES || $application) {
                 $frames[] = ['file' => $file, 'line' => $frame['line'] ?? null, 'function' => $frame['function'] ?? null];
             } elseif ($last !== null && isset($frames[$last]['vendor_frames'])) {
                 $frames[$last]['vendor_frames']++;

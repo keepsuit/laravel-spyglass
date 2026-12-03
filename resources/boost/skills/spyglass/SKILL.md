@@ -29,8 +29,8 @@ Prefix every command with the production prefix documented in the application's 
 | `spyglass:status` | Per-module summary, the entry point |
 | `spyglass:exceptions` | Exception groups, last seen first (`--unresolved`, `--since`, `--scope`) |
 | `spyglass:exception <fingerprint>` | One exception in detail (`--scope`, `--limit` occurrences) |
-| `spyglass:jobs --failed` / `spyglass:jobs <uuid>` | Failed jobs, or one with its context and exception |
-| `spyglass:schedule --failed` / `spyglass:schedule <key>` | Failing tasks (last run failed or interrupted, or a missed task), or one with its last failed run and the end of its output |
+| `spyglass:jobs --failed` / `spyglass:jobs <uuid>` | Failed jobs, or one with its context and exception, whose trace is shown as in `spyglass:exception` |
+| `spyglass:schedule --failed` / `spyglass:schedule <key>` | Failing tasks (last run failed or interrupted, or a missed task), or one with its last failed run, its exception (trace shown as in `spyglass:exception`) and the end of its output |
 | `spyglass:logs` | Log entries at `--level` (default `warning`) and above |
 | `spyglass:retry <uuid>` / `spyglass:forget <uuid>` | Write: retries or deletes a failed job and updates the Spyglass list. `queue:retry` / `queue:forget` leave it listed |
 | `spyglass:resolve <fingerprint>` | Write: resolves the exception in every scope; `--reopen` reverses it |

@@ -92,8 +92,9 @@ it('records a group and an occurrence through the exception handler', function (
         'message' => 'Order 12 failed',
         'user_id' => null,
     ])
-        ->and($trace[0])->toBe(['file' => __FILE__, 'line' => $e->getTrace()[0]['line'], 'function' => 'sameSiteException'])
-        ->and($trace[1])->toHaveKeys(['file', 'line', 'function'])->not->toHaveKey('args');
+        ->and($trace[0])->toBe(['file' => __FILE__, 'line' => $e->getLine(), 'function' => 'sameSiteException'])
+        ->and($trace[1])->toBe(['file' => __FILE__, 'line' => $e->getTrace()[0]['line'], 'function' => 'sameSiteException'])
+        ->and($trace[2])->toHaveKeys(['file', 'line', 'function'])->not->toHaveKey('args');
 });
 
 it('keeps reporting to the log after recording', function () {

@@ -236,17 +236,34 @@ class ExceptionsModule extends Module
     }
 
     /**
-     * Location and callee of each frame. Arguments are left out: they can hold anything.
+     * Location and callee of each frame, starting with the throw point: `getTrace()` leaves it out. Arguments are
+     * left out: they can hold anything.
      *
-     * @return list<array{file: ?string, line: ?int, function: string}>
+     * @return list<array{file: ?string, line: ?int, function: ?string}>
      */
     protected function trace(Throwable $e): array
     {
-        return array_map(fn (array $frame) => [
-            'file' => isset($frame['file']) ? Text::clip($this->relative($frame['file']), 255) : null,
-            'line' => $frame['line'] ?? null,
-            'function' => Text::clip(($frame['class'] ?? '').($frame['type'] ?? '').$frame['function'], 255),
-        ], array_slice($e->getTrace(), 0, self::MAX_FRAMES));
+        $trace = $e->getTrace();
+        $frames = [];
+
+        // Each trace frame names the function called at its line, so the one containing the throw point is the first.
+        foreach ([['file' => $e->getFile(), 'line' => $e->getLine()], ...$trace] as $i => $frame) {
+            $frames[] = [
+                'file' => isset($frame['file']) ? Text::clip($this->relative($frame['file']), 255) : null,
+                'line' => $frame['line'] ?? null,
+                'function' => $this->callee($i === 0 ? ($trace[0] ?? null) : $frame),
+            ];
+        }
+
+        return array_slice($frames, 0, self::MAX_FRAMES);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $frame
+     */
+    protected function callee(?array $frame): ?string
+    {
+        return $frame === null ? null : Text::clip(($frame['class'] ?? '').($frame['type'] ?? '').$frame['function'], 255);
     }
 
     protected function relative(string $file): string

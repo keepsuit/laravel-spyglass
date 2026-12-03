@@ -196,6 +196,8 @@ it('shows an exception with the throw-site frames, application frames, folded ve
             ['file' => 'artisan', 'line' => 13, 'function' => 'handle'],
         ])
         ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--full' => true])['trace'])->toBe($frames)
+        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint])[1])->not->toContain('Kernel.php')
+        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint, '--full' => true])[1])->toContain('Kernel.php')
         ->and($exception['occurrences'])->toHaveCount(5)
         ->and(array_column($exception['occurrences'], 'occurred_at'))->each->toStartWith('2026-03-02T10:0')
         ->and(substr($exception['occurrences'][1]['occurred_at'], 0, 16))->toBe('2026-03-02T10:07')
@@ -250,6 +252,21 @@ it('shows a failed job with its context, settings and exception, without the res
         ->and($job['actions'])->toBe(['php artisan spyglass:retry job-1', 'php artisan spyglass:forget job-1', 'php artisan spyglass:exception '.str_repeat('a', 40)])
         ->and($markdown)->toStartWith('# Failed job')
         ->and(json_encode($job).$markdown)->not->toContain('SENTINEL');
+});
+
+it('shows the first frames from the throw site on a failed job', function () {
+    app('queue.failer')->log('database', 'default', json_encode(['uuid' => 'job-1']), new RuntimeException('Sync failed'));
+    agentFailedJob('job-1', '2026-03-02 09:00:00');
+    seedExceptionGroup(str_repeat('a', 40));
+    agentOccurrence(str_repeat('a', 40), '2026-03-02 09:00:00', ['body' => json_encode([
+        ['file' => 'vendor/laravel/framework/src/Queue/Queue.php', 'line' => 5, 'function' => 'availableAt'],
+        ['file' => 'app/Jobs/Sync.php', 'line' => 6, 'function' => 'handle'],
+    ])]);
+
+    expect(agentJson('spyglass:jobs', ['uuid' => 'job-1'])['exception']['trace'])->toBe([
+        ['file' => 'vendor/laravel/framework/src/Queue/Queue.php', 'line' => 5, 'function' => 'availableAt'],
+        ['file' => 'app/Jobs/Sync.php', 'line' => 6, 'function' => 'handle'],
+    ]);
 });
 
 it('leaves exception references out of jobs and runs while the exceptions module is disabled', function () {
