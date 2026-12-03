@@ -735,7 +735,7 @@ it('answers the status report on the overview', function () {
 
     expect($status['since'])->toBe('2026-03-01T12:00:30Z')
         ->and(array_keys($status['modules']))->toBe(['exceptions', 'queue', 'schedule', 'logs', 'health'])
-        ->and($status['modules']['exceptions'])->toMatchArray(['count' => 1, 'next' => 'spyglass:exceptions --unresolved'])
+        ->and($status['modules']['exceptions'])->toMatchArray(['count' => 1])->not->toHaveKey('next')
         ->and($this->getJson('/spyglass/api/overview?format=agent&since=7d')->json('since'))->toBe('2026-02-23T12:00:30Z');
 });
 
@@ -755,7 +755,7 @@ it('answers exception reports with the options of the console commands, scope in
         ->and($unresolved)->toMatchArray(['has_more' => false, 'scope' => null])
         ->and(array_column($unresolved['items'], 'fingerprint'))->toBe([$fingerprint])
         ->and($scoped)->toMatchArray(['fingerprint' => $fingerprint, 'scope' => 'tenant:a', 'count' => 1])
-        ->and(array_column($scoped['occurrences'], 'message'))->toBe(['Boom'])
+        ->and(array_column($scoped['occurrences'], 'scope'))->toBe(['tenant:a'])
         ->and($this->getJson('/spyglass/api/exceptions?format=agent&scope=tenant:b')->json('items.0.message'))->toBe('In b');
 
     $this->getJson('/spyglass/api/exceptions/'.str_repeat('f', 40).'?format=agent')->assertNotFound();
@@ -841,8 +841,8 @@ it('offers the Markdown of the exception, failed job and failing task as a promp
     $markdown = $this->get("/spyglass/api/exceptions/{$fingerprint}?scope=tenant:a&format=agent-markdown")->assertOk();
 
     expect($markdown->headers->get('Content-Type'))->toBe('text/markdown; charset=utf-8')
-        ->and($markdown->getContent())->toStartWith("# Exception\n")->toContain("- fingerprint: {$fingerprint}", '- scope: tenant:a')->not->toContain('In b')
-        ->and($this->get("/spyglass/api/queue/failed-jobs/{$uuid}?format=agent-markdown")->assertOk()->getContent())->toStartWith("# Failed job\n")->toContain($uuid)->not->toContain('payload')
+        ->and($markdown->getContent())->toStartWith("# Exception\n")->toContain("- fingerprint: `{$fingerprint}`", '- scope: `tenant:a`')->not->toContain('In b')
+        ->and($this->get("/spyglass/api/queue/failed-jobs/{$uuid}?format=agent-markdown")->assertOk()->getContent())->toStartWith("# Failed job\n")->toContain($uuid)->not->toContain('payload')->not->toContain('spyglass:retry')
         ->and($this->get('/spyglass/api/schedule/'.sha1('inspire').'?format=agent-markdown')->assertOk()->getContent())->toStartWith("# Scheduled task\n")->toContain('status: interrupted');
 
     $this->getJson('/spyglass/api/exceptions/'.str_repeat('f', 40).'?format=agent-markdown')->assertNotFound();

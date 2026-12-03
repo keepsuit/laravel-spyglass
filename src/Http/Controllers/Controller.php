@@ -53,7 +53,8 @@ abstract class Controller
 
     /**
      * With `?format=agent`, the `Reports` array of the page instead of its widgets; with `agent-markdown`, its
-     * Markdown. Null without either, for the widgets.
+     * Markdown. Null without either, for the widgets. Without the console commands of `actions` and `next`: here
+     * they would run against the reader's own copy of the application, not this site.
      *
      * @param  Closure(Reports): (array<string, mixed>|null)  $build  null when not found
      * @return array<string, mixed>|Response|null
@@ -70,7 +71,18 @@ abstract class Controller
 
         abort_if($report === null, 404);
 
+        $report = self::withoutCommands($report);
+
         return $format === 'agent' ? $report : response(Markdown::render($title, $report), 200, ['Content-Type' => 'text/markdown; charset=utf-8']);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $report
+     * @return array<array-key, mixed>
+     */
+    protected static function withoutCommands(array $report): array
+    {
+        return array_map(fn ($value) => is_array($value) ? self::withoutCommands($value) : $value, array_diff_key($report, ['actions' => true, 'next' => true]));
     }
 
     /**

@@ -17,7 +17,7 @@ Prefix every command with the production prefix documented in the application's 
    - Completion: you know which module holds the problem, and its `next` command.
 2. Drill down with that module's command (table below) until you hold a fingerprint, a job uuid or a task.
    - Completion: the failing code location or the failing service is identified.
-3. Read the exception with `spyglass:exception <fingerprint> --json`: application frames of the latest trace, vendor frames folded into a count, sources and the latest occurrences. Then read the application code at those frames.
+3. Read the exception with `spyglass:exception <fingerprint> --json`: application frames of the latest trace, vendor frames folded into a count, sources and the latest occurrences (`message` null when it repeats the exception's). Then read the application code at those frames.
    - Completion: the cause is explained by a line of application code, a configuration value or an external service.
 4. Once the fix is deployed, offer to run `spyglass:resolve <fingerprint>`, and `spyglass:retry <uuid>` for the jobs that failed on it: a newer occurrence reopens the exception, so a regression shows again.
    - Completion: the user has accepted or declined each write.

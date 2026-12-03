@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Logs\LogsModule;
@@ -195,6 +196,7 @@ it('shows an exception with application frames, folded vendor frames and the lat
         ->and(array_column($exception['occurrences'], 'occurred_at'))->each->toStartWith('2026-03-02T10:0')
         ->and(substr($exception['occurrences'][1]['occurred_at'], 0, 16))->toBe('2026-03-02T10:07')
         ->and($exception['occurrences'][1]['context'])->toBe(['tenant' => 'acme'])
+        ->and(array_column($exception['occurrences'], 'message'))->toBe([null, 'Boom 7', 'Boom 6', 'Boom 5', 'Boom 4'])
         ->and(array_keys($exception['occurrences'][0]))->toBe(['occurred_at', 'message', 'cause_class', 'cause_message', 'source_type', 'source', 'user_id', 'scope', 'scope_label', 'context'])
         ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--limit' => 2])['occurrences'])->toHaveCount(2);
 });
@@ -219,7 +221,7 @@ it('lists failed jobs without their payload', function () {
         ->and(array_keys($jobs['items'][0]))->toBe(['uuid', 'failed_at', 'job', 'connection', 'queue', 'attempts', 'exception_class', 'fingerprint', 'scope', 'scope_label'])
         ->and($jobs['items'][1]['scope_label'])->toBe('tenant:acme')
         ->and($jobs['items'][0]['failed_at'])->toBe('2026-03-02T09:00:00Z')
-        ->and($jobs['actions'])->toBe('php artisan spyglass:retry <uuid> | php artisan spyglass:forget <uuid> | php artisan spyglass:exception <fingerprint>')
+        ->and($jobs['actions'])->toBe(['php artisan spyglass:retry <uuid>', 'php artisan spyglass:forget <uuid>', 'php artisan spyglass:exception <fingerprint>'])
         ->and(array_column(agentJson('spyglass:jobs', ['--failed' => true, '--scope' => 'tenant:acme'])['items'], 'uuid'))->toBe(['job-2'])
         ->and(json_encode($jobs).$markdown)->not->toContain('SENTINEL')
         ->and($failer->find('job-1'))->not->toBeNull();
@@ -230,8 +232,8 @@ it('requires --failed or a uuid to read jobs', function () {
         ->and(agentCommand('spyglass:jobs', ['uuid' => 'nope']))->toBe([1, "Error: No failed job [nope].\n"]);
 });
 
-it('shows a failed job with its context and exception, without its payload', function () {
-    app('queue.failer')->log('database', 'default', json_encode(['uuid' => 'job-1', 'data' => ['secret' => 'SENTINEL-PAYLOAD']]), new RuntimeException('SENTINEL-EXCEPTION'));
+it('shows a failed job with its context, settings and exception, without the rest of its payload', function () {
+    app('queue.failer')->log('database', 'default', json_encode(['uuid' => 'job-1', 'maxTries' => 3, 'timeout' => 60, 'backoff' => '10,30', 'retryUntil' => 1772445600, 'data' => ['secret' => 'SENTINEL-PAYLOAD']]), new RuntimeException('SENTINEL-EXCEPTION'));
     agentFailedJob('job-1', '2026-03-02 09:00:00');
     seedExceptionGroup(str_repeat('a', 40), ['message' => 'Sync failed']);
 
@@ -239,13 +241,16 @@ it('shows a failed job with its context and exception, without its payload', fun
     [, $markdown] = agentCommand('spyglass:jobs', ['uuid' => 'job-1']);
 
     expect($job)->toMatchArray(['uuid' => 'job-1', 'context' => ['tenant' => 'acme'], 'fingerprint' => str_repeat('a', 40)])
-        ->and($job['exception'])->toBe(['fingerprint' => str_repeat('a', 40), 'class' => RuntimeException::class, 'message' => 'Sync failed', 'location' => 'app/Foo.php:1', 'status' => 'unresolved'])
+        ->and($job['settings'])->toBe(['maxTries' => 3, 'maxExceptions' => null, 'timeout' => 60, 'backoff' => '10,30', 'retryUntil' => '2026-03-02T10:00:00Z'])
+        ->and($job['exception'])->toBe(['message' => 'Sync failed', 'location' => 'app/Foo.php:1', 'status' => 'unresolved', 'trace' => []])
+        ->and($job['actions'])->toBe(['php artisan spyglass:retry job-1', 'php artisan spyglass:forget job-1', 'php artisan spyglass:exception '.str_repeat('a', 40)])
         ->and($markdown)->toStartWith('# Failed job')
         ->and(json_encode($job).$markdown)->not->toContain('SENTINEL');
 });
 
 it('leaves exception references out of jobs and runs while the exceptions module is disabled', function () {
     config()->set(moduleKey('exceptions').'.enabled', false);
+    app('queue.failer')->log('database', 'default', json_encode(['uuid' => 'job-1']), new RuntimeException('Boom'));
     agentFailedJob('job-1', '2026-03-02 09:00:00');
     agentTask('reports:send', 'failed', ['exception_class' => RuntimeException::class, 'fingerprint' => str_repeat('f', 40)]);
 
@@ -301,7 +306,8 @@ it('shows a scheduled task with its last failed run', function () {
 
     expect($task)->toMatchArray(['label' => 'reports:send', 'last_status' => 'success'])
         ->and($run)->toMatchArray(['status' => 'failed', 'started_at' => '2026-03-02T11:00:00Z', 'exit_code' => 1, 'scope_label' => 'tenant:acme', 'exception_class' => RuntimeException::class])
-        ->and($run['exception'])->toMatchArray(['fingerprint' => str_repeat('f', 40), 'message' => 'Mailer down'])
+        ->and($run['fingerprint'])->toBe(str_repeat('f', 40))
+        ->and($run['exception'])->toMatchArray(['message' => 'Mailer down'])
         ->and($run['output_tail'])->toStartWith('…')->toEndWith('at the end')
         ->and(mb_strlen($run['output_tail']))->toBe(1001)
         ->and(agentCommand('spyglass:schedule', ['task' => 'nope']))->toBe([1, "Error: No scheduled task [nope].\n"]);
@@ -328,21 +334,42 @@ it('lists log entries at a level and above', function () {
         ->and(agentCommand('spyglass:logs', ['--level' => 'loud'])[0])->toBe(1);
 });
 
-it('prints compact Markdown by default, stored text raw and on one line', function () {
-    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-02 10:00:00', 'message' => "Unexpected <error>tag</error> in Århus\n  on line two"]);
+it('prints compact Markdown by default, stored text in inline code and on one line', function () {
+    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-02 10:00:00', 'message' => "Unexpected <error>tag</error> in `Århus`\n  on line two"]);
 
     [$exitCode, $output] = agentCommand('spyglass:exceptions');
 
     expect($exitCode)->toBe(0)
-        ->and($output)->toStartWith("# Exceptions\n\n- since: 2026-03-01T12:00:30Z\n- scope: -\n- has_more: no\n\n## items\n\n- fingerprint: ".str_repeat('a', 40).' · ')
-        ->and($output)->toContain('message: Unexpected <error>tag</error> in Århus ⏎ on line two · ');
+        ->and($output)->toStartWith("# Exceptions\n\n- since: 2026-03-01T12:00:30Z\n- scope: -\n- has_more: no\n\n## items\n\n- fingerprint: `".str_repeat('a', 40).'` · ')
+        ->and($output)->toContain('message: ``Unexpected <error>tag</error> in `Århus` ⏎ on line two`` · ');
+});
+
+it('drops empty fields from Markdown rows only', function () {
+    $fingerprint = str_repeat('a', 40);
+    seedExceptionGroup($fingerprint, ['last_seen_at' => '2026-03-02 10:00:00']);
+    agentOccurrence($fingerprint, '2026-03-02 10:01:00');
+
+    [, $output] = agentCommand('spyglass:exception', ['fingerprint' => $fingerprint]);
+
+    expect($output)->toContain("- resolved_at: -\n")
+        ->and($output)->toMatch('/^- occurred_at: 2026-03-02T10:01:00Z · /m')
+        ->and($output)->not->toMatch('/^- occurred_at: .*(message|cause_class|user_id):/m');
+});
+
+it('folds the scope label into the scope in Markdown', function () {
+    agentLog('error', 'Labelled', '2026-03-02 11:00:00', ['scope' => 'tenant:acme']);
+    Spyglass::resolveScopeLabelsUsing(fn (array $scopes) => ['tenant:acme' => 'Acme store']);
+
+    [, $output] = agentCommand('spyglass:logs');
+
+    expect($output)->toContain('scope: `tenant:acme` (Acme store)')->not->toContain('scope_label');
 });
 
 it('nests sections in the Markdown status', function () {
     [, $output] = agentCommand('spyglass:status');
 
     expect($output)->toContain("## modules\n")
-        ->and($output)->toContain("### exceptions\n\n- summary: 0 unresolved exceptions\n- count: 0\n- has_more: no\n- items: none\n- next: spyglass:exceptions --unresolved\n");
+        ->and($output)->toContain("### exceptions\n\n- summary: 0 unresolved exceptions\n- count: 0\n- has_more: no\n- items: none\n- next: `spyglass:exceptions --unresolved`\n");
 });
 
 it('rejects an invalid --since or --limit', function (array $options, string $error) {
