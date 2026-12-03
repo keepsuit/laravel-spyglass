@@ -99,3 +99,25 @@ it('treats the files of the configured vendor packages as application code', fun
     'listed' => [['acme/cms'], 'vendor/acme/cms/src/Kernel.php', 10],
     'wildcard' => [['acme/*'], 'vendor/acme/cms/src/Kernel.php', 10],
 ]);
+
+it('locates an exception whose only application frame is an entry point at the throw site', function (string $entryPoint) {
+    $thrownIn = function (string $file, int $line) use ($entryPoint): RuntimeException {
+        $exception = new RuntimeException('x');
+        (new ReflectionProperty(Exception::class, 'file'))->setValue($exception, base_path($file));
+        (new ReflectionProperty(Exception::class, 'line'))->setValue($exception, $line);
+        (new ReflectionProperty(Exception::class, 'trace'))->setValue($exception, [
+            ['file' => base_path('vendor/laravel/framework/src/Queue/Worker.php'), 'line' => 30, 'function' => 'process', 'class' => 'Illuminate\Queue\Worker', 'type' => '->'],
+            ['file' => base_path('vendor/laravel/framework/src/Console/Command.php'), 'line' => 40, 'function' => 'handle', 'class' => 'Illuminate\Foundation\Console\Kernel', 'type' => '->'],
+            ['file' => base_path($entryPoint), 'line' => 35, 'function' => 'handle', 'class' => 'Illuminate\Foundation\Console\Kernel', 'type' => '->'],
+        ]);
+
+        return $exception;
+    };
+
+    $carbon = $thrownIn('vendor/nesbot/carbon/src/Carbon/Traits/Units.php', 10);
+    $other = $thrownIn('vendor/acme/lib/src/Client.php', 20);
+
+    expect(ExceptionFingerprint::location($carbon))->toBe(['vendor/nesbot/carbon/src/Carbon/Traits/Units.php', 10])
+        ->and(ExceptionFingerprint::for($carbon))->not->toBe(ExceptionFingerprint::for($other))
+        ->and(ExceptionFingerprint::location($thrownIn($entryPoint, 35)))->toBe([$entryPoint, 35]);
+})->with(['artisan', 'public/index.php']);

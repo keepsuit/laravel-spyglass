@@ -68,7 +68,8 @@ final class ExceptionFingerprint
 
     /**
      * `$file` relative to the base path, or null outside the application or in `vendor/`, except for the
-     * packages listed in the `application_packages` option of the exceptions module.
+     * packages listed in the `application_packages` option of the exceptions module. The entry points are
+     * not located either: every request or command has their frame.
      */
     public static function applicationPath(string $file): ?string
     {
@@ -80,6 +81,10 @@ final class ExceptionFingerprint
         }
 
         $path = substr($file, strlen($base));
+
+        if ($path === 'artisan' || $path === 'public/index.php') {
+            return null;
+        }
 
         return self::isApplication($path) ? $path : null;
     }
