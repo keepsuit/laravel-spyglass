@@ -128,7 +128,7 @@ class QueueQueries
     /**
      * Current sizes of the queues seen since `$since`. A size is null when the driver cannot report it.
      *
-     * @return Collection<int, array{connection: string, queue: string, pending: ?int, reserved: ?int, delayed: ?int}>
+     * @return Collection<int, array{connection: string, queue: string, pending: ?int, running: ?int, delayed: ?int}>
      */
     public function sizes(CarbonInterface $since): Collection
     {
@@ -161,7 +161,7 @@ class QueueQueries
     }
 
     /**
-     * @return array{connection: string, queue: string, pending: ?int, reserved: ?int, delayed: ?int}
+     * @return array{connection: string, queue: string, pending: ?int, running: ?int, delayed: ?int}
      */
     protected function queueSizes(string $connection, string $queue): array
     {
@@ -169,7 +169,7 @@ class QueueQueries
             'connection' => $connection,
             'queue' => $queue,
             'pending' => $this->size(fn () => Queue::connection($connection)->pendingSize($queue)),
-            'reserved' => $this->size(fn () => Queue::connection($connection)->reservedSize($queue)),
+            'running' => $this->size(fn () => Queue::connection($connection)->reservedSize($queue)),
             'delayed' => $this->size(fn () => Queue::connection($connection)->delayedSize($queue)),
         ];
     }

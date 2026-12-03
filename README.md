@@ -30,7 +30,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 
 | Module | Shows |
 |---|---|
-| **Schedule** | Every scheduled task with its last run, duration, outcome and output, the next run and missed runs |
+| **Schedule** | Every scheduled task with its last run, duration, outcome and output, the next run and missed tasks |
 | **Queue** | Queued, processed, failed, released and timed out jobs per queue and job class, pending, running and delayed sizes, failed jobs with retry and delete |
 | **Exceptions** | Exceptions grouped by class and location, with their occurrences, sources and trace, first and last seen, resolve, and reopen on a new occurrence |
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
@@ -190,7 +190,7 @@ Spyglass gives a coding agent the same reports as the dashboard, from the consol
 | `spyglass:exceptions` | Exception groups (`--since`, `--scope`, `--unresolved`, `--limit`) |
 | `spyglass:exception {fingerprint}` | An exception with its application frames, sources and latest occurrences (`--scope`, `--limit`, default 5) |
 | `spyglass:jobs --failed` | Failed jobs, or one with `spyglass:jobs {uuid}` |
-| `spyglass:schedule --failed` | Scheduled tasks whose last run failed or was interrupted, or that missed a run, or one with its last failed run with `spyglass:schedule {key}` |
+| `spyglass:schedule --failed` | Scheduled tasks whose last run failed or was interrupted, or that missed their due time, or one with its last failed run with `spyglass:schedule {key}` |
 | `spyglass:logs` | Log entries at `--level` (default `warning`) and above (`--since`, `--scope`, `--limit`) |
 | `spyglass:retry {uuid}`, `spyglass:forget {uuid}` | Retries or deletes a failed job, as the dashboard does. Laravel's `queue:retry` and `queue:forget` leave the job in the Spyglass list until it is pruned |
 | `spyglass:resolve {fingerprint}` | Resolves an exception in every scope, or reopens it with `--reopen` |

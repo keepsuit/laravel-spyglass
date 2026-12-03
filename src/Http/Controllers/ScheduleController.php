@@ -41,7 +41,7 @@ class ScheduleController extends Controller
                 Widget::field('last_duration_ms', 'Duration', 'duration', sortable: true),
                 Widget::field('next_run', 'Next run', 'datetime', sortable: true),
                 Widget::field('missed', 'Missed', 'boolean'),
-                Widget::field('stale', 'Removed', 'boolean'),
+                Widget::field('removed', 'Removed', 'boolean'),
             ], $this->queries->tasks()->map(self::flatten(...)), link: 'schedule/{key}'),
         ]);
     }
@@ -75,7 +75,7 @@ class ScheduleController extends Controller
                 Widget::field('next_run', 'Next run', 'datetime'),
                 Widget::field('missed', 'Missed', 'boolean'),
                 Widget::field('overlapping', 'Overlapping', 'boolean'),
-                Widget::field('stale', 'Removed', 'boolean'),
+                Widget::field('removed', 'Removed', 'boolean'),
                 Widget::field('last_skipped_at', 'Last skipped at', 'datetime'),
                 Widget::field('last_skip_reason', 'Last skip reason'),
                 Widget::field('first_seen_at', 'First seen at', 'datetime'),

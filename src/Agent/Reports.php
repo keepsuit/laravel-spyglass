@@ -236,7 +236,7 @@ class Reports
     public function schedule(bool $failed = false, int $limit = self::LIMIT): array
     {
         $tasks = app(ScheduleQueries::class)->tasks()
-            ->reject(fn (array $task) => $task['stale'])
+            ->reject(fn (array $task) => $task['removed'])
             ->filter(fn (array $task) => ! $failed || ScheduleQueries::failing($task))
             ->values();
 

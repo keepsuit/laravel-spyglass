@@ -29,7 +29,7 @@ class ScheduleQueries
     protected const int RECENT_RUNS = 10;
 
     /** A task the scheduler stopped publishing this long before the newest publish was removed from the schedule. */
-    protected const int STALE_AFTER = 300;
+    protected const int REMOVED_AFTER = 300;
 
     public function __construct(protected Spyglass $spyglass) {}
 
@@ -39,8 +39,8 @@ class ScheduleQueries
      * since, and passed after the task was first seen. Stale tasks are never missed. Tasks that do not run
      * in the current environment are left out: they never fire any event here.
      *
-     * Each task has the columns of its row, `environments` decoded, and `stale`, `next_run` (null when
-     * stale), `last_run`, `missed` and `recent`: the `status` and `started_at` of its latest runs, oldest
+     * Each task has the columns of its row, `environments` decoded, and `removed`, `next_run` (null when
+     * removed), `last_run`, `missed` and `recent`: the `status` and `started_at` of its latest runs, oldest
      * first, or null for a sub-minute task, whose successful runs are not kept.
      *
      * @return Collection<int, array<string, mixed>>
@@ -97,7 +97,7 @@ class ScheduleQueries
 
         $overlapping = $lastRun !== null && $this->overlapped($lastRun, $previousRun, (bool) $task->without_overlapping);
 
-        $stale = $this->date($task->last_seen_at)->lt($newest->copy()->subSeconds(self::STALE_AFTER));
+        $removed = $this->date($task->last_seen_at)->lt($newest->copy()->subSeconds(self::REMOVED_AFTER));
 
         if ($lastRun !== null) {
             $lastRun['status'] = $this->status($lastRun, superseded: false);
@@ -130,13 +130,13 @@ class ScheduleQueries
             'last_seen_at' => $task->last_seen_at,
             'last_skipped_at' => $task->last_skipped_at,
             'last_skip_reason' => $task->last_skip_reason,
-            'stale' => $stale,
+            'removed' => $removed,
             'last_run' => $lastRun,
             'overlapping' => $overlapping,
             'recent' => $recent,
         ];
 
-        return [...$task, 'next_run' => $stale ? null : $this->nextRun($task), 'missed' => ! $stale && $this->missed($task)];
+        return [...$task, 'next_run' => $removed ? null : $this->nextRun($task), 'missed' => ! $removed && $this->missed($task)];
     }
 
     /**

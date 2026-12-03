@@ -80,7 +80,7 @@ class OverviewController extends Controller
 
         if (isset($modules['schedule'])) {
             $tasks = app(ScheduleQueries::class)->tasks()
-                ->reject(fn (array $task) => $task['stale'])
+                ->reject(fn (array $task) => $task['removed'])
                 ->map(fn (array $task) => [...ScheduleController::flatten($task), 'attention' => ScheduleQueries::failing($task)]);
             $attention = $tasks->where('attention', true)->count();
 
