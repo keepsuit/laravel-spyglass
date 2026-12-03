@@ -111,8 +111,8 @@ it('locates an exception whose only application frame is an entry point at the t
         (new ReflectionProperty(Exception::class, 'line'))->setValue($exception, $line);
         (new ReflectionProperty(Exception::class, 'trace'))->setValue($exception, [
             ['file' => base_path('vendor/laravel/framework/src/Foundation/Application.php'), 'line' => 30, 'function' => 'process', 'class' => 'Illuminate\Foundation\Application', 'type' => '->'],
-            ['file' => base_path('vendor/laravel/framework/src/'.$kernel.'.php'), 'line' => 40, 'function' => 'handle', 'class' => 'Illuminate\Foundation\Http\Kernel', 'type' => '->'],
-            ['file' => base_path($entryPoint), 'line' => 35, 'function' => 'handleRequest', 'class' => 'Illuminate\Foundation\Application', 'type' => '->'],
+            ['file' => base_path('vendor/laravel/framework/src/'.$kernel.'.php'), 'line' => 40, 'function' => 'handle', 'class' => 'Illuminate\\Foundation\\'.str_replace('/', '\\', $kernel), 'type' => '->'],
+            ['file' => base_path($entryPoint), 'line' => 35, 'function' => $kernel === 'Console/Kernel' ? 'handleCommand' : 'handleRequest', 'class' => 'Illuminate\Foundation\Application', 'type' => '->'],
         ]);
 
         return $exception;
@@ -130,7 +130,7 @@ it('locates an exception whose only application frame is an entry point at the t
     'a custom public path' => ['public_html/index.php', 'Http/Kernel', 'public_html'],
 ]);
 
-it('groups callbacks defined in an entry point at their own line', function () {
+it('locates a callback that throws in an entry point at its own line', function () {
     $thrownAt = function (int $line): RuntimeException {
         $exception = new RuntimeException('x');
         (new ReflectionProperty(Exception::class, 'file'))->setValue($exception, base_path('public/index.php'));
