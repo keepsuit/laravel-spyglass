@@ -213,7 +213,16 @@ The same reports are available from the browser, behind the same authorization:
 
 ## Known limitations
 
-### Schedule
+- Exceptions with their own `report()` method, or stopped by an application `reportable` callback registered earlier (returning `false` or calling `stop()`), are not recorded.
+- With a `database` cache store, occurrences and log entries are throttled per process only, so several processes can store the same one in a minute, and a cache query inside an open transaction could abort it on PostgreSQL. With stancl/tenancy this is often the store in use: see [Storage and cache](#storage-and-cache).
+- A process killed by a signal loses the entries still in memory. Queue workers stop gracefully on `SIGTERM` and lose nothing; a scheduled task interrupted this way loses its logs and exceptions, and its run shows as interrupted after `interrupted_after`. To try Spyglass from tinker, run `php artisan tinker --execute="..."` or leave the session with `exit`.
+- With a scope filter, exception counts are approximate (a lower bound), and resolving or reopening an exception applies to every scope.
+- `Bus::batch()` on the `database` queue driver does not fire `JobQueued`, so the `queued` counter undercounts batched jobs there.
+
+<details>
+<summary>Edge cases</summary>
+
+#### Schedule
 
 - On Laravel 12, a background run skipped for overlap mid-execution shows as interrupted.
 - On Laravel 12, a sub-minute task skipped for overlap right after a failed execution can be recorded as failed.
@@ -229,27 +238,21 @@ The same reports are available from the browser, behind the same authorization:
 - Scheduled tasks with the same command, description or closure line share one row, as one task at several times. Jobs of the same class are told apart only by constructor arguments kept in a property of the same name, and objects only by their class.
 - With the schedule module disabled, exceptions and logs of scheduled tasks have the `schedule:run` command as their source, not the task.
 
-### Queue
+#### Queue
 
 - The `Pending` card reads the queue backend at request time, cached for a few seconds: it has no history.
-- `Bus::batch()` on the `database` queue driver does not fire `JobQueued`, so the `queued` counter undercounts batched jobs there.
 - On SQLite, a worker timeout inside an open database transaction loses the counters of that attempt.
 - A worker started directly on the target of a queue forward (`Queue::forward('a', 'b')`, worker on `b`) counts the attempts under `b`, while `queued` is counted under `a`.
 
-### Exceptions
+#### Exceptions
 
-- Exceptions with their own `report()` method, or stopped by an application `reportable` callback registered earlier (returning `false` or calling `stop()`), are not recorded.
 - A manual `Log::error(..., ['exception' => $e])` after `report($e)` is skipped as already recorded.
-- With a scope filter, the exception list and page take counts, last seen and message from the occurrences stored in that scope. Occurrences are throttled per exception and scope and pruned after their retention, so these counts are approximate (a lower bound). The sources of an exception are counted across scopes: its page shows them unfiltered.
-- Resolving or reopening an exception applies to every scope, even from a page filtered by scope: the status belongs to the exception as a whole.
+- With a scope filter, the exception list and page take counts, last seen and message from the occurrences stored in that scope, throttled per exception and scope and pruned after their retention. The sources of an exception are counted across scopes: its page shows them unfiltered.
 - An exception thrown in the `catch()` callback of a queued closure is located in the closure's file, at a wrong line.
 - Exceptions of queued closures run synchronously (`sync` driver, `dispatchSync()`) are located at the `dispatch()` call, not at the throw.
 - Closures run by `Concurrency::run()` with the `process` driver are not supported: their exceptions are located in `artisan`.
 
-### Storage
-
-- With a `database` cache store, occurrences and log entries are throttled per process only, so several processes can store the same one in a minute: a cache query inside an open transaction could abort it on PostgreSQL. With stancl/tenancy this is often the store in use: see [Storage and cache](#storage-and-cache).
-- A console command stopped by a signal (Ctrl+C, the `SIGTERM` of a Kubernetes pod) loses the entries still in memory, recorded since its last flush. Queue workers are not affected: they flush on `WorkerStopping`. To try Spyglass from tinker, run `php artisan tinker --execute="..."` or leave the session with `exit`.
+</details>
 
 ## Development
 
