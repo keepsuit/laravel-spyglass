@@ -268,7 +268,14 @@ class ExceptionsModule extends Module
      */
     protected function callee(?array $frame): ?string
     {
-        return $frame === null ? null : Text::clip(($frame['class'] ?? '').($frame['type'] ?? '').$frame['function'], 255);
+        if ($frame === null) {
+            return null;
+        }
+
+        // A closure's name embeds its file name, which for a queued closure is its source code.
+        $function = str_contains($frame['function'], ClosureStream::STREAM_PROTO.'://') ? '{closure}' : $frame['function'];
+
+        return Text::clip(($frame['class'] ?? '').($frame['type'] ?? '').$function, 255);
     }
 
     protected function relative(string $file): string

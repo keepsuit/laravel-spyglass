@@ -514,7 +514,8 @@ it('locates an exception thrown in a queued closure at its line, one group per c
     expect(exceptionGroupsTable()->orderBy('line')->get()->map(fn (object $group) => ['file' => $group->file, 'line' => (int) $group->line])->all())->toBe([
         ['file' => 'tests/ExceptionsModuleTest.php', 'line' => $first],
         ['file' => 'tests/ExceptionsModuleTest.php', 'line' => $second],
-    ]);
+    ])
+        ->and(exceptionOccurrencesTable()->pluck('trace')->implode(''))->not->toContain('LogicException');
 });
 
 it('names the job after its class, not a display name that can embed ids', function () {
