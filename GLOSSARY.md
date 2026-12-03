@@ -72,6 +72,10 @@ _Avoid_: Closed, fixed, ignored
 The status of an **Exception group** that has **Occurrences** nobody marked as handled yet.
 _Avoid_: Open, active
 
+**Ongoing**:
+An **Unresolved** **Exception group** whose last **Occurrence** is recent compared with how often it occurs.
+_Avoid_: Active, live, firing
+
 ### Logs
 
 **Log entry**:

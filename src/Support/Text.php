@@ -23,4 +23,19 @@ final class Text
     {
         return $more ? "{$count}+" : $count;
     }
+
+    /**
+     * Seconds as `<1s`, `~45s`, `~2m`, `~24h` or `~3d`, in the largest unit it reaches, days from two so a daily
+     * interval reads `~24h`. Rounding never crosses into the next unit's value: 3599s is `~60m`, 3600s `~1h`.
+     */
+    public static function interval(int|float $seconds): string
+    {
+        foreach (['d' => 172800, 'h' => 3600, 'm' => 60, 's' => 1] as $unit => $from) {
+            if ($seconds >= $from) {
+                return '~'.round($seconds / ($unit === 'd' ? 86400 : $from)).$unit;
+            }
+        }
+
+        return '<1s';
+    }
 }

@@ -122,11 +122,12 @@ class Reports
             'scope' => $scope,
             'status' => $unresolved ? 'unresolved' : null,
         ], fn ($value) => $value !== null), perPage: $limit);
+        $minutes = app(ExceptionQueries::class)->activeMinutes(array_values(array_map(fn (object $group) => (string) data_get($group, 'fingerprint'), $groups->items())), $scope);
 
         return [
             'since' => $this->datetime($since),
             'scope' => $scope,
-            'items' => array_map(fn (object $group) => $this->group($group), $groups->items()),
+            'items' => array_map(fn (object $group) => $this->group($group, $minutes[data_get($group, 'fingerprint')]), $groups->items()),
             'has_more' => $groups->hasMorePages(),
         ];
     }
@@ -134,7 +135,8 @@ class Reports
     /**
      * A group with its sources, its latest occurrences and the trace of the latest one, as `trace()` with `$full`.
      * With a scope, as the dashboard page: totals and occurrences of that scope, sources across scopes. An
-     * occurrence message is null when it repeats the group's. Null when unknown.
+     * occurrence message is null when it repeats the group's.
+     * `occurrences_sampling` says they are throttled. Null when unknown.
      *
      * @return array<string, mixed>|null
      */
@@ -149,7 +151,7 @@ class Reports
 
         $occurrences = $this->spyglass->withScopeLabels($queries->occurrences($fingerprint, perPage: $limit, scope: $scope)->items());
 
-        $summary = $this->group($group);
+        $summary = $this->group($group, $queries->activeMinutes([$fingerprint], $scope)[$fingerprint]);
 
         return [
             ...$summary,
@@ -161,6 +163,7 @@ class Reports
                 'count' => (int) $source->count,
                 'last_seen_at' => $this->datetime($source->last_seen_at),
             ], $queries->sources($fingerprint, self::LISTED)),
+            'occurrences_sampling' => 'at most one a minute per scope; count is '.($scope === null ? 'exact' : 'a lower bound'),
             'occurrences' => array_map(fn (array $occurrence) => [
                 'occurred_at' => $this->datetime($occurrence['occurred_at']),
                 'message' => ($message = $this->text($occurrence['message'])) === $summary['message'] ? null : $message,
@@ -335,9 +338,10 @@ class Reports
     }
 
     /**
+     * @param  int|null  $activeMinutes  as `ExceptionQueries::activeMinutes()`, null when not read
      * @return array<string, mixed>
      */
-    protected function group(object $group): array
+    protected function group(object $group, ?int $activeMinutes): array
     {
         $file = data_get($group, 'file');
 
@@ -348,6 +352,9 @@ class Reports
             'location' => $file === null ? null : $file.':'.data_get($group, 'line'),
             'count' => (int) data_get($group, 'count'),
             'status' => data_get($group, 'resolved_at') === null ? 'unresolved' : 'resolved',
+            'ongoing' => (bool) data_get($group, 'ongoing'),
+            'interval' => data_get($group, 'interval'),
+            'active_minutes' => $activeMinutes,
             'first_seen_at' => $this->datetime(data_get($group, 'first_seen_at')),
             'last_seen_at' => $this->datetime(data_get($group, 'last_seen_at')),
             'resolved_at' => $this->datetime(data_get($group, 'resolved_at')),
@@ -405,7 +412,7 @@ class Reports
         return [
             ...($class === null ? [] : ['exception_class' => $class]),
             'exception' => $group === null ? null : [
-                ...array_intersect_key($this->group($group), array_flip(['message', 'location', 'status'])),
+                ...array_intersect_key($this->group($group, null), array_flip(['message', 'location', 'status'])),
                 'trace' => $latest === null ? [] : $this->trace((string) data_get($latest, 'trace')),
             ],
         ];

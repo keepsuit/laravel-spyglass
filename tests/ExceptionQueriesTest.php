@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
@@ -122,6 +123,28 @@ describe('in a scope', function () {
             ->and($order(['last_seen_at', false]))->toBe([$this->fingerprint, sha1('other')]);
     });
 
+    it('derives the interval and ongoing from the occurrences of the scope', function () {
+        Date::setTestNow('2026-03-01 11:30:00');
+
+        expect(exceptionQueries()->group($this->fingerprint, 'alpha'))->toMatchObject(['interval' => 3600, 'ongoing' => true])
+            ->and(collect(exceptionQueries()->groups(['scope' => 'alpha'])->items())->firstWhere('fingerprint', $this->fingerprint))->toMatchObject(['interval' => 3600, 'ongoing' => true])
+            ->and(exceptionQueries()->group($this->fingerprint))->toMatchObject(['interval' => 1800, 'ongoing' => true])
+            ->and(exceptionQueries()->group($this->fingerprint, 'gamma'))->toMatchObject(['interval' => null, 'ongoing' => false]);
+
+        Date::setTestNow('2026-03-01 12:00:01');
+
+        expect(exceptionQueries()->group($this->fingerprint, 'alpha')->ongoing)->toBeFalse();
+    });
+
+    it('counts the active minutes of the last hour in the scope', function () {
+        Date::setTestNow('2026-03-01 13:30:30');
+        DB::table(ExceptionsModule::OCCURRENCES)->insert(['kind' => 'exception', 'signature' => $this->fingerprint, 'recorded_at' => '2026-03-01 13:10:00', 'message' => 'x', 'body' => '[]', 'scope' => 'alpha']);
+
+        expect(exceptionQueries()->activeMinutes([$this->fingerprint], 'alpha'))->toBe([$this->fingerprint => 1])
+            ->and(exceptionQueries()->activeMinutes([$this->fingerprint], 'beta'))->toBe([$this->fingerprint => 1])
+            ->and(exceptionQueries()->activeMinutes([$this->fingerprint]))->toBe([$this->fingerprint => 2]);
+    });
+
     it('keeps the status of the group, reopened by another scope', function () {
         DB::table(ExceptionsModule::GROUPS)->where('signature', $this->fingerprint)->update(['resolved_at' => '2026-03-01 11:00:00']);
 
@@ -142,4 +165,87 @@ it('suggests classes and scopes, bounded and in order', function () {
     expect($classes)->toContain(DomainException::class, LogicException::class)->toBe(collect($classes)->unique()->sort()->values()->all())
         ->and($scopes)->toContain('tenant:a', 'tenant:b')->toBe(collect($scopes)->unique()->sort()->values()->all())
         ->and(collect(Spyglass::connection()->getQueryLog())->pluck('query')->every(fn (string $sql) => str_contains($sql, 'limit 100')))->toBeTrue();
+});
+
+describe('ongoing', function () {
+    $ongoing = function (array $group, string $now): object {
+        Date::setTestNow($now);
+        seedExceptionGroup(sha1('interval'), $group);
+
+        return exceptionQueries()->group(sha1('interval'));
+    };
+
+    it('averages the interval between occurrences', function () use ($ongoing) {
+        $group = $ongoing(['count' => 4, 'first_seen_at' => '2026-03-01 00:00:00', 'last_seen_at' => '2026-03-04 00:00:00'], '2026-03-04 00:00:00');
+
+        expect($group->interval)->toBe(86400.0);
+    });
+
+    it('keeps a sub-second interval', function () use ($ongoing) {
+        $group = $ongoing(['count' => 4, 'first_seen_at' => '2026-03-01 10:00:00.000', 'last_seen_at' => '2026-03-01 10:00:01.000'], '2026-03-01 10:00:01');
+
+        expect($group->interval)->toBe(0.333);
+    });
+
+    it('is ongoing within twice the interval, at least 5 minutes', function (array $group, string $now, bool $expected) use ($ongoing) {
+        expect($ongoing($group, $now)->ongoing)->toBe($expected);
+    })->with([
+        'daily, 48h after' => [['count' => 4, 'first_seen_at' => '2026-03-01 00:00:00', 'last_seen_at' => '2026-03-04 00:00:00'], '2026-03-06 00:00:00', true],
+        'daily, past 48h' => [['count' => 4, 'first_seen_at' => '2026-03-01 00:00:00', 'last_seen_at' => '2026-03-04 00:00:00'], '2026-03-06 00:00:01', false],
+        'every few seconds, 5m after' => [['count' => 100, 'first_seen_at' => '2026-03-01 10:00:00', 'last_seen_at' => '2026-03-01 10:05:00'], '2026-03-01 10:10:00', true],
+        'every few seconds, past 5m' => [['count' => 100, 'first_seen_at' => '2026-03-01 10:00:00', 'last_seen_at' => '2026-03-01 10:05:00'], '2026-03-01 10:10:01', false],
+        'once, 5m after' => [['count' => 1, 'first_seen_at' => '2026-03-01 10:00:00', 'last_seen_at' => '2026-03-01 10:00:00'], '2026-03-01 10:05:00', true],
+        'once, past 5m' => [['count' => 1, 'first_seen_at' => '2026-03-01 10:00:00', 'last_seen_at' => '2026-03-01 10:00:00'], '2026-03-01 10:05:01', false],
+        'resolved after the last' => [['count' => 1, 'last_seen_at' => '2026-03-01 10:00:00', 'resolved_at' => '2026-03-01 10:01:00'], '2026-03-01 10:02:00', false],
+        'reopened by a newer one' => [['count' => 2, 'last_seen_at' => '2026-03-01 10:02:00', 'resolved_at' => '2026-03-01 10:01:00'], '2026-03-01 10:03:00', true],
+    ]);
+
+    it('has no interval with a single occurrence', function () use ($ongoing) {
+        expect($ongoing(['count' => 1], '2026-03-01 10:00:00')->interval)->toBeNull();
+    });
+});
+
+describe('active minutes', function () {
+    beforeEach(function () {
+        Date::setTestNow('2026-03-01 12:00:30');
+        $this->occur = fn (string $fingerprint, string $at) => DB::table(ExceptionsModule::OCCURRENCES)->insert([
+            'kind' => 'exception', 'signature' => $fingerprint, 'recorded_at' => $at, 'message' => 'x', 'body' => '[]',
+        ]);
+    });
+
+    it('counts the distinct clock minutes of the last 60 with an occurrence', function () {
+        // 62 consecutive minutes, from 10:59 to 12:00: the last 60 start at 11:01.
+        foreach (range(0, 61) as $minute) {
+            ($this->occur)(sha1('loop'), Date::parse('2026-03-01 10:59:10')->addMinutes($minute)->format('Y-m-d H:i:s.v'));
+        }
+        ($this->occur)(sha1('burst'), '2026-03-01 11:30:05');
+        ($this->occur)(sha1('burst'), '2026-03-01 11:30:55');
+        ($this->occur)(sha1('burst'), '2026-03-01 11:31:00');
+
+        expect(exceptionQueries()->activeMinutes([sha1('loop'), sha1('burst'), str_repeat('a', 40), sha1('unknown')]))
+            ->toBe([sha1('loop') => 60, sha1('burst') => 2, str_repeat('a', 40) => 0, sha1('unknown') => 0]);
+    });
+
+    it('bounds the window by the clock minutes, however the time is stored', function () {
+        // Without milliseconds at the start of the window; from the next minute, by a server with a skewed clock.
+        ($this->occur)(sha1('start'), '2026-03-01 11:01:00');
+        ($this->occur)(sha1('end'), '2026-03-01 12:00:59.999');
+        ($this->occur)(sha1('skew'), '2026-03-01 12:01:00');
+        ($this->occur)(sha1('skew'), '2026-03-01 12:01:00.000');
+
+        expect(exceptionQueries()->activeMinutes([sha1('start'), sha1('end'), sha1('skew')]))->toBe([sha1('start') => 1, sha1('end') => 1, sha1('skew') => 0]);
+    });
+
+    it('matches a fingerprint given in another case', function () {
+        ($this->occur)(sha1('case'), '2026-03-01 12:00:00.000');
+
+        expect(exceptionQueries()->activeMinutes([strtoupper(sha1('case'))]))->toBe([strtoupper(sha1('case')) => 1]);
+    });
+
+    it('reads nothing without fingerprints', function () {
+        Spyglass::connection()->enableQueryLog();
+
+        expect(exceptionQueries()->activeMinutes([]))->toBe([])
+            ->and(Spyglass::connection()->getQueryLog())->toBe([]);
+    });
 });

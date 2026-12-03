@@ -2,6 +2,8 @@
 
 namespace Keepsuit\Spyglass\Agent;
 
+use Keepsuit\Spyglass\Support\Text;
+
 /**
  * Compact Markdown of a `Reports` array. No tables, and stored text on one line: pipes and newlines would break them.
  * Strings go in inline code so pasted classes, paths and messages are not read as Markdown; prose, enums and dates stay plain.
@@ -10,7 +12,7 @@ namespace Keepsuit\Spyglass\Agent;
  */
 final class Markdown
 {
-    protected const PLAIN = ['summary', 'label', 'description', 'detail', 'status', 'last_status', 'level', 'source_type', 'type', 'since'];
+    protected const PLAIN = ['summary', 'label', 'description', 'detail', 'status', 'last_status', 'level', 'source_type', 'type', 'since', 'occurrences_sampling'];
 
     /**
      * @param  array<array-key, mixed>  $data
@@ -90,6 +92,8 @@ final class Markdown
             $value === null => '-',
             $value === [] => 'none',
             is_bool($value) => $value ? 'yes' : 'no',
+            $key === 'interval' && (is_int($value) || is_float($value)) => Text::interval($value),
+            $key === 'active_minutes' && is_int($value) => "{$value}/60",
             is_int($value) || is_float($value) => (string) $value,
             is_array($value) && array_is_list($value) && array_filter($value, 'is_array') === [] => implode(', ', array_map(fn ($item) => self::value($item, $key), $value)),
             is_array($value) => self::code((string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)),

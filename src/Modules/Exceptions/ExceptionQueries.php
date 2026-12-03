@@ -16,6 +16,9 @@ use stdClass;
  */
 class ExceptionQueries
 {
+    /** Seconds since the last occurrence within which a group is always ongoing. */
+    public const int MIN_ONGOING_SECONDS = 300;
+
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
@@ -23,7 +26,7 @@ class ExceptionQueries
      * are stored after the end of their request or job, so storing one cannot tell whether it is newer.
      *
      * With a scope, `count`, `first_seen_at`, `last_seen_at` and `message` come from the occurrences of that scope, which are throttled:
-     * the count is a lower bound. The status stays the group's, across scopes.
+     * the count is a lower bound. The status stays the group's, across scopes. `interval` and `ongoing` as `withIntervalAndOngoing()`.
      *
      * @param  array{status?: 'resolved'|'unresolved', class?: string, scope?: string, from?: CarbonInterface}  $filters  `from` on the last seen
      * @param  array{string, bool}|null  $sort  only trusted columns
@@ -60,6 +63,8 @@ class ExceptionQueries
                     'last_seen_at' => data_get($group, 'scoped_last_seen_at'),
                 ], $scope);
             }
+
+            $this->withIntervalAndOngoing($group);
         }
 
         return $groups;
@@ -79,10 +84,14 @@ class ExceptionQueries
 
         $this->withStatus($group);
 
-        return $scope === null ? $group : $this->withScope($group, (array) $this->scoped($scope)
-            ->where('signature', $fingerprint)
-            ->selectRaw('count(*) as count, min(recorded_at) as first_seen_at, max(recorded_at) as last_seen_at')
-            ->first(), $scope);
+        if ($scope !== null) {
+            $this->withScope($group, (array) $this->scoped($scope)
+                ->where('signature', $fingerprint)
+                ->selectRaw('count(*) as count, min(recorded_at) as first_seen_at, max(recorded_at) as last_seen_at')
+                ->first(), $scope);
+        }
+
+        return $this->withIntervalAndOngoing($group);
     }
 
     /**
@@ -113,6 +122,39 @@ class ExceptionQueries
             ->orderByDesc('recorded_at')
             ->orderByDesc('id')
             ->simplePaginate($this->clamp($perPage), page: $page);
+    }
+
+    /**
+     * How many of the last 60 clock minutes, the current one included, have a stored occurrence of each group: a
+     * lower bound, as the throttle window starts at the stored occurrence, not at the minute. One query.
+     * Fingerprints are lowercase SHA-1: matched in any case, as MySQL does.
+     *
+     * @param  list<string>  $fingerprints
+     * @return array<string, int> by fingerprint as given, 0 when not seen
+     */
+    public function activeMinutes(array $fingerprints, ?string $scope = null): array
+    {
+        if ($fingerprints === []) {
+            return [];
+        }
+
+        $minute = Buckets::truncate('recorded_at', 'minute');
+        $now = Date::now('UTC')->startOfMinute();
+
+        // Bounds without milliseconds: on SQLite, `11:01:00` sorts before `11:01:00.000`.
+        $minutes = $this->spyglass->connection()->table(ExceptionsModule::OCCURRENCES)
+            ->select('signature')
+            ->selectRaw("count(distinct {$minute}) as minutes")
+            ->where('kind', 'exception')
+            ->whereIn('signature', array_map(strtolower(...), $fingerprints))
+            ->when($scope !== null, fn (Builder $query) => $query->where('scope', $scope))
+            ->where('recorded_at', '>=', $now->copy()->subMinutes(59)->format('Y-m-d H:i:s'))
+            ->where('recorded_at', '<', $now->copy()->addMinute()->format('Y-m-d H:i:s'))
+            ->groupBy('signature')
+            ->pluck('minutes', 'signature')
+            ->mapWithKeys(fn ($count, $signature) => [strtolower((string) $signature) => (int) $count]);
+
+        return array_combine($fingerprints, array_map(fn (string $fingerprint) => $minutes[strtolower($fingerprint)] ?? 0, $fingerprints));
     }
 
     /**
@@ -251,6 +293,25 @@ class ExceptionQueries
         if ($resolvedAt !== null && data_get($group, 'last_seen_at') > $resolvedAt) {
             data_set($group, 'resolved_at', null);
         }
+
+        return $group;
+    }
+
+    /**
+     * `interval`: average seconds between occurrences, to the millisecond, null below two. `ongoing`: unresolved and
+     * last seen within twice the interval, at least `MIN_ONGOING_SECONDS`. After `withStatus()` and `withScope()`.
+     */
+    protected function withIntervalAndOngoing(object $group): object
+    {
+        $count = (int) data_get($group, 'count');
+        $first = data_get($group, 'first_seen_at');
+        $last = data_get($group, 'last_seen_at');
+        $interval = $count < 2 || $first === null || $last === null ? null
+            : Date::parse((string) $first, 'UTC')->diffInSeconds(Date::parse((string) $last, 'UTC')) / ($count - 1);
+
+        data_set($group, 'interval', $interval === null ? null : round($interval, 3));
+        data_set($group, 'ongoing', $last !== null && data_get($group, 'resolved_at') === null
+            && Date::parse((string) $last, 'UTC')->diffInSeconds(Date::now()) <= max(self::MIN_ONGOING_SECONDS, 2 * ($interval ?? 0)));
 
         return $group;
     }

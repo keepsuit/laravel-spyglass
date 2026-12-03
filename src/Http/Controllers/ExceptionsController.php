@@ -10,6 +10,7 @@ use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Buckets;
+use Keepsuit\Spyglass\Support\Text;
 
 /**
  * @internal
@@ -17,6 +18,8 @@ use Keepsuit\Spyglass\Support\Buckets;
 class ExceptionsController extends Controller
 {
     public const array TONES = ['unresolved' => 'error', 'resolved' => 'ok'];
+
+    public const array ONGOING = ['ongoing' => 'error'];
 
     public const string NOTE = 'Recorded occurrences: at most one a minute per exception and scope.';
 
@@ -57,6 +60,7 @@ class ExceptionsController extends Controller
                 Widget::field('count', 'Count', 'number', sortable: true),
                 Widget::field('last_seen_at', 'Last seen at', 'datetime', sortable: true),
                 Widget::field('status', 'Status', 'status', self::TONES),
+                Widget::field('ongoing', 'Ongoing', 'status', self::ONGOING),
             ], array_map(self::group(...), $this->rows($groups->items())), $groups, link: 'exceptions/{fingerprint}'.self::scopeQuery($filters['scope'] ?? null),
                 filters: ['status', 'class', 'scope'], note: isset($filters['scope']) ? self::SCOPED_NOTE : null),
         ], [
@@ -94,7 +98,11 @@ class ExceptionsController extends Controller
 
         abort_if($group === null, 404);
 
-        $group = self::group((array) $group);
+        $group = [
+            ...self::group((array) $group),
+            'ongoing' => (bool) data_get($group, 'ongoing'),
+            'active_minutes' => $this->queries->activeMinutes([$fingerprint], $scope)[$fingerprint].'/60',
+        ];
         $occurrences = $this->queries->occurrences($fingerprint, page: $page, scope: $scope);
         $everyScope = $scope === null ? '' : ' in every scope';
 
@@ -105,6 +113,9 @@ class ExceptionsController extends Controller
                 Widget::field('location', 'Location', 'code'),
                 Widget::field('count', 'Count', 'number'),
                 Widget::field('status', 'Status', 'status', self::TONES),
+                Widget::field('ongoing', 'Ongoing', 'boolean'),
+                Widget::field('interval', 'Average interval'),
+                Widget::field('active_minutes', 'Minutes with occurrences, last hour'),
                 Widget::field('first_seen_at', 'First seen at', 'datetime'),
                 Widget::field('last_seen_at', 'Last seen at', 'datetime'),
                 Widget::field('resolved_at', 'Resolved at', 'datetime'),
@@ -170,6 +181,8 @@ class ExceptionsController extends Controller
             ...$group,
             'location' => $group['file'] === null ? null : "{$group['file']}:{$group['line']}",
             'status' => $group['resolved_at'] === null ? 'unresolved' : 'resolved',
+            'ongoing' => $group['ongoing'] ? 'ongoing' : null,
+            'interval' => $group['interval'] === null ? null : Text::interval($group['interval']),
         ];
     }
 }
