@@ -1,3 +1,30 @@
 # Changelog
 
 All notable changes to `laravel-spyglass` will be documented in this file.
+
+## v0.1.0 - 2026-12-03
+
+First release. Spyglass is one dashboard for a Laravel application in production, meant to replace Telescope, Horizon's dashboard and Pulse with something safe to keep enabled.
+
+As a `0.x` release, a minor version can include breaking changes.
+
+### Modules
+
+- **Schedule**: every scheduled task with its last run, duration, outcome and output, the next run and missed runs.
+- **Queue**: queued, processed, failed, released and timed out jobs per queue and job class, pending, running and delayed sizes, failed jobs with retry and delete.
+- **Exceptions**: grouped by class and location, with occurrences, sources and trace, resolve, and reopen on a new occurrence.
+- **Logs**: `warning` and above through the `spyglass` log channel.
+- **Health**: database and cache latency, pending jobs per queue, debug mode in production, PHP, Laravel and package versions, the deployed version.
+
+### Highlights
+
+- Entries are buffered in memory and written in one batch per request, job or command, outside the application's transactions. A storage failure never breaks the application.
+- Queue metrics come from Laravel events: the same with `queue:work` and Horizon, no Redis required.
+- Multi-tenant scope from Context keys, with labels, to filter exceptions, queues and logs.
+- Coding agents: `spyglass:*` console commands (Markdown or `--json`), a Laravel Boost skill, `?format=agent` on the dashboard API, "Copy prompt" buttons and WebMCP tools.
+
+### Requirements
+
+PHP 8.3+, Laravel 12.41+ or 13, MySQL/MariaDB, PostgreSQL or SQLite.
+
+See the [README](https://github.com/keepsuit/laravel-spyglass#installation) to install.
