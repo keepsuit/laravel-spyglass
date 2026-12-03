@@ -188,7 +188,7 @@ Spyglass gives a coding agent the same reports as the dashboard, from the consol
 |---|---|
 | `spyglass:status` | What needs attention in each enabled module: unresolved exceptions, failed jobs and warning+ logs in the last 24 hours, failing scheduled tasks and health checks |
 | `spyglass:exceptions` | Exception groups (`--since`, `--scope`, `--unresolved`, `--limit`) |
-| `spyglass:exception {fingerprint}` | An exception with its application frames, sources and latest occurrences (`--scope`, `--limit`, default 5) |
+| `spyglass:exception {fingerprint}` | An exception with the first frames of its trace, its application frames, sources and latest occurrences (`--scope`, `--limit`, default 5, `--full` for every stored frame) |
 | `spyglass:jobs --failed` | Failed jobs, or one with `spyglass:jobs {uuid}` |
 | `spyglass:schedule --failed` | Scheduled tasks whose last run failed or was interrupted, or that missed their due time, or one with its last failed run with `spyglass:schedule {key}` |
 | `spyglass:logs` | Log entries at `--level` (default `warning`) and above (`--since`, `--scope`, `--limit`) |

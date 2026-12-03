@@ -105,7 +105,7 @@ function ExceptionTools() {
     useRead({
         name: 'spyglass_get_exception',
         title: 'Get an exception',
-        description: 'An exception group with the application frames of its latest trace, its sources and latest occurrences.',
+        description: 'An exception group with the first frames and the application frames of its latest trace, its sources and latest occurrences.',
         inputSchema: { type: 'object', properties: { fingerprint, scope, limit: { ...limit, description: 'Occurrences, default 5.' } }, required: ['fingerprint'] },
         path: ({ fingerprint, ...input }) => [`exceptions/${segment(fingerprint)}`, input],
     });
