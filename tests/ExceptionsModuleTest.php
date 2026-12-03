@@ -97,6 +97,19 @@ it('records a group and an occurrence through the exception handler', function (
         ->and($trace[2])->toHaveKeys(['file', 'line', 'function'])->not->toHaveKey('args');
 });
 
+it('stores the throw site once when a native function throws', function () {
+    try {
+        json_decode('{', flags: JSON_THROW_ON_ERROR);
+    } catch (JsonException $e) {
+        reportAndFlush($e);
+    }
+
+    $trace = json_decode(exceptionOccurrences()[0]['trace'], true);
+
+    expect($trace[0])->toBe(['file' => __FILE__, 'line' => $e->getLine(), 'function' => 'json_decode'])
+        ->and($trace[1]['function'])->not->toBe('json_decode');
+});
+
 it('keeps reporting to the log after recording', function () {
     $logged = [];
     Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$logged) {
