@@ -32,7 +32,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 |---|---|
 | **Schedule** | Every scheduled task with its last run, duration, outcome and output, the next run and missed tasks |
 | **Queue** | Queued, processed, failed, released and timed out jobs per queue and job class, pending, running and delayed sizes, failed jobs with retry and delete |
-| **Exceptions** | Exceptions grouped by class and location, with their occurrences, sources and trace, first and last seen, resolve, and reopen on a new occurrence |
+| **Exceptions** | Exceptions grouped by class and location, with their occurrences, sources and trace, first and last seen, whether they are ongoing and how often they occur, resolve, and reopen on a new occurrence |
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
 | **Health** | Database and cache latency, pending jobs per queue, debug mode in production, PHP, Laravel and package versions, the deployed version |
 
@@ -194,6 +194,8 @@ Spyglass gives a coding agent the same reports as the dashboard, from the consol
 | `spyglass:logs` | Log entries at `--level` (default `warning`) and above (`--since`, `--scope`, `--limit`) |
 | `spyglass:retry {uuid}`, `spyglass:forget {uuid}` | Retries or deletes a failed job, as the dashboard does. Laravel's `queue:retry` and `queue:forget` leave the job in the Spyglass list until it is pruned |
 | `spyglass:resolve {fingerprint}` | Resolves an exception in every scope, or reopens it with `--reopen` |
+
+Every exception group in these reports has `ongoing`, `interval` and `active_minutes`. `interval` is the average time between occurrences, in seconds in JSON and rounded (`~2m`, `~24h`) in Markdown, null after a single occurrence. An unresolved group is `ongoing` while its last occurrence is no older than twice its interval, and at least 5 minutes. `active_minutes` is how many of the last 60 minutes have a recorded occurrence: a lower bound, as occurrences are throttled. With `--scope` the three come from the occurrences of that scope. `spyglass:exception` says in `occurrences_sampling` that its occurrences are throttled to one a minute per scope.
 
 The read commands print compact Markdown, or JSON with `--json`. Lists default to 20 items from the last 24 hours: `--since` takes `30m`, `24h`, `7d` or a date, and `--limit` goes up to 100. Long messages are cut at 1000 characters. The commands show only what the dashboard shows: of a job payload, only its retry and timeout settings.
 

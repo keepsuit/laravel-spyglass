@@ -148,7 +148,7 @@ it('lists exception groups seen since a time, with filters and a limit', functio
     $all = agentJson('spyglass:exceptions');
 
     expect($fingerprints($all))->toBe(['a', 'b'])
-        ->and(array_keys($all['items'][0]))->toBe(['fingerprint', 'class', 'message', 'location', 'count', 'status', 'first_seen_at', 'last_seen_at', 'resolved_at'])
+        ->and(array_keys($all['items'][0]))->toBe(['fingerprint', 'class', 'message', 'location', 'count', 'status', 'ongoing', 'interval', 'active_minutes', 'first_seen_at', 'last_seen_at', 'resolved_at'])
         ->and($all['items'][0])->toMatchArray(['location' => 'app/Foo.php:1', 'status' => 'unresolved', 'first_seen_at' => '2026-03-01T10:00:00Z', 'last_seen_at' => '2026-03-02T10:00:00Z', 'resolved_at' => null])
         ->and(mb_strlen($all['items'][0]['message']))->toBe(1001)
         ->and($all['items'][0]['message'])->toEndWith('…')
@@ -188,7 +188,7 @@ it('shows an exception with the throw-site frames, application frames, folded ve
 
     $exception = agentJson('spyglass:exception', ['fingerprint' => $fingerprint]);
 
-    expect(array_keys($exception))->toBe(['fingerprint', 'class', 'message', 'location', 'count', 'status', 'first_seen_at', 'last_seen_at', 'resolved_at', 'scope', 'trace', 'sources', 'occurrences'])
+    expect(array_keys($exception))->toBe(['fingerprint', 'class', 'message', 'location', 'count', 'status', 'ongoing', 'interval', 'active_minutes', 'first_seen_at', 'last_seen_at', 'resolved_at', 'scope', 'trace', 'sources', 'occurrences_sampling', 'occurrences'])
         ->and($exception['trace'])->toBe([
             ...array_slice($frames, 0, 5),
             ['vendor_frames' => 2],
@@ -205,6 +205,47 @@ it('shows an exception with the throw-site frames, application frames, folded ve
         ->and(array_column($exception['occurrences'], 'message'))->toBe([null, 'Boom 7', 'Boom 6', 'Boom 5', 'Boom 4'])
         ->and(array_keys($exception['occurrences'][0]))->toBe(['occurred_at', 'message', 'cause_class', 'cause_message', 'source_type', 'source', 'user_id', 'scope', 'scope_label', 'context'])
         ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--limit' => 2])['occurrences'])->toHaveCount(2);
+});
+
+it('tells whether an exception is ongoing, how often it occurs and its active minutes', function () {
+    $fingerprint = str_repeat('a', 40);
+    seedExceptionGroup($fingerprint, ['count' => 3, 'first_seen_at' => '2026-03-02 11:56:00', 'last_seen_at' => '2026-03-02 12:00:00']);
+    agentOccurrence($fingerprint, '2026-03-02 11:58:00', ['scope' => 'tenant:acme']);
+    agentOccurrence($fingerprint, '2026-03-02 12:00:00');
+    $expected = ['ongoing' => true, 'interval' => 120, 'active_minutes' => 2];
+
+    expect(agentJson('spyglass:exceptions')['items'][0])->toMatchArray($expected)
+        ->and(agentJson('spyglass:status')['modules']['exceptions']['items'][0])->toMatchArray($expected)
+        ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint]))->toMatchArray($expected)
+        ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--scope' => 'tenant:acme']))->toMatchArray(['ongoing' => true, 'interval' => null, 'active_minutes' => 1])
+        ->and(agentCommand('spyglass:exceptions')[1])->toContain(' · status: unresolved · ongoing: yes · interval: ~2m · active_minutes: 2/60 · ')
+        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint])[1])->toContain("- ongoing: yes\n- interval: ~2m\n- active_minutes: 2/60\n");
+
+    Date::setTestNow('2026-03-02 13:00:30');
+
+    expect(agentJson('spyglass:exceptions')['items'][0])->toMatchArray(['ongoing' => false, 'interval' => 120, 'active_minutes' => 0]);
+});
+
+it('says the occurrences of an exception are sampled', function () {
+    $fingerprint = str_repeat('a', 40);
+    seedExceptionGroup($fingerprint, ['last_seen_at' => '2026-03-02 10:00:00'], ['tenant:acme']);
+
+    expect(agentJson('spyglass:exception', ['fingerprint' => $fingerprint])['occurrences_sampling'])->toBe('at most one a minute per scope; count is exact')
+        ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--scope' => 'tenant:acme'])['occurrences_sampling'])->toBe('at most one a minute per scope; count is a lower bound')
+        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint])[1])->toContain("- occurrences_sampling: at most one a minute per scope; count is exact\n");
+});
+
+it('reads ongoing, interval and active minutes from the occurrences of a scope', function () {
+    $fingerprint = str_repeat('a', 40);
+    seedExceptionGroup($fingerprint, ['count' => 3, 'first_seen_at' => '2026-03-02 11:30:00', 'last_seen_at' => '2026-03-02 12:00:00']);
+    agentOccurrence($fingerprint, '2026-03-02 11:30:00', ['scope' => 'tenant:a']);
+    agentOccurrence($fingerprint, '2026-03-02 11:59:00', ['scope' => 'tenant:b']);
+    agentOccurrence($fingerprint, '2026-03-02 12:00:00', ['scope' => 'tenant:b']);
+    $pace = fn (array $item) => array_intersect_key($item, array_flip(['ongoing', 'interval', 'active_minutes']));
+
+    expect($pace(agentJson('spyglass:exceptions')['items'][0]))->toEqual(['ongoing' => true, 'interval' => 900, 'active_minutes' => 3])
+        ->and($pace(agentJson('spyglass:exceptions', ['--scope' => 'tenant:a'])['items'][0]))->toEqual(['ongoing' => false, 'interval' => null, 'active_minutes' => 1])
+        ->and($pace(agentJson('spyglass:exceptions', ['--scope' => 'tenant:b'])['items'][0]))->toEqual(['ongoing' => true, 'interval' => 60, 'active_minutes' => 2]);
 });
 
 it('fails on an unknown exception, in both formats', function () {
@@ -384,6 +425,16 @@ it('folds the scope label into the scope in Markdown', function () {
     [, $output] = agentCommand('spyglass:logs');
 
     expect($output)->toContain('scope: `tenant:acme` (Acme store)')->not->toContain('scope_label');
+});
+
+it('shows ongoing, interval and active minutes of the unresolved exceptions in the Markdown status', function () {
+    seedExceptionGroup(str_repeat('a', 40), ['count' => 3, 'first_seen_at' => '2026-03-02 11:56:00', 'last_seen_at' => '2026-03-02 12:00:00'], ['tenant:acme']);
+    DB::table(Sources::ENTRIES)->update(['recorded_at' => '2026-03-02 12:00:00']);
+
+    [, $output] = agentCommand('spyglass:status');
+
+    expect($output)->toContain("### exceptions\n\n- summary: 1 unresolved exceptions\n")
+        ->and($output)->toMatch('/^- fingerprint: `a{40}` · .* · status: unresolved · ongoing: yes · interval: ~2m · active_minutes: 1\/60 · /m');
 });
 
 it('nests sections in the Markdown status', function () {

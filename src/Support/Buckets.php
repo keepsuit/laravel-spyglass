@@ -59,6 +59,26 @@ final class Buckets
     }
 
     /**
+     * SQL for `$column` cut to the start of its hour or minute, as a `Y-m-d H:i:s` string.
+     *
+     * @param  literal-string  $column
+     * @param  'hour'|'minute'  $unit
+     * @return literal-string
+     */
+    public static function truncate(string $column, string $unit): string
+    {
+        $driver = Spyglass::connection()->getDriverName();
+        [$sqlite, $mysql, $pgsql] = $unit === 'minute' ? ['%M', '%i', 'MI'] : ['00', '00', '00'];
+
+        return match ($driver) {
+            'sqlite' => "strftime('%Y-%m-%d %H:{$sqlite}:00', {$column})",
+            'mysql', 'mariadb' => "date_format({$column}, '%Y-%m-%d %H:{$mysql}:00')",
+            'pgsql' => "to_char({$column}, 'YYYY-MM-DD HH24:{$pgsql}:00')",
+            default => throw new RuntimeException("Spyglass does not support the [{$driver}] database driver."),
+        };
+    }
+
+    /**
      * Exception occurrences or log entries per hour since `$from`, for `fill()`: `bucket` and a count per value
      * of `$by`, or `count` without it. Entries are throttled, so these count recorded entries.
      *
@@ -67,16 +87,9 @@ final class Buckets
      */
     public static function entries(string $kind, CarbonInterface $from, ?Closure $where = null, ?string $by = null): array
     {
-        $db = Spyglass::connection();
+        $bucket = self::truncate('recorded_at', 'hour');
 
-        $bucket = match ($db->getDriverName()) {
-            'sqlite' => "strftime('%Y-%m-%d %H:00:00', recorded_at)",
-            'mysql', 'mariadb' => "date_format(recorded_at, '%Y-%m-%d %H:00:00')",
-            'pgsql' => "to_char(recorded_at, 'YYYY-MM-DD HH24:00:00')",
-            default => throw new RuntimeException("Spyglass does not support the [{$db->getDriverName()}] database driver."),
-        };
-
-        $query = $db->table(Sources::ENTRIES)
+        $query = Spyglass::connection()->table(Sources::ENTRIES)
             ->selectRaw("{$bucket} as bucket, count(*) as total")
             ->when($by, fn (Builder $query, string $by) => $query->addSelect($by)->groupBy($by))
             ->where('kind', $kind)

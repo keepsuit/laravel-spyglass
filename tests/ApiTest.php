@@ -425,6 +425,39 @@ it('describes exceptions', function () {
     $this->getJson('/spyglass/api/exceptions?status=open')->assertUnprocessable();
 });
 
+it('marks ongoing exception groups and shows their interval and active minutes', function () {
+    Date::setTestNow('2026-03-01 12:01:30');
+    seedExceptionGroup(str_repeat('a', 40), ['count' => 3, 'first_seen_at' => '2026-03-01 11:56:00', 'last_seen_at' => '2026-03-01 12:00:00'], ['tenant:a']);
+    seedExceptionGroup(str_repeat('b', 40), ['last_seen_at' => '2026-03-01 09:00:00']);
+    DB::table(Sources::ENTRIES)->where('signature', str_repeat('a', 40))->update(['recorded_at' => '2026-03-01 12:00:00']);
+
+    $groups = apiWidget($this->getJson('/spyglass/api/exceptions')->assertOk()->json(), 'groups');
+
+    expect(collect($groups['columns'])->firstWhere('key', 'ongoing'))->toBe(['key' => 'ongoing', 'label' => 'Ongoing', 'type' => 'status', 'tones' => ['ongoing' => 'error']])
+        ->and(array_column($groups['rows'], 'ongoing', 'fingerprint'))->toBe([str_repeat('a', 40) => 'ongoing', str_repeat('b', 40) => null])
+        ->and(apiItems($this->getJson('/spyglass/api/exceptions/'.str_repeat('a', 40))->assertOk()->json(), 'group'))
+        ->toMatchArray(['ongoing' => true, 'interval' => '~2m', 'active_minutes' => '1/60'])
+        ->and(apiItems($this->getJson('/spyglass/api/exceptions/'.str_repeat('b', 40))->assertOk()->json(), 'group'))
+        ->toMatchArray(['ongoing' => false, 'interval' => null, 'active_minutes' => '0/60'])
+        ->and(collect(apiWidget($this->getJson('/spyglass/api/exceptions/'.str_repeat('a', 40))->json(), 'group')['items'])->pluck('label', 'key')->only(['ongoing', 'active_minutes'])->all())
+        ->toBe(['ongoing' => 'Ongoing', 'active_minutes' => 'Minutes with occurrences, last hour']);
+});
+
+it('marks ongoing exception groups by the occurrences of the scope', function () {
+    Date::setTestNow('2026-03-01 12:00:30');
+    $fingerprint = str_repeat('a', 40);
+    seedExceptionGroup($fingerprint, ['count' => 2, 'first_seen_at' => '2026-03-01 11:00:00', 'last_seen_at' => '2026-03-01 12:00:00'], ['tenant:a', 'tenant:b']);
+    DB::table(Sources::ENTRIES)->where('scope', 'tenant:a')->update(['recorded_at' => '2026-03-01 11:00:00']);
+    DB::table(Sources::ENTRIES)->where('scope', 'tenant:b')->update(['recorded_at' => '2026-03-01 12:00:00']);
+    $ongoing = fn (string $scope) => apiWidget($this->getJson("/spyglass/api/exceptions?scope={$scope}")->assertOk()->json(), 'groups')['rows'][0]['ongoing'];
+    $page = fn (string $scope) => apiItems($this->getJson("/spyglass/api/exceptions/{$fingerprint}?scope={$scope}")->assertOk()->json(), 'group');
+
+    expect($ongoing('tenant:a'))->toBeNull()
+        ->and($ongoing('tenant:b'))->toBe('ongoing')
+        ->and($page('tenant:a'))->toMatchArray(['ongoing' => false, 'active_minutes' => '0/60'])
+        ->and($page('tenant:b'))->toMatchArray(['ongoing' => true, 'active_minutes' => '1/60']);
+});
+
 it('sorts exception groups by a sortable column only', function () {
     seedExceptionGroup(str_repeat('a', 40), ['count' => 3, 'last_seen_at' => '2026-03-01 12:00:00']);
     seedExceptionGroup(str_repeat('b', 40), ['count' => 7, 'last_seen_at' => '2026-02-01 12:00:00']);
