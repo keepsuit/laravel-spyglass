@@ -57,7 +57,7 @@ One time an exception of an **Exception group** was reported, with its **Source*
 _Avoid_: Instance, event, hit
 
 **Location**:
-The first frame of **Application code** in an exception's trace, shown as file and line.
+The first frame of **Application code** in an exception's trace, skipping the entry points (`artisan`, `index.php`) as calling frames, else the throw site, shown as file and line.
 _Avoid_: Origin, culprit
 
 **Cause**:

@@ -55,6 +55,11 @@ final class ExceptionFingerprint
                 return [$closure[0], $closure[1] + ($frame['line'] ?? 2) - 2, self::function($trace[$i] ?? null)];
             }
 
+            // Skipped as a calling frame: every request or command passes through them.
+            if ($i > 0 && in_array($file, self::entryPoints(), true)) {
+                continue;
+            }
+
             if (($path = self::applicationPath($file)) !== null) {
                 return [$path, $frame['line'] ?? 0, self::function($trace[$i] ?? null)];
             }
@@ -64,6 +69,14 @@ final class ExceptionFingerprint
         $file = str_replace('\\', '/', $exception->getFile());
 
         return [str_starts_with($file, $base) ? substr($file, strlen($base)) : $file, $exception->getLine(), self::function($trace[0] ?? null)];
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected static function entryPoints(): array
+    {
+        return array_map(fn (string $file) => str_replace('\\', '/', $file), [base_path('artisan'), public_path('index.php')]);
     }
 
     /**
