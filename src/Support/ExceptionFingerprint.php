@@ -55,6 +55,11 @@ final class ExceptionFingerprint
                 return [$closure[0], $closure[1] + ($frame['line'] ?? 2) - 2, self::function($trace[$i] ?? null)];
             }
 
+            // Skipped as a calling frame: every request or command passes through them.
+            if ($i > 0 && in_array($file, self::entryPoints(), true)) {
+                continue;
+            }
+
             if (($path = self::applicationPath($file)) !== null) {
                 return [$path, $frame['line'] ?? 0, self::function($trace[$i] ?? null)];
             }
@@ -67,9 +72,16 @@ final class ExceptionFingerprint
     }
 
     /**
+     * @return list<string>
+     */
+    protected static function entryPoints(): array
+    {
+        return array_map(fn (string $file) => str_replace('\\', '/', $file), [base_path('artisan'), public_path('index.php')]);
+    }
+
+    /**
      * `$file` relative to the base path, or null outside the application or in `vendor/`, except for the
-     * packages listed in the `application_packages` option of the exceptions module. The entry points are
-     * not located either: every request or command has their frame.
+     * packages listed in the `application_packages` option of the exceptions module.
      */
     public static function applicationPath(string $file): ?string
     {
@@ -81,10 +93,6 @@ final class ExceptionFingerprint
         }
 
         $path = substr($file, strlen($base));
-
-        if ($path === 'artisan' || $path === 'public/index.php') {
-            return null;
-        }
 
         return self::isApplication($path) ? $path : null;
     }

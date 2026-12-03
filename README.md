@@ -146,13 +146,13 @@ Spyglass::resolveScopeLabelsUsing(fn (array $scopes) => Tenant::query()
 
 ### Exceptions
 
-An exception is located, and grouped, at its first frame of application code outside `vendor/`. When an error thrown inside a package reads better in that package, for example a CMS in `vendor/` that the application wraps, list the package in the `application_packages` option of the exceptions module. `*` is allowed:
+An exception is located, and grouped, at its first frame of application code outside `vendor/`. The entry points (`artisan` and `index.php` in the public path) do not count, because every request or command passes through them: without another frame of application code, the exception is located where it was thrown. When an error thrown inside a package reads better in that package, for example a CMS in `vendor/` that the application wraps, list the package in the `application_packages` option of the exceptions module. `*` is allowed:
 
 ```php
 'application_packages' => ['acme/cms', 'acme-modules/*'],
 ```
 
-The files of those packages then count as application code. After you add a package, the exceptions thrown inside it form new groups: the old groups receive no more occurrences and are pruned with their retention.
+The files of those packages then count as application code. After you add a package, the exceptions thrown inside it form new groups: the old groups receive no more occurrences and are pruned with their retention. The same happens to the groups located at an entry point, which earlier versions created for exceptions thrown in vendor code.
 
 Query string values are stored as `***`, except for the keys listed in `query_allowlist`.
 
