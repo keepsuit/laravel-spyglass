@@ -3,6 +3,8 @@
 namespace Keepsuit\Spyglass\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
@@ -20,10 +22,14 @@ class ScheduleController extends Controller
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<string, mixed>|Response
      */
-    public function index(): array
+    public function index(Request $request): array|Response
     {
+        if (($report = $this->agent($request, 'Scheduled tasks', fn (Reports $reports) => $reports->schedule($request->boolean('failed'), $this->limit($request)))) !== null) {
+            return $report;
+        }
+
         return Widget::page('Schedule', [
             Widget::table('tasks', 'Tasks', [
                 Widget::field('name', 'Task', 'label', sortable: true),
@@ -41,10 +47,14 @@ class ScheduleController extends Controller
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<string, mixed>|Response
      */
-    public function show(Request $request, string $task): array
+    public function show(Request $request, string $task): array|Response
     {
+        if (($report = $this->agent($request, 'Scheduled task', fn (Reports $reports) => $reports->scheduledTask($task))) !== null) {
+            return $report;
+        }
+
         $page = $this->page($request);
         $details = $this->queries->tasks()->firstWhere('key', $task);
 
@@ -70,7 +80,7 @@ class ScheduleController extends Controller
                 Widget::field('last_skip_reason', 'Last skip reason'),
                 Widget::field('first_seen_at', 'First seen at', 'datetime'),
                 Widget::field('last_seen_at', 'Last seen at', 'datetime'),
-            ], self::flatten($details)),
+            ], self::flatten($details), prompt: in_array($details['last_run']['status'] ?? null, ['failed', 'interrupted'], true) ? 'schedule/'.rawurlencode($task).'?format=agent-markdown' : null),
             Widget::table('runs', 'Runs', [
                 Widget::field('started_at', 'Started at', 'datetime'),
                 Widget::field('status', 'Status', 'status', self::TONES),

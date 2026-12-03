@@ -5,6 +5,7 @@ import { Fragment, StrictMode, useEffect, useRef, useState, type ReactNode } fro
 import { createRoot } from 'react-dom/client';
 import './app.css';
 import { api, ApiError, filterLabel, href, ignoredFilters, navigate, setParams, useLocation, type Choice, type Filter, type GroupWidget, type MetricWidget, type Page as PageData, type Widget } from './lib';
+import { moduleTools } from './webmcp';
 import { Angle, breakable, card, Details, Group, Link, Metrics, NoticeContext, Series, Table, type Notice } from './widgets';
 
 const client = new QueryClient({
@@ -64,6 +65,10 @@ function App() {
                     ))}
                 </nav>
             </aside>
+            {list.map((module) => {
+                const Tools = moduleTools[module.key];
+                return Tools && <Tools key={module.key} />;
+            })}
             <main className="min-w-0 px-4 py-5 md:px-10 md:py-8">
                 {modules.error ? (
                     <Problem error={modules.error} />

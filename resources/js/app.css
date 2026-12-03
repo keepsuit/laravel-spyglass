@@ -313,3 +313,13 @@ table[data-wide] .long {
         }
     }
 }
+
+/* Scrolling over the backdrop or inside the dialog must not scroll the page behind it. */
+dialog:modal {
+    overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+}

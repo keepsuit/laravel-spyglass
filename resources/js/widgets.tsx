@@ -9,6 +9,7 @@ import { tooltip } from '@tanstack/charts/tooltip';
 import { createContext, Fragment, useContext, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import {
     api,
+    ApiError,
     fill,
     formatDate,
     formatDuration,
@@ -309,6 +310,43 @@ function Actions({ actions, row = {} }: { actions: Action[]; row?: Row }) {
     );
 }
 
+const PROMPT = 'Analyse this error in this repository, find the root cause and propose a fix.';
+
+/** Copies an instruction and the Markdown report of the page, for a coding agent. */
+function CopyPrompt({ path }: { path: string }) {
+    const notify = useContext(NoticeContext);
+    const [copying, setCopying] = useState(false);
+
+    const copy = async () => {
+        setCopying(true);
+        const text = api<string>(path).then((markdown) => `${PROMPT}\n\n${markdown}`);
+
+        try {
+            // A pending item keeps the click's user activation while the Markdown loads: Safari requires it.
+            if (typeof ClipboardItem !== 'undefined') {
+                await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((value) => new Blob([value], { type: 'text/plain' })) })]);
+            } else {
+                await navigator.clipboard.writeText(await text);
+            }
+            notify({ tone: 'ok', text: 'Prompt copied to the clipboard: paste it into a coding agent.' });
+        } catch {
+            const failed = await text.then(
+                () => 'The prompt could not be copied to the clipboard.',
+                (error: Error) => (error instanceof ApiError ? error.message : 'The prompt could not be loaded.'),
+            );
+            notify({ tone: 'error', text: failed });
+        } finally {
+            setCopying(false);
+        }
+    };
+
+    return (
+        <button type="button" onClick={copy} disabled={copying} className="btn">
+            Copy prompt
+        </button>
+    );
+}
+
 /** The comparable part of a cell: the text of a link or label, the first of several lines. */
 function sortValue(value: unknown): string | number | null {
     if (value === null || value === undefined || value === '') return null;
@@ -493,7 +531,12 @@ export function Details({ widget, ignored = [] }: { widget: DetailsWidget; ignor
     return (
         <section className={box}>
             <Heading label={widget.label} ignored={ignored}>
-                {widget.actions.length > 0 && <Actions actions={widget.actions} />}
+                {(widget.prompt || widget.actions.length > 0) && (
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                        {widget.prompt && <CopyPrompt path={widget.prompt} />}
+                        {widget.actions.length > 0 && <Actions actions={widget.actions} />}
+                    </div>
+                )}
             </Heading>
             {widget.note && <Note text={widget.note} />}
             <dl className="grid gap-x-8 gap-y-3 border-t border-line px-4 py-4 sm:grid-cols-[minmax(9rem,max-content)_1fr]">

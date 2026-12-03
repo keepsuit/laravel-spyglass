@@ -5,6 +5,8 @@ namespace Keepsuit\Spyglass\Http\Controllers;
 use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Queue\Outcome;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
@@ -30,10 +32,14 @@ class QueueController extends Controller
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<string, mixed>|Response
      */
-    public function index(Request $request): array
+    public function index(Request $request): array|Response
     {
+        if (($report = $this->agent($request, 'Failed jobs', fn (Reports $reports) => $reports->failedJobs($this->since($request), $this->scope($request), $this->limit($request)))) !== null) {
+            return $report;
+        }
+
         $filters = $this->filters($request, ['range' => 'in:'.implode(',', array_keys(self::RANGES)), 'queue' => '', 'job' => '', 'scope' => '']);
         $range = $filters['range'] ?? '24h';
         $page = $this->page($request);
@@ -137,10 +143,14 @@ class QueueController extends Controller
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<string, mixed>|Response
      */
-    public function show(string $uuid): array
+    public function show(Request $request, string $uuid): array|Response
     {
+        if (($report = $this->agent($request, 'Failed job', fn (Reports $reports) => $reports->failedJob($uuid))) !== null) {
+            return $report;
+        }
+
         $job = $this->queries->failedJob($uuid);
 
         abort_if($job === null, 404, Outcome::Missing->message() ?? '');
@@ -160,7 +170,9 @@ class QueueController extends Controller
                 Widget::field('context', 'Context', 'json'),
                 Widget::field('exception', 'Exception'),
                 Widget::field('payload', 'Payload', 'json'),
-            ], [...$job, 'exception_group' => $this->exceptionLink($job['exception_class'] ?? null, $job['fingerprint'] ?? null)], $this->actions($uuid)),
+            ], [...$job, 'exception_group' => $this->exceptionLink($job['exception_class'] ?? null, $job['fingerprint'] ?? null)], $this->actions($uuid),
+                // The agent report reads the Spyglass index, which a job failed before it was enabled lacks.
+                prompt: array_key_exists('fingerprint', $job) ? 'queue/failed-jobs/'.rawurlencode($uuid).'?format=agent-markdown' : null),
         ]);
     }
 

@@ -5,6 +5,7 @@ namespace Keepsuit\Spyglass\Agent;
 use Carbon\CarbonInterface;
 use DateTimeInterface;
 use Illuminate\Support\Facades\Date;
+use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\Logs\LogQueries;
@@ -13,9 +14,11 @@ use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\Text;
+use Throwable;
 
 /**
- * Spyglass data as plain arrays. Only what the dashboard shows: never job payloads. Datetimes are UTC.
+ * Spyglass data as plain arrays. Only what the dashboard shows: of a job payload, only its retry and timeout settings.
+ * Datetimes are UTC.
  *
  * @internal
  */
@@ -39,6 +42,31 @@ class Reports
     protected const int RUNS = 100;
 
     public function __construct(protected Spyglass $spyglass) {}
+
+    /**
+     * A duration (`30m`, `24h`, `7d`) or a date, in UTC when it has no timezone. `$name` names the option in errors.
+     */
+    public static function since(string $since, string $name = 'since'): CarbonInterface
+    {
+        if (preg_match('/^(\d+)([mhd])$/', $since, $match)) {
+            return Date::now()->sub(['m' => 'minutes', 'h' => 'hours', 'd' => 'days'][$match[2]], (int) $match[1]);
+        }
+
+        try {
+            return Date::parse($since, 'UTC');
+        } catch (Throwable) {
+            throw new InvalidArgumentException("Invalid {$name} [{$since}]: use a duration such as 30m, 24h, 7d, or a date.");
+        }
+    }
+
+    public static function limit(mixed $limit, string $name = 'limit'): int
+    {
+        if (! is_numeric($limit) || (int) $limit != $limit || $limit < 1 || $limit > self::MAX_LIMIT) {
+            throw new InvalidArgumentException("Invalid {$name}: use a number from 1 to ".self::MAX_LIMIT.'.');
+        }
+
+        return (int) $limit;
+    }
 
     /**
      * What needs attention in each enabled module: lists since `$since`, current state for tasks and checks.
@@ -103,7 +131,8 @@ class Reports
     /**
      * A group with its sources, its latest occurrences and the trace of the latest one: application frames,
      * consecutive vendor frames folded into their count. With a scope, as the dashboard page: totals and
-     * occurrences of that scope, sources across scopes. Null when unknown.
+     * occurrences of that scope, sources across scopes. An occurrence message is null when it repeats the group's.
+     * Null when unknown.
      *
      * @return array<string, mixed>|null
      */
@@ -118,8 +147,10 @@ class Reports
 
         $occurrences = $this->spyglass->withScopeLabels($queries->occurrences($fingerprint, perPage: $limit, scope: $scope)->items());
 
+        $summary = $this->group($group);
+
         return [
-            ...$this->group($group),
+            ...$summary,
             'scope' => $scope,
             'trace' => $occurrences === [] ? [] : $this->trace((string) $occurrences[0]['trace']),
             'sources' => array_map(fn (object $source) => [
@@ -130,7 +161,7 @@ class Reports
             ], $queries->sources($fingerprint, self::LISTED)),
             'occurrences' => array_map(fn (array $occurrence) => [
                 'occurred_at' => $this->datetime($occurrence['occurred_at']),
-                'message' => $this->text($occurrence['message']),
+                'message' => ($message = $this->text($occurrence['message'])) === $summary['message'] ? null : $message,
                 'cause_class' => $occurrence['cause_class'],
                 'cause_message' => $this->text($occurrence['cause_message']),
                 'source_type' => $occurrence['source_type'],
@@ -163,7 +194,8 @@ class Reports
     }
 
     /**
-     * A failed job from the index, with its context and exception group. Null when not in the index.
+     * A failed job from the index, with its context, the retry and timeout settings of its payload and its
+     * exception group. Null when not in the index or gone from the failer.
      *
      * @return array<string, mixed>|null
      */
@@ -171,15 +203,27 @@ class Reports
     {
         $job = $this->spyglass->withScopeLabels(app(QueueQueries::class)->failedJobs(['uuid' => $uuid], perPage: 1)->items())[0] ?? null;
 
-        if ($job === null) {
+        $record = $job === null ? null : app(QueueQueries::class)->failedJob($uuid);
+
+        if ($job === null || $record === null) {
             return null;
         }
+
+        $payload = (array) json_decode((string) ($record['payload'] ?? ''), true);
 
         return [
             ...$this->job($job),
             'context' => $this->decode($job['context']),
+            // The rest of the payload is the serialized job: its arguments may hold personal data or secrets.
+            'settings' => [
+                'maxTries' => $payload['maxTries'] ?? null,
+                'maxExceptions' => $payload['maxExceptions'] ?? null,
+                'timeout' => $payload['timeout'] ?? null,
+                'backoff' => $payload['backoff'] ?? null,
+                'retryUntil' => is_int($payload['retryUntil'] ?? null) ? $this->datetime(Date::createFromTimestamp($payload['retryUntil'])) : null,
+            ],
             ...$this->exceptionOf($job['fingerprint']),
-            'actions' => $this->jobActions(),
+            'actions' => $this->jobActions($uuid, $job['fingerprint']),
         ];
     }
 
@@ -233,6 +277,7 @@ class Reports
                 'scope' => $run['scope'],
                 'scope_label' => $run['scope_label'],
                 'output_tail' => $this->tail($run['output']),
+                ...($this->spyglass->enabled('exceptions') ? ['fingerprint' => $run['fingerprint']] : []),
                 ...$this->exceptionOf($run['fingerprint'], $run['exception_class']),
             ],
         ];
@@ -327,17 +372,21 @@ class Reports
         ];
     }
 
-    protected function jobActions(): string
+    /**
+     * @return list<string>
+     */
+    protected function jobActions(string $uuid = '<uuid>', ?string $fingerprint = '<fingerprint>'): array
     {
-        return implode(' | ', [
-            'php artisan spyglass:retry <uuid>',
-            'php artisan spyglass:forget <uuid>',
-            ...($this->spyglass->enabled('exceptions') ? ['php artisan spyglass:exception <fingerprint>'] : []),
-        ]);
+        return [
+            "php artisan spyglass:retry {$uuid}",
+            "php artisan spyglass:forget {$uuid}",
+            ...($this->spyglass->enabled('exceptions') && $fingerprint !== null ? ["php artisan spyglass:exception {$fingerprint}"] : []),
+        ];
     }
 
     /**
-     * The exception group of a failed job or run, as `exception`, while the exceptions module is enabled.
+     * The exception group of a failed job or run, as `exception` with the trace of its latest occurrence, while
+     * the exceptions module is enabled.
      *
      * @return array<string, mixed>
      */
@@ -347,11 +396,16 @@ class Reports
             return $class === null ? [] : ['exception_class' => $class];
         }
 
-        $group = $fingerprint === null ? null : app(ExceptionQueries::class)->group($fingerprint);
+        $queries = app(ExceptionQueries::class);
+        $group = $fingerprint === null ? null : $queries->group($fingerprint);
+        $latest = $group === null ? null : ($queries->occurrences($fingerprint, perPage: 1)->items()[0] ?? null);
 
         return [
             ...($class === null ? [] : ['exception_class' => $class]),
-            'exception' => $group === null ? null : array_intersect_key($this->group($group), array_flip(['fingerprint', 'class', 'message', 'location', 'status'])),
+            'exception' => $group === null ? null : [
+                ...array_intersect_key($this->group($group), array_flip(['message', 'location', 'status'])),
+                'trace' => $latest === null ? [] : $this->trace((string) data_get($latest, 'trace')),
+            ],
         ];
     }
 

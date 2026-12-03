@@ -4,11 +4,14 @@ namespace Keepsuit\Spyglass\Agent;
 
 /**
  * Compact Markdown of a `Reports` array. No tables, and stored text on one line: pipes and newlines would break them.
+ * Strings go in inline code so pasted classes, paths and messages are not read as Markdown; prose, enums and dates stay plain.
  *
  * @internal
  */
 final class Markdown
 {
+    protected const PLAIN = ['summary', 'label', 'description', 'detail', 'status', 'last_status', 'level', 'source_type', 'type', 'since'];
+
     /**
      * @param  array<array-key, mixed>  $data
      */
@@ -25,10 +28,14 @@ final class Markdown
         $lines = [str_repeat('#', min($level, 6))." {$title}", ''];
         $sections = [];
 
-        foreach ($data as $key => $value) {
-            if (! is_array($value) || $value === [] || (array_is_list($value) && ! is_array($value[0]))) {
-                $lines[] = "- {$key}: ".self::value($value);
-            } elseif (array_is_list($value)) {
+        $nested = array_filter($data, fn ($value) => is_array($value) && $value !== [] && (! array_is_list($value) || is_array($value[0])));
+
+        foreach (self::fields(array_diff_key($data, $nested)) as $key => $value) {
+            $lines[] = "- {$key}: {$value}";
+        }
+
+        foreach ($nested as $key => $value) {
+            if (array_is_list($value)) {
                 $sections[] = implode("\n", [str_repeat('#', min($level + 1, 6))." {$key}", '', ...array_map(fn ($row) => '- '.self::row($row), $value)])."\n";
             } else {
                 $sections[] = self::section($value, (string) $key, $level + 1);
@@ -41,22 +48,69 @@ final class Markdown
     protected static function row(mixed $row): string
     {
         if (! is_array($row)) {
-            return self::value($row);
+            return self::value($row, '');
         }
 
-        return implode(' · ', array_map(fn ($key, $value) => "{$key}: ".self::value($value), array_keys($row), $row));
+        // Rows repeat per item, so empty fields are dropped; headers keep them, there "none" is the answer.
+        $fields = self::fields(array_filter($row, fn ($value) => $value !== null && $value !== []));
+
+        return implode(' · ', array_map(fn ($key, $value) => "{$key}: {$value}", array_keys($fields), $fields));
     }
 
-    protected static function value(mixed $value): string
+    /**
+     * Rendered values by key, the scope label folded into `scope`.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @return array<array-key, string>
+     */
+    protected static function fields(array $data): array
+    {
+        $label = $data['scope_label'] ?? null;
+
+        if (array_key_exists('scope', $data)) {
+            unset($data['scope_label']);
+        }
+
+        $fields = [];
+
+        foreach ($data as $key => $value) {
+            $fields[$key] = self::value($value, (string) $key);
+        }
+
+        if (isset($data['scope']) && is_string($label) && $label !== $data['scope']) {
+            $fields['scope'] .= ' ('.self::line($label).')';
+        }
+
+        return $fields;
+    }
+
+    protected static function value(mixed $value, string $key): string
     {
         return match (true) {
             $value === null => '-',
             $value === [] => 'none',
             is_bool($value) => $value ? 'yes' : 'no',
-            is_array($value) && array_is_list($value) && array_filter($value, 'is_array') === [] => implode(', ', array_map(self::value(...), $value)),
-            is_array($value) => (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
-            // `u`: without it `\R` matches the 0x85 byte inside multibyte characters.
-            default => preg_replace('/\s*\R\s*/u', ' ⏎ ', trim((string) $value)) ?? trim((string) $value),
+            is_int($value) || is_float($value) => (string) $value,
+            is_array($value) && array_is_list($value) && array_filter($value, 'is_array') === [] => implode(', ', array_map(fn ($item) => self::value($item, $key), $value)),
+            is_array($value) => self::code((string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)),
+            in_array($key, self::PLAIN, true) || str_ends_with($key, '_at') => self::line((string) $value),
+            default => self::code(self::line((string) $value)),
         };
+    }
+
+    protected static function line(string $value): string
+    {
+        // `u`: without it `\R` matches the 0x85 byte inside multibyte characters.
+        return preg_replace('/\s*\R\s*/u', ' ⏎ ', trim($value)) ?? trim($value);
+    }
+
+    /** CommonMark inline code: a fence longer than any backtick run inside, padded when the value touches a backtick. */
+    protected static function code(string $value): string
+    {
+        preg_match_all('/`+/', $value, $runs);
+        $fence = str_repeat('`', max([0, ...array_map(strlen(...), $runs[0])]) + 1);
+        $pad = str_starts_with($value, '`') || str_ends_with($value, '`') ? ' ' : '';
+
+        return $fence.$pad.$value.$pad.$fence;
     }
 }

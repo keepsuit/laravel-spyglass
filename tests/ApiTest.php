@@ -679,3 +679,171 @@ it('shows jobs by their short class name', function () {
     ])
         ->and(collect($page['filters'])->firstWhere('key', 'job')['suggestions'])->toContain(['value' => 'App\\Jobs\\ReportJob', 'label' => 'ReportJob']);
 });
+
+/**
+ * The read routes that answer `?format=agent`.
+ *
+ * @return list<Route>
+ */
+function agentRoutes(): array
+{
+    return array_values(array_filter(apiRoutes(), fn (Route $route) => in_array($route->getName(), [
+        'spyglass.api.overview', 'spyglass.api.exceptions', 'spyglass.api.exceptions.show', 'spyglass.api.queue',
+        'spyglass.api.queue.failed-jobs.show', 'spyglass.api.schedule', 'spyglass.api.schedule.show', 'spyglass.api.logs',
+    ], true)));
+}
+
+function apiFailedJobRow(string $uuid, array $values = []): void
+{
+    DB::table(QueueModule::FAILED_JOBS)->insert([
+        'uuid' => $uuid, 'connection' => 'database', 'queue' => 'default', 'job' => QueueJob::class, 'attempts' => 1,
+        'exception_class' => RuntimeException::class, 'fingerprint' => str_repeat('a', 40), 'failed_at' => '2026-03-01 11:00:00',
+        'context' => '{"tenant":"acme"}', ...$values,
+    ]);
+}
+
+it('denies the agent format without authorization', function () {
+    Spyglass::auth(fn () => false);
+
+    expect(agentRoutes())->toHaveCount(8);
+
+    foreach (agentRoutes() as $route) {
+        $this->getJson(apiRequest($route)[1].'?format=agent')->assertForbidden();
+        $this->get(apiRequest($route)[1].'?format=agent-markdown')->assertForbidden();
+    }
+});
+
+it('answers the agent format with 404 for a disabled module', function (string $module) {
+    config([moduleKey($module).'.enabled' => false]);
+
+    $routes = array_filter(agentRoutes(), fn (Route $route) => explode('.', (string) $route->getName())[2] === $module);
+
+    expect($routes)->not->toBeEmpty();
+
+    foreach ($routes as $route) {
+        $this->getJson(apiRequest($route)[1].'?format=agent')->assertNotFound();
+    }
+
+    expect(array_keys($this->getJson('/spyglass/api/overview?format=agent')->assertOk()->json('modules')))->not->toContain($module);
+})->with(['schedule', 'queue', 'exceptions', 'logs']);
+
+it('answers the status report on the overview', function () {
+    Date::setTestNow('2026-03-02 12:00:30');
+    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-02 10:00:00']);
+
+    $status = $this->getJson('/spyglass/api/overview?format=agent')->assertOk()->json();
+
+    expect($status['since'])->toBe('2026-03-01T12:00:30Z')
+        ->and(array_keys($status['modules']))->toBe(['exceptions', 'queue', 'schedule', 'logs', 'health'])
+        ->and($status['modules']['exceptions'])->toMatchArray(['count' => 1])->not->toHaveKey('next')
+        ->and($this->getJson('/spyglass/api/overview?format=agent&since=7d')->json('since'))->toBe('2026-02-23T12:00:30Z');
+});
+
+it('answers exception reports with the options of the console commands, scope included', function () {
+    Date::setTestNow('2026-03-02 12:00:30');
+    $fingerprint = str_repeat('a', 40);
+    seedExceptionGroup($fingerprint, ['last_seen_at' => '2026-03-02 10:00:00'], ['tenant:a', 'tenant:b']);
+    seedExceptionGroup(str_repeat('b', 40), ['last_seen_at' => '2026-03-02 09:00:00', 'resolved_at' => '2026-03-02 11:00:00']);
+    DB::table(Sources::ENTRIES)->update(['recorded_at' => '2026-03-02 10:00:00']);
+    DB::table(Sources::ENTRIES)->where('scope', 'tenant:b')->update(['message' => 'In b']);
+
+    $all = $this->getJson('/spyglass/api/exceptions?format=agent')->assertOk()->json();
+    $unresolved = $this->getJson('/spyglass/api/exceptions?format=agent&unresolved=1&limit=1')->assertOk()->json();
+    $scoped = $this->getJson("/spyglass/api/exceptions/{$fingerprint}?format=agent&scope=tenant:a")->assertOk()->json();
+
+    expect(array_column($all['items'], 'fingerprint'))->toBe([$fingerprint, str_repeat('b', 40)])
+        ->and($unresolved)->toMatchArray(['has_more' => false, 'scope' => null])
+        ->and(array_column($unresolved['items'], 'fingerprint'))->toBe([$fingerprint])
+        ->and($scoped)->toMatchArray(['fingerprint' => $fingerprint, 'scope' => 'tenant:a', 'count' => 1])
+        ->and(array_column($scoped['occurrences'], 'scope'))->toBe(['tenant:a'])
+        ->and($this->getJson('/spyglass/api/exceptions?format=agent&scope=tenant:b')->json('items.0.message'))->toBe('In b');
+
+    $this->getJson('/spyglass/api/exceptions/'.str_repeat('f', 40).'?format=agent')->assertNotFound();
+});
+
+it('answers failed job reports without their payload', function () {
+    Date::setTestNow('2026-03-01 12:00:00');
+    $uuid = apiFailJob();
+    apiFailedJobRow($uuid);
+
+    $list = $this->getJson('/spyglass/api/queue?format=agent')->assertOk()->json();
+    $job = $this->getJson("/spyglass/api/queue/failed-jobs/{$uuid}?format=agent")->assertOk()->json();
+
+    expect($list)->toMatchArray(['total' => 1])
+        ->and($list['items'][0])->toMatchArray(['uuid' => $uuid, 'failed_at' => '2026-03-01T11:00:00Z'])
+        ->and($job)->toMatchArray(['uuid' => $uuid, 'context' => ['tenant' => 'acme']])
+        ->and($job)->not->toHaveKey('payload')
+        ->and(json_encode($job))->not->toContain('"payload"')
+        ->and($this->getJson('/spyglass/api/queue?format=agent&scope=tenant:x')->json('total'))->toBe(0);
+
+    $this->getJson('/spyglass/api/queue/failed-jobs/missing?format=agent')->assertNotFound();
+});
+
+it('answers schedule and log reports', function () {
+    Date::setTestNow('2026-03-01 12:30:00');
+    apiTask('inspire');
+    apiTask('backup');
+    DB::table(ScheduleModule::RUNS)->insert([
+        ['id' => (string) Str::ulid(), 'task' => sha1('inspire'), 'started_at' => '2026-03-01 12:00:00', 'status' => 'failed', 'exit_code' => 1, 'host' => 'web-1', 'output' => 'Mailer down'],
+        ['id' => (string) Str::ulid(), 'task' => sha1('backup'), 'started_at' => '2026-03-01 12:30:00', 'status' => 'success', 'exit_code' => 0, 'host' => 'web-1', 'output' => null],
+    ]);
+    apiLogEntry('error', 'Disk full');
+    apiLogEntry('info', 'Hello', at: '2026-03-01 11:00:00');
+
+    $failing = $this->getJson('/spyglass/api/schedule?format=agent&failed=1')->assertOk()->json();
+    $task = $this->getJson('/spyglass/api/schedule/'.sha1('inspire').'?format=agent')->assertOk()->json();
+
+    expect(array_column($this->getJson('/spyglass/api/schedule?format=agent')->json('items'), 'label'))->toBe(['backup', 'inspire'])
+        ->and(array_column($failing['items'], 'label'))->toContain('inspire')->not->toContain('backup')
+        ->and($task['last_failed_run'])->toMatchArray(['status' => 'failed', 'output_tail' => 'Mailer down', 'started_at' => '2026-03-01T12:00:00Z'])
+        ->and(array_column($this->getJson('/spyglass/api/logs?format=agent')->json('items'), 'message'))->toBe(['Disk full'])
+        ->and(array_column($this->getJson('/spyglass/api/logs?format=agent&level=debug')->json('items'), 'message'))->toBe(['Disk full', 'Hello']);
+
+    // Options an endpoint does not take are ignored, not validated.
+    $this->getJson('/spyglass/api/schedule?format=agent&since=bogus')->assertOk();
+    $this->getJson('/spyglass/api/overview?format=agent&limit=0')->assertOk();
+    $this->getJson('/spyglass/api/schedule/missing?format=agent')->assertNotFound();
+});
+
+it('rejects invalid agent options', function (string $query, string $error) {
+    $this->getJson("/spyglass/api/logs?{$query}")->assertUnprocessable()->assertJsonValidationErrors($error);
+})->with([
+    ['format=xml', 'format'],
+    ['format=agent&since=soon', 'since'],
+    ['format=agent&limit=101', 'limit'],
+    ['format=agent&limit=0', 'limit'],
+    ['format=agent&level=loud', 'level'],
+    ['format=agent&scope[]=a', 'scope'],
+]);
+
+it('offers the Markdown of the exception, failed job and failing task as a prompt', function () {
+    $fingerprint = str_repeat('a', 40);
+    seedExceptionGroup($fingerprint, [], ['tenant:a', 'tenant:b']);
+    DB::table(Sources::ENTRIES)->where('scope', 'tenant:b')->update(['message' => 'In b']);
+    $uuid = apiFailJob();
+    apiFailedJobRow($uuid);
+    apiTask('inspire');
+    apiTask('backup');
+    DB::table(ScheduleModule::RUNS)->insert([
+        ['id' => (string) Str::ulid(), 'task' => sha1('inspire'), 'started_at' => '2026-03-01 12:00:00', 'status' => 'interrupted', 'exit_code' => null, 'host' => 'web-1', 'output' => null],
+        ['id' => (string) Str::ulid(), 'task' => sha1('backup'), 'started_at' => '2026-03-01 12:00:00', 'status' => 'success', 'exit_code' => 0, 'host' => 'web-1', 'output' => null],
+    ]);
+
+    $prompt = fn (string $path, string $widget) => apiWidget($this->getJson("/spyglass/api/{$path}")->assertOk()->json(), $widget)['prompt'] ?? null;
+
+    expect($prompt("exceptions/{$fingerprint}", 'group'))->toBe("exceptions/{$fingerprint}?format=agent-markdown")
+        ->and($prompt("exceptions/{$fingerprint}?scope=tenant:a", 'group'))->toBe("exceptions/{$fingerprint}?scope=tenant%3Aa&format=agent-markdown")
+        ->and($prompt("queue/failed-jobs/{$uuid}", 'job'))->toBe("queue/failed-jobs/{$uuid}?format=agent-markdown")
+        ->and($prompt('queue/failed-jobs/'.apiFailJob(), 'job'))->toBeNull()
+        ->and($prompt('schedule/'.sha1('inspire'), 'task'))->toBe('schedule/'.sha1('inspire').'?format=agent-markdown')
+        ->and($prompt('schedule/'.sha1('backup'), 'task'))->toBeNull();
+
+    $markdown = $this->get("/spyglass/api/exceptions/{$fingerprint}?scope=tenant:a&format=agent-markdown")->assertOk();
+
+    expect($markdown->headers->get('Content-Type'))->toBe('text/markdown; charset=utf-8')
+        ->and($markdown->getContent())->toStartWith("# Exception\n")->toContain("- fingerprint: `{$fingerprint}`", '- scope: `tenant:a`')->not->toContain('In b')
+        ->and($this->get("/spyglass/api/queue/failed-jobs/{$uuid}?format=agent-markdown")->assertOk()->getContent())->toStartWith("# Failed job\n")->toContain($uuid)->not->toContain('payload')->not->toContain('spyglass:retry')
+        ->and($this->get('/spyglass/api/schedule/'.sha1('inspire').'?format=agent-markdown')->assertOk()->getContent())->toStartWith("# Scheduled task\n")->toContain('status: interrupted');
+
+    $this->getJson('/spyglass/api/exceptions/'.str_repeat('f', 40).'?format=agent-markdown')->assertNotFound();
+});

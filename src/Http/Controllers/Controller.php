@@ -2,7 +2,14 @@
 
 namespace Keepsuit\Spyglass\Http\Controllers;
 
+use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
+use Keepsuit\Spyglass\Agent\Markdown;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Spyglass;
@@ -42,6 +49,73 @@ abstract class Controller
         $validated = $request->validate(array_map(fn (string $rule) => ['sometimes', 'nullable', 'string', ...array_filter([$rule])], $rules));
 
         return array_filter(array_intersect_key($validated, $rules), fn ($value) => $value !== null && $value !== '');
+    }
+
+    /**
+     * With `?format=agent`, the `Reports` array of the page instead of its widgets; with `agent-markdown`, its
+     * Markdown. Null without either, for the widgets. Without the console commands of `actions` and `next`: here
+     * they would run against the reader's own copy of the application, not this site.
+     *
+     * @param  Closure(Reports): (array<string, mixed>|null)  $build  null when not found
+     * @return array<string, mixed>|Response|null
+     */
+    protected function agent(Request $request, string $title, Closure $build): array|Response|null
+    {
+        $format = $request->validate(['format' => ['sometimes', 'nullable', 'in:agent,agent-markdown']])['format'] ?? null;
+
+        if ($format === null) {
+            return null;
+        }
+
+        $report = $build(app(Reports::class));
+
+        abort_if($report === null, 404);
+
+        $report = self::withoutCommands($report);
+
+        return $format === 'agent' ? $report : response(Markdown::render($title, $report), 200, ['Content-Type' => 'text/markdown; charset=utf-8']);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $report
+     * @return array<array-key, mixed>
+     */
+    protected static function withoutCommands(array $report): array
+    {
+        return array_map(fn ($value) => is_array($value) ? self::withoutCommands($value) : $value, array_diff_key($report, ['actions' => true, 'next' => true]));
+    }
+
+    /**
+     * The `--since` of the agent commands, from the query.
+     */
+    protected function since(Request $request): CarbonInterface
+    {
+        return $this->option('since', fn () => Reports::since($this->filters($request, ['since' => ''])['since'] ?? '24h'));
+    }
+
+    protected function scope(Request $request): ?string
+    {
+        return $this->filters($request, ['scope' => ''])['scope'] ?? null;
+    }
+
+    protected function limit(Request $request, int $default = Reports::LIMIT): int
+    {
+        return $this->option('limit', fn () => Reports::limit($this->filters($request, ['limit' => ''])['limit'] ?? $default));
+    }
+
+    /**
+     * @template T
+     *
+     * @param  Closure(): T  $parse
+     * @return T
+     */
+    protected function option(string $key, Closure $parse): mixed
+    {
+        try {
+            return $parse();
+        } catch (InvalidArgumentException $e) {
+            throw ValidationException::withMessages([$key => $e->getMessage()]);
+        }
     }
 
     protected function page(Request $request): int

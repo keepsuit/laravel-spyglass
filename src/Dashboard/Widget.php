@@ -165,7 +165,7 @@ final class Widget
     }
 
     /**
-     * `$note` says how to read the values.
+     * `$note` says how to read the values. `$prompt` is the API path of the Markdown copied by the "Copy prompt" button.
      *
      * @param  list<Field>  $fields
      * @param  array<string, mixed>  $values
@@ -173,7 +173,7 @@ final class Widget
      * @param  list<string>  $filters
      * @return array<string, mixed>
      */
-    public static function details(string $key, string $label, array $fields, array $values, array $actions = [], ?string $note = null, array $filters = []): array
+    public static function details(string $key, string $label, array $fields, array $values, array $actions = [], ?string $note = null, array $filters = [], ?string $prompt = null): array
     {
         $values = self::rows($fields, [$values])[0];
 
@@ -185,6 +185,7 @@ final class Widget
             'actions' => $actions,
             'filters' => $filters,
             ...($note === null ? [] : ['note' => $note]),
+            ...($prompt === null ? [] : ['prompt' => $prompt]),
         ];
     }
 
