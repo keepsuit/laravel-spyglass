@@ -215,44 +215,9 @@ The same reports are available from the browser, behind the same authorization:
 
 - Exceptions with their own `report()` method, or stopped by an application `reportable` callback registered earlier (returning `false` or calling `stop()`), are not recorded.
 - With a `database` cache store, occurrences and log entries are throttled per process only, so several processes can store the same one in a minute, and a cache query inside an open transaction could abort it on PostgreSQL. With stancl/tenancy this is often the store in use: see [Storage and cache](#storage-and-cache).
-- A process killed by a signal loses the entries still in memory. Queue workers stop gracefully on `SIGTERM` and lose nothing; a scheduled task interrupted this way loses its logs and exceptions, and its run shows as interrupted after `interrupted_after`. To try Spyglass from tinker, run `php artisan tinker --execute="..."` or leave the session with `exit`.
+- A console command stopped by a signal (Ctrl+C, the `SIGTERM` of a Kubernetes pod) loses the entries still in memory. Queue workers and the scheduler are not affected: they finish the current job or task first. To try Spyglass from tinker, run `php artisan tinker --execute="..."` or leave the session with `exit`.
 - With a scope filter, exception counts are approximate (a lower bound), and resolving or reopening an exception applies to every scope.
 - `Bus::batch()` on the `database` queue driver does not fire `JobQueued`, so the `queued` counter undercounts batched jobs there.
-
-<details>
-<summary>Edge cases</summary>
-
-#### Schedule
-
-- On Laravel 12, a background run skipped for overlap mid-execution shows as interrupted.
-- On Laravel 12, a sub-minute task skipped for overlap right after a failed execution can be recorded as failed.
-- On Laravel 12, a task skipped by `onOneServer` on the losing host emits no skip event.
-- Concurrent runs appending to the same output file can capture each other's output.
-- Identical tasks sharing a mutex but writing to different output files can store each other's output.
-- During a rolling deploy, a host still running the old code can republish the previous cron expression until it stops.
-- Sub-minute slots are computed as aligned to the start of the minute.
-- Successful runs of sub-minute tasks are not stored as runs, only as the last run of the task: a crash during one shows as a missed run, not as an interrupted one. The `source_id` of entries from those runs points to no run.
-- A background task whose `after()` callback throws is never closed by `schedule:finish`, so its run shows as interrupted.
-- A task left out because the application was down is reported as missed when a task of the same tick brings the application back up.
-- The task list shows at most 1000 tasks.
-- Scheduled tasks with the same command, description or closure line share one row, as one task at several times. Jobs of the same class are told apart only by constructor arguments kept in a property of the same name, and objects only by their class.
-- With the schedule module disabled, exceptions and logs of scheduled tasks have the `schedule:run` command as their source, not the task.
-
-#### Queue
-
-- The `Pending` card reads the queue backend at request time, cached for a few seconds: it has no history.
-- On SQLite, a worker timeout inside an open database transaction loses the counters of that attempt.
-- A worker started directly on the target of a queue forward (`Queue::forward('a', 'b')`, worker on `b`) counts the attempts under `b`, while `queued` is counted under `a`.
-
-#### Exceptions
-
-- A manual `Log::error(..., ['exception' => $e])` after `report($e)` is skipped as already recorded.
-- With a scope filter, the exception list and page take counts, last seen and message from the occurrences stored in that scope, throttled per exception and scope and pruned after their retention. The sources of an exception are counted across scopes: its page shows them unfiltered.
-- An exception thrown in the `catch()` callback of a queued closure is located in the closure's file, at a wrong line.
-- Exceptions of queued closures run synchronously (`sync` driver, `dispatchSync()`) are located at the `dispatch()` call, not at the throw.
-- Closures run by `Concurrency::run()` with the `process` driver are not supported: their exceptions are located in `artisan`.
-
-</details>
 
 ## Development
 
