@@ -92,8 +92,22 @@ it('records a group and an occurrence through the exception handler', function (
         'message' => 'Order 12 failed',
         'user_id' => null,
     ])
-        ->and($trace[0])->toBe(['file' => __FILE__, 'line' => $e->getTrace()[0]['line'], 'function' => 'sameSiteException'])
-        ->and($trace[1])->toHaveKeys(['file', 'line', 'function'])->not->toHaveKey('args');
+        ->and($trace[0])->toBe(['file' => __FILE__, 'line' => $e->getLine(), 'function' => 'sameSiteException'])
+        ->and($trace[1])->toBe(['file' => __FILE__, 'line' => $e->getTrace()[0]['line'], 'function' => 'sameSiteException'])
+        ->and($trace[2])->toHaveKeys(['file', 'line', 'function'])->not->toHaveKey('args');
+});
+
+it('stores the throw site once when a native function throws', function () {
+    try {
+        json_decode('{', flags: JSON_THROW_ON_ERROR);
+    } catch (JsonException $e) {
+        reportAndFlush($e);
+    }
+
+    $trace = json_decode(exceptionOccurrences()[0]['trace'], true);
+
+    expect($trace[0])->toBe(['file' => __FILE__, 'line' => $e->getLine(), 'function' => 'json_decode'])
+        ->and($trace[1]['function'])->not->toBe('json_decode');
 });
 
 it('keeps reporting to the log after recording', function () {
@@ -500,7 +514,8 @@ it('locates an exception thrown in a queued closure at its line, one group per c
     expect(exceptionGroupsTable()->orderBy('line')->get()->map(fn (object $group) => ['file' => $group->file, 'line' => (int) $group->line])->all())->toBe([
         ['file' => 'tests/ExceptionsModuleTest.php', 'line' => $first],
         ['file' => 'tests/ExceptionsModuleTest.php', 'line' => $second],
-    ]);
+    ])
+        ->and(exceptionOccurrencesTable()->pluck('trace')->implode(''))->not->toContain('LogicException');
 });
 
 it('names the job after its class, not a display name that can embed ids', function () {

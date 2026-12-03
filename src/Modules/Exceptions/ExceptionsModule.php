@@ -15,6 +15,7 @@ use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
+use Laravel\SerializableClosure\Support\ClosureStream;
 use PDOException;
 use Throwable;
 use WeakMap;
@@ -236,21 +237,54 @@ class ExceptionsModule extends Module
     }
 
     /**
-     * Location and callee of each frame. Arguments are left out: they can hold anything.
+     * Location and callee of each frame, starting with the throw site, which `getTrace()` leaves out: its function
+     * is the one containing it. Arguments are left out: they can hold anything.
      *
-     * @return list<array{file: ?string, line: ?int, function: string}>
+     * @return list<array{file: ?string, line: ?int, function: ?string}>
      */
     protected function trace(Throwable $e): array
     {
-        return array_map(fn (array $frame) => [
-            'file' => isset($frame['file']) ? Text::clip($this->relative($frame['file']), 255) : null,
-            'line' => $frame['line'] ?? null,
-            'function' => Text::clip(($frame['class'] ?? '').($frame['type'] ?? '').$frame['function'], 255),
-        ], array_slice($e->getTrace(), 0, self::MAX_FRAMES));
+        $trace = array_slice($e->getTrace(), 0, self::MAX_FRAMES);
+        $frames = [];
+
+        // Thrown inside a native function, the first trace frame already is the throw site.
+        if ($e->getFile() !== ($trace[0]['file'] ?? null) || $e->getLine() !== ($trace[0]['line'] ?? null)) {
+            $frames[] = ['file' => Text::clip($this->relative($e->getFile()), 255), 'line' => $e->getLine(), 'function' => $this->callee($trace[0] ?? null)];
+        }
+
+        foreach ($trace as $frame) {
+            $frames[] = [
+                'file' => isset($frame['file']) ? Text::clip($this->relative($frame['file']), 255) : null,
+                'line' => $frame['line'] ?? null,
+                'function' => $this->callee($frame),
+            ];
+        }
+
+        return array_slice($frames, 0, self::MAX_FRAMES);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $frame
+     */
+    protected function callee(?array $frame): ?string
+    {
+        if ($frame === null) {
+            return null;
+        }
+
+        // A closure's name embeds its file name, which for a queued closure is its source code.
+        $function = str_contains($frame['function'], ClosureStream::STREAM_PROTO.'://') ? '{closure}' : $frame['function'];
+
+        return Text::clip(($frame['class'] ?? '').($frame['type'] ?? '').$function, 255);
     }
 
     protected function relative(string $file): string
     {
+        // A queued closure's file name is its source code.
+        if (str_starts_with($file, ClosureStream::STREAM_PROTO.'://')) {
+            return ClosureStream::STREAM_PROTO.'://';
+        }
+
         $file = str_replace('\\', '/', $file);
         $base = rtrim(str_replace('\\', '/', base_path()), '/').'/';
 

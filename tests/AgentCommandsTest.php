@@ -163,7 +163,7 @@ it('lists exception groups seen since a time, with filters and a limit', functio
         ->and($limited['has_more'])->toBeTrue();
 });
 
-it('shows an exception with application frames, folded vendor frames and the latest occurrences', function () {
+it('shows an exception with the throw-site frames, application frames, folded vendor frames and the latest occurrences', function () {
     config()->set(moduleKey('exceptions').'.application_packages', ['acme/*']);
     $fingerprint = str_repeat('a', 40);
     seedExceptionGroup($fingerprint, ['last_seen_at' => '2026-03-02 10:00:00']);
@@ -172,26 +172,32 @@ it('shows an exception with application frames, folded vendor frames and the lat
         agentOccurrence($fingerprint, "2026-03-02 10:0{$i}:00", ['message' => "Boom {$i}", 'context' => json_encode(['tenant' => 'acme'])]);
     }
 
-    agentOccurrence($fingerprint, '2026-03-02 10:09:00', ['body' => json_encode([
+    $frames = [
         ['file' => 'vendor/laravel/framework/src/Foundation/Application.php', 'line' => 10, 'function' => 'call'],
         ['file' => 'vendor/laravel/framework/src/Pipeline.php', 'line' => 20, 'function' => 'handle'],
         ['file' => 'app/Http/Controllers/OrderController.php', 'line' => 30, 'function' => 'store'],
         ['file' => null, 'line' => null, 'function' => 'array_map'],
         ['file' => '/usr/share/php/Foo.php', 'line' => 1, 'function' => 'foo'],
+        ['file' => 'vendor/laravel/framework/src/Router.php', 'line' => 50, 'function' => 'dispatch'],
+        ['file' => 'vendor/laravel/framework/src/Kernel.php', 'line' => 60, 'function' => 'send'],
         ['file' => 'vendor/acme/billing/src/Charge.php', 'line' => 40, 'function' => 'charge'],
         ['file' => 'artisan', 'line' => 13, 'function' => 'handle'],
-    ])]);
+    ];
+
+    agentOccurrence($fingerprint, '2026-03-02 10:09:00', ['body' => json_encode($frames)]);
 
     $exception = agentJson('spyglass:exception', ['fingerprint' => $fingerprint]);
 
     expect(array_keys($exception))->toBe(['fingerprint', 'class', 'message', 'location', 'count', 'status', 'first_seen_at', 'last_seen_at', 'resolved_at', 'scope', 'trace', 'sources', 'occurrences'])
         ->and($exception['trace'])->toBe([
-            ['vendor_frames' => 2],
-            ['file' => 'app/Http/Controllers/OrderController.php', 'line' => 30, 'function' => 'store'],
+            ...array_slice($frames, 0, 5),
             ['vendor_frames' => 2],
             ['file' => 'vendor/acme/billing/src/Charge.php', 'line' => 40, 'function' => 'charge'],
             ['file' => 'artisan', 'line' => 13, 'function' => 'handle'],
         ])
+        ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--full' => true])['trace'])->toBe($frames)
+        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint])[1])->not->toContain('Kernel.php')
+        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint, '--full' => true])[1])->toContain('Kernel.php')
         ->and($exception['occurrences'])->toHaveCount(5)
         ->and(array_column($exception['occurrences'], 'occurred_at'))->each->toStartWith('2026-03-02T10:0')
         ->and(substr($exception['occurrences'][1]['occurred_at'], 0, 16))->toBe('2026-03-02T10:07')
@@ -246,6 +252,21 @@ it('shows a failed job with its context, settings and exception, without the res
         ->and($job['actions'])->toBe(['php artisan spyglass:retry job-1', 'php artisan spyglass:forget job-1', 'php artisan spyglass:exception '.str_repeat('a', 40)])
         ->and($markdown)->toStartWith('# Failed job')
         ->and(json_encode($job).$markdown)->not->toContain('SENTINEL');
+});
+
+it('shows the first frames from the throw site on a failed job', function () {
+    app('queue.failer')->log('database', 'default', json_encode(['uuid' => 'job-1']), new RuntimeException('Sync failed'));
+    agentFailedJob('job-1', '2026-03-02 09:00:00');
+    seedExceptionGroup(str_repeat('a', 40));
+    agentOccurrence(str_repeat('a', 40), '2026-03-02 09:00:00', ['body' => json_encode([
+        ['file' => 'vendor/laravel/framework/src/Queue/Queue.php', 'line' => 5, 'function' => 'availableAt'],
+        ['file' => 'app/Jobs/Sync.php', 'line' => 6, 'function' => 'handle'],
+    ])]);
+
+    expect(agentJson('spyglass:jobs', ['uuid' => 'job-1'])['exception']['trace'])->toBe([
+        ['file' => 'vendor/laravel/framework/src/Queue/Queue.php', 'line' => 5, 'function' => 'availableAt'],
+        ['file' => 'app/Jobs/Sync.php', 'line' => 6, 'function' => 'handle'],
+    ]);
 });
 
 it('leaves exception references out of jobs and runs while the exceptions module is disabled', function () {

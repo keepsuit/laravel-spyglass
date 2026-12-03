@@ -35,6 +35,9 @@ class Reports
 
     public const int OCCURRENCES = 5;
 
+    /** Frames of a trace always shown from the throw site. */
+    protected const int THROW_SITE_FRAMES = 5;
+
     /** Items listed per module by `status()`. */
     protected const int LISTED = 5;
 
@@ -129,14 +132,13 @@ class Reports
     }
 
     /**
-     * A group with its sources, its latest occurrences and the trace of the latest one: application frames,
-     * consecutive vendor frames folded into their count. With a scope, as the dashboard page: totals and
-     * occurrences of that scope, sources across scopes. An occurrence message is null when it repeats the group's.
-     * Null when unknown.
+     * A group with its sources, its latest occurrences and the trace of the latest one, as `trace()` with `$full`.
+     * With a scope, as the dashboard page: totals and occurrences of that scope, sources across scopes. An
+     * occurrence message is null when it repeats the group's. Null when unknown.
      *
      * @return array<string, mixed>|null
      */
-    public function exception(string $fingerprint, ?string $scope = null, int $limit = self::OCCURRENCES): ?array
+    public function exception(string $fingerprint, ?string $scope = null, int $limit = self::OCCURRENCES, bool $full = false): ?array
     {
         $queries = app(ExceptionQueries::class);
         $group = $queries->group($fingerprint, $scope);
@@ -152,7 +154,7 @@ class Reports
         return [
             ...$summary,
             'scope' => $scope,
-            'trace' => $occurrences === [] ? [] : $this->trace((string) $occurrences[0]['trace']),
+            'trace' => $occurrences === [] ? [] : $this->trace((string) $occurrences[0]['trace'], $full),
             'sources' => array_map(fn (object $source) => [
                 'source_type' => $source->source_type,
                 'source' => $source->source,
@@ -431,18 +433,23 @@ class Reports
     }
 
     /**
+     * The first frames from the throw site as they are, vendor included, then application frames with
+     * consecutive vendor frames folded into their count. All frames with `$full`.
+     *
      * @return list<array<string, mixed>>
      */
-    protected function trace(string $json): array
+    protected function trace(string $json, bool $full = false): array
     {
         $frames = [];
 
-        foreach ((array) json_decode($json, true) as $frame) {
+        foreach (array_values((array) json_decode($json, true)) as $index => $frame) {
             $file = is_array($frame) ? ($frame['file'] ?? null) : null;
             $last = array_key_last($frames);
 
             // Frames outside the base path are stored absolute.
-            if (is_string($file) && ! preg_match('~^(/|[A-Za-z]:[/\\\\])~', $file) && ExceptionFingerprint::isApplication($file)) {
+            $application = is_string($file) && ! preg_match('~^(/|[A-Za-z]:[/\\\\])~', $file) && ExceptionFingerprint::isApplication($file);
+
+            if ($full || $index < self::THROW_SITE_FRAMES || $application) {
                 $frames[] = ['file' => $file, 'line' => $frame['line'] ?? null, 'function' => $frame['function'] ?? null];
             } elseif ($last !== null && isset($frames[$last]['vendor_frames'])) {
                 $frames[$last]['vendor_frames']++;

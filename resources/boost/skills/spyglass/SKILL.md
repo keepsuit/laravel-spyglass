@@ -17,7 +17,7 @@ Prefix every command with the production prefix documented in the application's 
    - Completion: you know which module holds the problem, and its `next` command.
 2. Drill down with that module's command (table below) until you hold a fingerprint, a job uuid or a task.
    - Completion: the failing code location or the failing service is identified.
-3. Read the exception with `spyglass:exception <fingerprint> --json`: application frames of the latest trace, vendor frames folded into a count, sources and the latest occurrences (`message` null when it repeats the exception's). Then read the application code at those frames.
+3. Read the exception with `spyglass:exception <fingerprint> --json`: the first 5 frames of the latest trace, then its application frames with the other vendor frames folded into a count (`--full` for every stored frame), sources and the latest occurrences (`message` null when it repeats the exception's). Then read the application code at those frames.
    - Completion: the cause is explained by a line of application code, a configuration value or an external service.
 4. Once the fix is deployed, offer to run `spyglass:resolve <fingerprint>`, and `spyglass:retry <uuid>` for the jobs that failed on it: a newer occurrence reopens the exception, so a regression shows again.
    - Completion: the user has accepted or declined each write.
@@ -29,8 +29,8 @@ Prefix every command with the production prefix documented in the application's 
 | `spyglass:status` | Per-module summary, the entry point |
 | `spyglass:exceptions` | Exception groups, last seen first (`--unresolved`, `--since`, `--scope`) |
 | `spyglass:exception <fingerprint>` | One exception in detail (`--scope`, `--limit` occurrences) |
-| `spyglass:jobs --failed` / `spyglass:jobs <uuid>` | Failed jobs, or one with its context and exception |
-| `spyglass:schedule --failed` / `spyglass:schedule <key>` | Failing tasks (last run failed or interrupted, or a missed task), or one with its last failed run and the end of its output |
+| `spyglass:jobs --failed` / `spyglass:jobs <uuid>` | Failed jobs, or one with its context and exception, whose trace is shown as in `spyglass:exception` |
+| `spyglass:schedule --failed` / `spyglass:schedule <key>` | Failing tasks (last run failed or interrupted, or a missed task), or one with its last failed run, its exception (trace shown as in `spyglass:exception`) and the end of its output |
 | `spyglass:logs` | Log entries at `--level` (default `warning`) and above |
 | `spyglass:retry <uuid>` / `spyglass:forget <uuid>` | Write: retries or deletes a failed job and updates the Spyglass list. `queue:retry` / `queue:forget` leave it listed |
 | `spyglass:resolve <fingerprint>` | Write: resolves the exception in every scope; `--reopen` reverses it |
