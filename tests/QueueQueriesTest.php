@@ -210,8 +210,8 @@ it('reads queue sizes and leaves them empty when the driver cannot report them',
     Queue::connection('database')->push(new QueueJob);
 
     expect(queueQueries()->sizes(now()->subHour())->all())->toBe([
-        ['connection' => 'broken', 'queue' => 'q', 'pending' => null, 'reserved' => null, 'delayed' => null],
-        ['connection' => 'database', 'queue' => 'default', 'pending' => 1, 'reserved' => 0, 'delayed' => 1],
+        ['connection' => 'broken', 'queue' => 'q', 'pending' => null, 'running' => null, 'delayed' => null],
+        ['connection' => 'database', 'queue' => 'default', 'pending' => 1, 'running' => 0, 'delayed' => 1],
     ]);
 });
 

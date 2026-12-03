@@ -294,7 +294,7 @@ it('describes the queue', function () {
 
     $page = $this->getJson('/spyglass/api/queue?range=1h')->assertOk()->json();
 
-    expect(apiWidgets($page)->pluck('label')->take(3)->all())->toBe(['Dispatched', 'Pending', 'Processed'])
+    expect(apiWidgets($page)->pluck('label')->take(3)->all())->toBe(['Queued', 'Pending', 'Processed'])
         ->and(apiWidget($page, 'pending')['value'])->toBe(0)
         ->and(apiWidget($page, 'processed'))->toBe(['type' => 'metric', 'key' => 'processed', 'label' => 'Processed', 'value' => 6, 'filters' => ['range', 'queue', 'job']])
         // Every 5-minute bucket from 11:00 to 12:00, empty ones as zero.

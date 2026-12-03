@@ -24,7 +24,7 @@ class QueueController extends Controller
     /** Chart buckets by range, in seconds: whole stored 5-minute buckets, a few hundred points at most. */
     protected const array STEPS = ['1h' => 300, '24h' => 300, '7d' => 1800];
 
-    public const array COUNTERS = ['queued' => 'Dispatched', 'processed' => 'Processed', 'failed' => 'Failed', 'released' => 'Released', 'timed_out' => 'Timed out'];
+    public const array COUNTERS = ['queued' => 'Queued', 'processed' => 'Processed', 'failed' => 'Failed', 'released' => 'Released', 'timed_out' => 'Timed out'];
 
     public function __construct(Spyglass $spyglass, protected QueueQueries $queries)
     {
@@ -69,13 +69,13 @@ class QueueController extends Controller
             // Released and timed out attempts both run again.
             Widget::metric('retried', 'Retried', ($totals['released'] ?? 0) + ($totals['timed_out'] ?? 0), $aggregateFilters, detail: ['label' => 'Timed out', 'value' => $totals['timed_out'] ?? 0]),
             Widget::metric('duration', 'Average duration', self::averageDuration($totals), $aggregateFilters, format: 'duration', detail: ['label' => 'Max', 'value' => self::maxDuration($totals)]),
-            // Dispatched last: series colors go by position and must match the overview chart.
+            // Queued last: series colors go by position and must match the overview chart.
             self::chart($this->queries->series($from, $to, [], $aggregateBy), $from, self::STEPS[$range], ['processed', 'failed', 'released', 'timed_out', 'queued'], $aggregateFilters),
             Widget::table('sizes', 'Queues', [
                 Widget::field('connection', 'Connection'),
                 Widget::field('queue', 'Queue'),
                 Widget::field('pending', 'Pending', 'number', sortable: true),
-                Widget::field('reserved', 'Running', 'number', sortable: true),
+                Widget::field('running', 'Running', 'number', sortable: true),
                 Widget::field('delayed', 'Delayed', 'number', sortable: true),
             ], $sizes->filter(fn (array $size) => ! isset($filters['queue']) || $size['queue'] === $filters['queue']), filters: ['queue']),
             Widget::table('jobs', 'Jobs', [

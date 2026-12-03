@@ -69,7 +69,7 @@ it('lists the published tasks with their next and last run', function () {
         'description' => 'Report',
         'schedules' => [['expression' => '*/5 * * * *', 'timezone' => 'UTC', 'repeat_seconds' => null]],
         'environments' => ['testing'],
-        'stale' => false,
+        'removed' => false,
         'missed' => false,
     ])
         ->and(scheduledTask('report')['next_run']->toDateTimeString())->toBe('2026-01-01 12:05:00')
@@ -195,15 +195,15 @@ it('takes the last run of a sub-minute task from the task row when it is newer',
         ->and(scheduledTask('poll')['missed'])->toBeFalse();
 });
 
-it('shows tasks no longer published as stale, never as missed', function () {
+it('shows tasks no longer published as removed, never as missed', function () {
     insertTask('removed', attributes: ['last_seen_at' => '2026-01-01 11:00:00']);
     insertTask('current');
 
-    expect(scheduledTask('removed'))->toMatchArray(['stale' => true, 'missed' => false, 'next_run' => null])
-        ->and(scheduledTask('current'))->toMatchArray(['stale' => false, 'missed' => true]);
+    expect(scheduledTask('removed'))->toMatchArray(['removed' => true, 'missed' => false, 'next_run' => null])
+        ->and(scheduledTask('current'))->toMatchArray(['removed' => false, 'missed' => true]);
 });
 
-it('detects stale tasks from the newest publication, even beyond the listed tasks', function () {
+it('detects removed tasks from the newest publication, even beyond the listed tasks', function () {
     foreach (array_chunk(range(1, 1000), 200) as $chunk) {
         DB::table(ScheduleModule::TASKS)->insert(array_map(fn (int $i) => [
             'key' => sha1("removed-{$i}"),
@@ -216,7 +216,7 @@ it('detects stale tasks from the newest publication, even beyond the listed task
     }
     insertTask('z-current');
 
-    expect(app(ScheduleQueries::class)->tasks()->first())->toMatchArray(['stale' => true, 'missed' => false]);
+    expect(app(ScheduleQueries::class)->tasks()->first())->toMatchArray(['removed' => true, 'missed' => false]);
 });
 
 it('does not expect a run in the hour skipped by a spring-forward night', function () {
@@ -243,17 +243,17 @@ it('reads the tasks when the application uses immutable dates', function () {
         insertTask('report');
         insertRun('report', '2026-01-01 12:00:00');
 
-        expect(scheduledTask('report'))->toMatchArray(['stale' => false, 'missed' => false]);
+        expect(scheduledTask('report'))->toMatchArray(['removed' => false, 'missed' => false]);
     } finally {
         Date::useDefault();
     }
 });
 
-it('shows every task as missed, not stale, when the scheduler stopped', function () {
+it('shows every task as missed, not removed, when the scheduler stopped', function () {
     insertTask('a', attributes: ['last_seen_at' => '2026-01-01 11:00:00']);
     insertTask('b', attributes: ['last_seen_at' => '2026-01-01 11:00:00']);
 
-    expect(app(ScheduleQueries::class)->tasks()->map(fn ($task) => [$task['stale'], $task['missed']])->all())
+    expect(app(ScheduleQueries::class)->tasks()->map(fn ($task) => [$task['removed'], $task['missed']])->all())
         ->toBe([[false, true], [false, true]]);
 });
 

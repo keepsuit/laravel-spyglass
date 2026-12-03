@@ -58,12 +58,12 @@ class HealthQueries
             }
 
             try {
-                foreach ($this->probes($storageAnswers) as $key => [$label, $probe, $usesDatabase]) {
+                foreach ($this->checksToRun($storageAnswers) as $key => [$label, $check, $usesDatabase]) {
                     $check = match (true) {
                         hrtime(true) > $deadline => $this->check($key, $label, 'warning', message: 'Skipped: time budget exhausted.'),
                         // It would reach the database through a connection without the timeouts above.
                         $usesDatabase && $databaseFailed => $this->check($key, $label, 'warning', message: 'Skipped: a database check failed.'),
-                        default => $this->run($key, $label, $probe),
+                        default => $this->run($key, $label, $check),
                     };
 
                     if (str_starts_with($key, 'database:')) {
@@ -121,12 +121,12 @@ class HealthQueries
     }
 
     /**
-     * Each probe with whether it uses an application database connection. The queue list is read from the
-     * storage only once `$storageAnswers` is set, by the time the queue probes start.
+     * Each check with whether it uses an application database connection. The queue list is read from the
+     * storage only once `$storageAnswers` is set, by the time the queue checks start.
      *
      * @return Generator<string, array{string, Closure(): array{0: Status, 1: mixed, 2?: string}, bool}>
      */
-    protected function probes(bool &$storageAnswers): Generator
+    protected function checksToRun(bool &$storageAnswers): Generator
     {
         foreach ($this->connections() as $name) {
             yield "database:{$name}" => ["Database {$name}", fn () => $this->database($name), false];
@@ -266,13 +266,13 @@ class HealthQueries
     }
 
     /**
-     * @param  Closure(): array{0: Status, 1: mixed, 2?: string}  $probe
+     * @param  Closure(): array{0: Status, 1: mixed, 2?: string}  $check
      * @return Check
      */
-    protected function run(string $key, string $label, Closure $probe): array
+    protected function run(string $key, string $label, Closure $check): array
     {
         try {
-            $result = $probe();
+            $result = $check();
 
             return $this->check($key, $label, $result[0], $result[1], $result[2] ?? null);
         } catch (Throwable $e) {
