@@ -126,10 +126,13 @@ it('does not index a failed job older than the failed jobs retention', function 
 });
 
 it('indexes the failed jobs in chunks, without a cap', function () {
-    DB::table('failed_jobs')->insert(array_map(fn (int $i) => [
+    // Seeded in chunks to stay within SQLite's 999 bound parameters.
+    foreach (array_chunk(array_map(fn (int $i) => [
         'uuid' => "job-{$i}", 'connection' => 'database', 'queue' => 'default', 'payload' => json_encode(['uuid' => "job-{$i}"]),
         'exception' => 'RuntimeException: Boom in file.php:1', 'failed_at' => now(),
-    ], range(1, 1201)));
+    ], range(1, 1201)), 166) as $chunk) {
+        DB::table('failed_jobs')->insert($chunk);
+    }
 
     $this->artisan('spyglass:prune')->assertSuccessful();
 
@@ -257,6 +260,16 @@ it('keeps a false context value', function () {
         ->and(json_decode($row->context, true))->toBe(['flag' => false]);
 });
 
+it('passes the context values to the resolver in the order they were added, as live', function () {
+    config()->set('spyglass.context', ['region', 'tenant']);
+    Spyglass::resolveScopeUsing(fn (array $context) => implode(':', $context));
+    failerLog(payload: ['illuminate:log:context' => ['data' => ['tenant' => serialize('acme'), 'region' => serialize('eu')], 'hidden' => []]]);
+
+    $this->artisan('spyglass:prune')->assertSuccessful();
+
+    expect(DB::table(QueueModule::FAILED_JOBS)->value('scope'))->toBe('acme:eu');
+});
+
 it('leaves scope and context null when a configured context value cannot be read', function (string $serialized) {
     config()->set('spyglass.context', ['tenant', 'region']);
     Spyglass::resolveScopeUsing(fn (array $context) => $context['tenant'] ?? 'central');
@@ -303,10 +316,12 @@ it('dates a file failer record from its timestamp, as the stored time is ambiguo
 });
 
 it('inserts the backfilled rows within the bound parameters of a statement', function () {
-    DB::table('failed_jobs')->insert(array_map(fn (int $i) => [
+    foreach (array_chunk(array_map(fn (int $i) => [
         'uuid' => "job-{$i}", 'connection' => 'database', 'queue' => 'default', 'payload' => json_encode(['uuid' => "job-{$i}"]),
         'exception' => 'RuntimeException: Boom in file.php:1', 'failed_at' => now(),
-    ], range(1, 200)));
+    ], range(1, 200)), 166) as $chunk) {
+        DB::table('failed_jobs')->insert($chunk);
+    }
     Spyglass::connection()->enableQueryLog();
 
     $this->artisan('spyglass:prune')->assertSuccessful();

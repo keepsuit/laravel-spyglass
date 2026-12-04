@@ -323,12 +323,9 @@ class QueueModule extends Module
 
         $context = [];
 
-        foreach ((array) config('spyglass.context', []) as $key) {
-            if (! array_key_exists($key, $data)) {
-                continue;
-            }
-
-            $value = $this->plainValue($data[$key]);
+        // In the order the values were added, as `Context::only()` passes them live.
+        foreach (array_intersect_key($data, array_flip((array) config('spyglass.context', []))) as $key => $serialized) {
+            $value = $this->plainValue($serialized);
 
             if ($value === null) {
                 return null;
@@ -341,7 +338,7 @@ class QueueModule extends Module
     }
 
     /**
-     * The value of a serialized Context entry, wrapped to tell `false` from a failure. Null for what cannot be
+     * The value of a serialized Context entry, wrapped to tell a `null` value from a failure. Null for what cannot be
      * restored here without side effects: objects (models, dates) at any depth, and anything unreadable.
      *
      * @return array{mixed}|null
