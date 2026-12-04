@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Queue\Failed\DatabaseUuidFailedJobProvider;
 use Illuminate\Queue\Failed\FailedJobProviderInterface;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Context;
@@ -41,6 +42,7 @@ function failedJobsReport(array $parameters = []): array
 }
 
 it('indexes the failed jobs already in the failer when pruning', function () {
+    $this->freezeTime();
     failerLog();
 
     expect(failedJobsReport()['total'])->toBe(0);
@@ -163,7 +165,7 @@ it('indexes an exception text it cannot parse with a null exception class', func
     $this->artisan('spyglass:prune')->assertSuccessful();
 
     expect(failedJobsReport()['items'][0]['exception_class'])->toBeNull();
-})->with(['', 'not an exception text', 'Some message without a class: in file.php:1']);
+})->with(['', 'not an exception text', 'Some message without a class: in file.php:1', 'Error in payment gateway', 'Error in payment gateway: retry later']);
 
 it('parses the exception class of an exception text', function (string $text, string $class) {
     failerLog();
@@ -175,6 +177,8 @@ it('parses the exception class of an exception text', function (string $text, st
 })->with([
     ['App\\Exceptions\\PaymentFailed: Card declined in /app/Pay.php:12'."\nStack trace:\n#0 {main}", 'App\\Exceptions\\PaymentFailed'],
     ['App\\Exceptions\\NoMessage in /app/Pay.php:12', 'App\\Exceptions\\NoMessage'],
+    ["RuntimeException: First line\nsecond line in /app/Pay.php:12\nStack trace:\n#0 {main}", 'RuntimeException'],
+    [(string) new RuntimeException('Outer', 0, new InvalidArgumentException('Inner')), 'RuntimeException'],
 ]);
 
 it('adds nothing for a failer that cannot list every id', function () {
@@ -193,4 +197,81 @@ it('reports how many failed jobs were added when pruning', function () {
 
     $this->artisan('spyglass:prune')->expectsOutputToContain('2 added')->assertSuccessful();
     $this->artisan('spyglass:prune')->expectsOutputToContain('0 added')->assertSuccessful();
+});
+
+it('stores at least one attempt for a failed job whose payload counts none', function () {
+    failerLog(payload: ['attempts' => 0]);
+
+    $this->artisan('spyglass:prune')->assertSuccessful();
+
+    expect(failedJobsReport()['items'][0]['attempts'])->toBe(1);
+});
+
+it('keeps a job indexed live while the failer ids are being read', function () {
+    $failer = new class(app('db'), config('queue.failed.database'), config('queue.failed.table')) extends DatabaseUuidFailedJobProvider
+    {
+        public function ids($queue = null)
+        {
+            $ids = parent::ids($queue);
+
+            // A worker fails and indexes a job after the ids are read.
+            $this->log('database', 'default', json_encode(['uuid' => 'live']), new RuntimeException('Boom'));
+            DB::table(QueueModule::FAILED_JOBS)->insert([
+                'uuid' => 'live', 'connection' => 'database', 'queue' => 'default', 'job' => 'Live', 'attempts' => 1,
+                'exception_class' => RuntimeException::class, 'fingerprint' => str_repeat('a', 40), 'failed_at' => now(),
+            ]);
+
+            return $ids;
+        }
+    };
+    app()->instance(FailedJobProviderInterface::class, $failer);
+
+    $this->artisan('spyglass:prune')->assertSuccessful();
+
+    expect(DB::table(QueueModule::FAILED_JOBS)->pluck('uuid')->all())->toBe(['live']);
+});
+
+it('leaves scope and context null when the payload has no context, whatever the resolver does', function () {
+    config()->set('spyglass.context', ['tenant']);
+    Spyglass::resolveScopeUsing(fn (array $context) => $context['tenant'] ?? 'central');
+    failerLog();
+
+    $this->artisan('spyglass:prune')->assertSuccessful();
+
+    expect(DB::table(QueueModule::FAILED_JOBS)->first())->scope->toBeNull()->context->toBeNull();
+});
+
+it('keeps a false context value and drops values holding objects', function () {
+    config()->set('spyglass.context', ['flag', 'object', 'nested']);
+    Spyglass::resolveScopeUsing(fn (array $context) => 'keys:'.implode(',', array_keys($context)));
+    failerLog(payload: ['illuminate:log:context' => ['data' => [
+        'flag' => serialize(false),
+        'object' => serialize(new stdClass),
+        'nested' => serialize(['a' => ['b' => new stdClass]]),
+    ], 'hidden' => []]]);
+
+    $this->artisan('spyglass:prune')->assertSuccessful();
+
+    $row = DB::table(QueueModule::FAILED_JOBS)->first();
+
+    expect($row->scope)->toBe('keys:flag')
+        ->and(json_decode($row->context, true))->toBe(['flag' => false]);
+});
+
+it('dates a file failer record from its timestamp, as the stored time is ambiguous when the clock repeats an hour', function () {
+    $path = tempnam(sys_get_temp_dir(), 'spyglass-failed-');
+    config()->set(['queue.failed.driver' => 'file', 'queue.failed.path' => $path, 'app.timezone' => 'Europe/Rome']);
+    app()->forgetInstance('queue.failer');
+    $this->freezeTime();
+
+    failerLog();
+    $records = json_decode(file_get_contents($path), true);
+    $records[0]['failed_at'] = '2000-01-01 00:00:00';
+    file_put_contents($path, json_encode($records));
+
+    $this->artisan('spyglass:prune')->assertSuccessful();
+
+    expect(DB::table(QueueModule::FAILED_JOBS)->pluck('failed_at')->all())->toBe([now()->utc()->toDateTimeString()]);
+
+    unlink($path);
 });

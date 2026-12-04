@@ -190,12 +190,14 @@ class QueueModule extends Module
      */
     protected function reconcile(FailedJobProviderInterface $failer): array
     {
+        // Before the ids: a row indexed live after they are read would look missing.
+        $lastId = Spyglass::connection()->table(self::FAILED_JOBS)->max('id') ?? 0;
         // Other providers may return a partial list, e.g. DynamoDB one page of results.
         $ids = $failer instanceof DatabaseUuidFailedJobProvider || $failer instanceof FileFailedJobProvider
             ? array_flip(array_map(strval(...), $failer->ids()))
             : null;
 
-        $deleted = $this->pruneIndex($failer, $ids);
+        $deleted = $this->pruneIndex($failer, $ids, (int) $lastId);
 
         return [
             self::FAILED_JOBS => $deleted,
@@ -205,15 +207,14 @@ class QueueModule extends Module
 
     /**
      * @param  array<string, int>|null  $ids  the failer's ids as keys, null when it cannot list them all
+     * @param  int  $lastId  the newest index row before the ids were read
      */
-    protected function pruneIndex(FailedJobProviderInterface $failer, ?array $ids): int
+    protected function pruneIndex(FailedJobProviderInterface $failer, ?array $ids, int $lastId): int
     {
         $db = Spyglass::connection();
-        // Rows indexed after the ids are read would look missing.
-        $lastId = $db->table(self::FAILED_JOBS)->max('id');
         $deleted = 0;
 
-        $db->table(self::FAILED_JOBS)->select(['id', 'uuid'])->where('id', '<=', $lastId ?? 0)->chunkById(500, function ($rows) use ($failer, $ids, $db, &$deleted) {
+        $db->table(self::FAILED_JOBS)->select(['id', 'uuid'])->where('id', '<=', $lastId)->chunkById(500, function ($rows) use ($failer, $ids, $db, &$deleted) {
             $missing = $rows->filter(fn (object $row) => $ids === null ? $failer->find($row->uuid) === null : ! isset($ids[$row->uuid]))->pluck('id');
 
             if ($missing->isNotEmpty()) {
@@ -270,43 +271,74 @@ class QueueModule extends Module
             return null;
         }
 
-        $captured = Spyglass::captureContext($this->dispatchContext($payload));
+        $context = $this->dispatchContext($payload);
+        // Without the context the resolver would see an empty one, and may return a default scope.
+        $captured = $context === null ? ['scope' => null, 'context' => null] : Spyglass::captureContext($context);
 
         return [
             'uuid' => $uuid,
             'connection' => Text::clip((string) data_get($record, 'connection'), 64),
             'queue' => Text::clip((string) data_get($record, 'queue'), 191),
             'job' => Text::clip(JobName::from($payload), 255),
-            'attempts' => (int) ($payload['attempts'] ?? 0),
+            // The payload counts none on the database and SQS drivers, and a failed job ran at least once.
+            'attempts' => max(1, (int) ($payload['attempts'] ?? 0)),
             'exception_class' => Text::clip($this->exceptionClass((string) data_get($record, 'exception')), 255),
             'fingerprint' => '',
             'scope' => $captured['scope'],
             'context' => $captured['context'],
-            // The failer stores it in the application's timezone.
-            'failed_at' => Date::parse(data_get($record, 'failed_at'), config('app.timezone'))->utc()->toDateTimeString(),
+            'failed_at' => $this->failedAt($record),
         ];
     }
 
     /**
-     * The configured context keys of the Laravel Context dehydrated in the payload at dispatch.
+     * The failer stores it in the application's timezone, which repeats an hour when DST ends: the file
+     * failer also keeps the timestamp.
+     */
+    protected function failedAt(object $record): string
+    {
+        $timestamp = data_get($record, 'failed_at_timestamp');
+
+        return (is_int($timestamp)
+            ? Date::createFromTimestampUTC($timestamp)
+            : Date::parse(data_get($record, 'failed_at'), config('app.timezone'))->utc()
+        )->toDateTimeString();
+    }
+
+    /**
+     * The configured context keys of the Laravel Context dehydrated in the payload at dispatch, null when
+     * the payload has none.
      *
      * @param  array<array-key, mixed>  $payload
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    protected function dispatchContext(array $payload): array
+    protected function dispatchContext(array $payload): ?array
     {
         $data = $payload['illuminate:log:context']['data'] ?? null;
-        $context = [];
 
         if (! is_array($data)) {
-            return $context;
+            return null;
         }
 
-        foreach ((array) config('spyglass.context', []) as $key) {
-            // Objects (models, dates) cannot be restored here without side effects: only plain values are kept.
-            $value = is_string($data[$key] ?? null) ? @unserialize($data[$key], ['allowed_classes' => false]) : false;
+        $context = [];
 
-            if ($value !== false && ! is_object($value)) {
+        foreach ((array) config('spyglass.context', []) as $key) {
+            $serialized = $data[$key] ?? null;
+
+            if (! is_string($serialized)) {
+                continue;
+            }
+
+            $value = @unserialize($serialized, ['allowed_classes' => false]);
+            $plain = $value !== false || $serialized === 'b:0;';
+
+            // Objects (models, dates) cannot be restored here without side effects: only plain values are kept.
+            if (is_array($value)) {
+                array_walk_recursive($value, function (mixed $item) use (&$plain) {
+                    $plain = $plain && ! is_object($item);
+                });
+            }
+
+            if ($plain && ! is_object($value)) {
                 $context[$key] = $value;
             }
         }
@@ -315,11 +347,14 @@ class QueueModule extends Module
     }
 
     /**
-     * The class of `Class: message in file:line`, the start of an exception cast to string.
+     * The class of the thrown exception in an exception cast to string: `Class: message in file:line`, or
+     * `Class in file:line` without a message. The last block is the thrown one, after its previous exceptions.
      */
     protected function exceptionClass(string $exception): string
     {
-        return preg_match('/^([A-Za-z_]\w*(?:\\\\[A-Za-z_]\w*)*)(?=: | in )/', $exception, $matches) === 1 ? $matches[1] : '';
+        $block = Str::of($exception)->afterLast("\n\nNext ")->before("\nStack trace:")->toString();
+
+        return preg_match('/\A([A-Za-z_]\w*(?:\\\\[A-Za-z_]\w*)*)(?:: .*)? in \S.*:\d+\z/s', $block, $matches) === 1 ? $matches[1] : '';
     }
 
     protected function recordFailure(JobFailed $event, FailedJobProviderInterface $failer): void
