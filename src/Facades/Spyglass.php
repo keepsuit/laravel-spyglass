@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static \Keepsuit\Spyglass\Spyglass resolveScopeUsing(\Closure|null $callback)
  * @method static \Keepsuit\Spyglass\Spyglass resolveScopeLabelsUsing(\Closure|null $callback)
  * @method static array<string, string> scopeLabels(array<int, string> $scopes)
- * @method static array{scope: ?string, context: ?string} captureContext()
+ * @method static array{scope: ?string, context: ?string} captureContext(?array<string, mixed> $context = null)
  * @method static \Illuminate\Database\Connection connection()
  * @method static \Illuminate\Contracts\Cache\Repository cache()
  * @method static void insert(string $table, array<string, mixed> $row)

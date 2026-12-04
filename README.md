@@ -105,6 +105,8 @@ With a customised `config/logging.php`, add the channel to the stack instead:
 'stack' => ['driver' => 'stack', 'channels' => ['stderr', 'spyglass']],
 ```
 
+To index the failed jobs already in the failed job provider (`database-uuids` and `file` only), run `php artisan spyglass:prune` once.
+
 ## Configuration
 
 Every option is described in [`config/spyglass.php`](config/spyglass.php). `SPYGLASS_ENABLED=false` turns Spyglass off entirely: no listeners, routes or schedules.

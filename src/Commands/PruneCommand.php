@@ -37,8 +37,8 @@ class PruneCommand extends Command
                 $this->components->twoColumnDetail(isset($rule['kind']) ? "{$table} ({$rule['kind']})" : $table, "{$deleted} deleted");
             }
 
-            foreach ($module->prune() as $table => $deleted) {
-                $this->components->twoColumnDetail($table, "{$deleted} deleted");
+            foreach ($module->prune() as $table => $outcome) {
+                $this->components->twoColumnDetail($table, is_int($outcome) ? "{$outcome} deleted" : $outcome);
             }
         }
 

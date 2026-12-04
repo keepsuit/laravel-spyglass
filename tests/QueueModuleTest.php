@@ -379,6 +379,7 @@ it('prunes old rows and failed jobs no longer in the failer', function () {
 
     DB::table(QueueModule::AGGREGATES)->insert(['bucket' => now()->subDays(8), 'connection' => 'database', 'queue' => 'default', 'job' => 'Old']);
     DB::table(QueueModule::FAILED_JOBS)->where('uuid', $kept)->update(['failed_at' => now()->subDays(29)]);
+    DB::table('failed_jobs')->where('uuid', $kept)->update(['failed_at' => now()->subDays(29)]);
 
     $this->artisan('spyglass:prune')->assertSuccessful();
 

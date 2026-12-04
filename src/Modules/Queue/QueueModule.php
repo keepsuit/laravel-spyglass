@@ -17,6 +17,7 @@ use Illuminate\Queue\Failed\FailedJobProviderInterface;
 use Illuminate\Queue\Failed\FileFailedJobProvider;
 use Illuminate\Queue\Failed\NullFailedJobProvider;
 use Illuminate\Queue\Jobs\SyncJob;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -176,25 +177,40 @@ class QueueModule extends Module
     }
 
     /**
-     * Remove index rows of failed jobs no longer in the failer (retried or deleted outside Spyglass).
+     * Reconcile the failed jobs index with the failer: remove rows whose job is no longer there (retried or
+     * deleted outside Spyglass) and add the jobs that failed while Spyglass was not recording.
      */
     public function prune(): array
     {
-        return $this->pruneIndex(app(FailedJobProviderInterface::class));
+        return $this->reconcile(app(FailedJobProviderInterface::class));
     }
 
     /**
-     * @return array<string, int>
+     * @return array<string, int|string>
      */
-    protected function pruneIndex(FailedJobProviderInterface $failer): array
+    protected function reconcile(FailedJobProviderInterface $failer): array
     {
-        $db = Spyglass::connection();
-        // Rows indexed after the ids are read would look missing.
-        $lastId = $db->table(self::FAILED_JOBS)->max('id');
         // Other providers may return a partial list, e.g. DynamoDB one page of results.
         $ids = $failer instanceof DatabaseUuidFailedJobProvider || $failer instanceof FileFailedJobProvider
             ? array_flip(array_map(strval(...), $failer->ids()))
             : null;
+
+        $deleted = $this->pruneIndex($failer, $ids);
+
+        return [
+            self::FAILED_JOBS => $deleted,
+            self::FAILED_JOBS.' (indexed from the failer)' => ($ids === null ? 0 : $this->indexMissing($failer, $ids)).' added',
+        ];
+    }
+
+    /**
+     * @param  array<string, int>|null  $ids  the failer's ids as keys, null when it cannot list them all
+     */
+    protected function pruneIndex(FailedJobProviderInterface $failer, ?array $ids): int
+    {
+        $db = Spyglass::connection();
+        // Rows indexed after the ids are read would look missing.
+        $lastId = $db->table(self::FAILED_JOBS)->max('id');
         $deleted = 0;
 
         $db->table(self::FAILED_JOBS)->select(['id', 'uuid'])->where('id', '<=', $lastId ?? 0)->chunkById(500, function ($rows) use ($failer, $ids, $db, &$deleted) {
@@ -205,7 +221,105 @@ class QueueModule extends Module
             }
         });
 
-        return [self::FAILED_JOBS => $deleted];
+        return $deleted;
+    }
+
+    /**
+     * Index the failed jobs of the failer that the index lacks, except those the retention would prune.
+     *
+     * @param  array<string, int>  $ids
+     */
+    protected function indexMissing(FailedJobProviderInterface $failer, array $ids): int
+    {
+        $db = Spyglass::connection();
+        $missing = array_keys(array_diff_key($ids, array_flip($db->table(self::FAILED_JOBS)->pluck('uuid')->all())));
+        $days = static::config('retention.failed_jobs');
+        $oldest = is_numeric($days) ? now('UTC')->subDays((int) $days)->toDateTimeString() : null;
+        $added = 0;
+
+        foreach (array_chunk($missing, 500) as $chunk) {
+            $rows = [];
+
+            foreach ($chunk as $uuid) {
+                $record = $failer->find((string) $uuid);
+                $row = $record === null ? null : $this->indexRow($record);
+
+                if ($row !== null && ($oldest === null || $row['failed_at'] >= $oldest)) {
+                    $rows[] = $row;
+                }
+            }
+
+            // Ignoring duplicates: a worker may have indexed the same job meanwhile.
+            $added += $rows === [] ? 0 : $db->table(self::FAILED_JOBS)->insertOrIgnore($rows);
+        }
+
+        return $added;
+    }
+
+    /**
+     * An index row from a failer record. The fingerprint needs the exception object, so it stays empty.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function indexRow(object $record): ?array
+    {
+        $payload = json_decode((string) data_get($record, 'payload'), true);
+        $uuid = data_get($record, 'id');
+
+        if (! is_array($payload) || ! is_string($uuid)) {
+            return null;
+        }
+
+        $captured = Spyglass::captureContext($this->dispatchContext($payload));
+
+        return [
+            'uuid' => $uuid,
+            'connection' => Text::clip((string) data_get($record, 'connection'), 64),
+            'queue' => Text::clip((string) data_get($record, 'queue'), 191),
+            'job' => Text::clip(JobName::from($payload), 255),
+            'attempts' => (int) ($payload['attempts'] ?? 0),
+            'exception_class' => Text::clip($this->exceptionClass((string) data_get($record, 'exception')), 255),
+            'fingerprint' => '',
+            'scope' => $captured['scope'],
+            'context' => $captured['context'],
+            // The failer stores it in the application's timezone.
+            'failed_at' => Date::parse(data_get($record, 'failed_at'), config('app.timezone'))->utc()->toDateTimeString(),
+        ];
+    }
+
+    /**
+     * The configured context keys of the Laravel Context dehydrated in the payload at dispatch.
+     *
+     * @param  array<array-key, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    protected function dispatchContext(array $payload): array
+    {
+        $data = $payload['illuminate:log:context']['data'] ?? null;
+        $context = [];
+
+        if (! is_array($data)) {
+            return $context;
+        }
+
+        foreach ((array) config('spyglass.context', []) as $key) {
+            // Objects (models, dates) cannot be restored here without side effects: only plain values are kept.
+            $value = is_string($data[$key] ?? null) ? @unserialize($data[$key], ['allowed_classes' => false]) : false;
+
+            if ($value !== false && ! is_object($value)) {
+                $context[$key] = $value;
+            }
+        }
+
+        return $context;
+    }
+
+    /**
+     * The class of `Class: message in file:line`, the start of an exception cast to string.
+     */
+    protected function exceptionClass(string $exception): string
+    {
+        return preg_match('/^([A-Za-z_]\w*(?:\\\\[A-Za-z_]\w*)*)(?=: | in )/', $exception, $matches) === 1 ? $matches[1] : '';
     }
 
     protected function recordFailure(JobFailed $event, FailedJobProviderInterface $failer): void
