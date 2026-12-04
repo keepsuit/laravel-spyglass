@@ -146,16 +146,17 @@ class Spyglass
     }
 
     /**
-     * Snapshot of the whitelisted Context and the scope derived from it, as `scope` and `context` columns.
+     * Snapshot of the whitelisted Context, or of the given values, and the scope derived from it, as `scope` and `context` columns.
      *
+     * @param  array<string, mixed>|null  $context
      * @return array{scope: ?string, context: ?string}
      */
-    public function captureContext(): array
+    public function captureContext(?array $context = null): array
     {
-        return $this->ignore(function () {
+        return $this->ignore(function () use ($context) {
             try {
                 $keys = config('spyglass.context', []);
-                $context = $keys === [] ? [] : Context::only($keys);
+                $context ??= $keys === [] ? [] : Context::only($keys);
 
                 $scope = $this->resolveScopeUsing ? ($this->resolveScopeUsing)($context) : null;
 
@@ -478,7 +479,7 @@ class Spyglass
      * @param  array<string, mixed>  $row
      * @return positive-int
      */
-    protected function chunkSize(array $row): int
+    public function chunkSize(array $row): int
     {
         return max(1, intdiv(999, count($row)));
     }

@@ -67,6 +67,8 @@ Optionally publish the config file:
 php artisan vendor:publish --tag="spyglass-config"
 ```
 
+To index the failed jobs already in the failer (`database-uuids` and `file` only), run `php artisan spyglass:prune` once.
+
 ### Authorization
 
 The dashboard is served at `/spyglass` (`SPYGLASS_PATH`, optionally on `SPYGLASS_DOMAIN`) and is open only in the `local` environment until you define the `viewSpyglass` gate, for example in `AppServiceProvider::boot()`:
@@ -166,7 +168,7 @@ With stancl/tenancy, set `SPYGLASS_CACHE_STORE` to a store that its `CacheTenanc
 
 ### Pruning
 
-`spyglass:prune` deletes the entries older than each module's retention, and is scheduled daily. To run it on your own schedule, set `schedule_prune` to `false` and schedule the command yourself:
+`spyglass:prune` deletes the entries older than each module's retention, and is scheduled daily. It also reconciles the failed jobs index with the failer: it removes the jobs no longer there and adds the ones missing from the index. To run it on your own schedule, set `schedule_prune` to `false` and schedule the command yourself:
 
 ```php
 Schedule::command('spyglass:prune')->dailyAt('03:00');

@@ -39,7 +39,7 @@ abstract class Module
     /**
      * Cleanup that retention cannot express, run by `spyglass:prune`.
      *
-     * @return array<string, int> deleted rows by table
+     * @return array<string, int|string> outcome by table: a count of deleted rows, or its own text
      */
     public function prune(): array
     {

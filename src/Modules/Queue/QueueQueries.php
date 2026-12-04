@@ -73,7 +73,7 @@ class QueueQueries
      */
     public function failedJobs(array $filters = [], int $perPage = 25, int $page = 1): LengthAwarePaginator
     {
-        return $this->spyglass->connection()->table(QueueModule::FAILED_JOBS)
+        return $this->failedJobsTable()
             ->where($this->filters($filters))
             ->when($filters['from'] ?? null, fn (Builder $query, CarbonInterface $from) => $query->where('failed_at', '>=', Spyglass::utc($from)))
             ->orderByDesc('failed_at')
@@ -114,7 +114,7 @@ class QueueQueries
             return null;
         }
 
-        $index = $this->spyglass->connection()->table(QueueModule::FAILED_JOBS)->where('uuid', $uuid)->first();
+        $index = $this->failedJobsTable()->where('uuid', $uuid)->first();
 
         return [
             ...(array) $record,
@@ -219,6 +219,16 @@ class QueueQueries
         }
 
         return Outcome::Done;
+    }
+
+    /**
+     * Rows added from the failer have no exception class or fingerprint, stored as empty strings.
+     */
+    protected function failedJobsTable(): Builder
+    {
+        return $this->spyglass->connection()->table(QueueModule::FAILED_JOBS)
+            ->select(['id', 'uuid', 'connection', 'queue', 'job', 'attempts', 'scope', 'context', 'failed_at'])
+            ->selectRaw("nullif(exception_class, '') as exception_class, nullif(fingerprint, '') as fingerprint");
     }
 
     protected function forgetIndexRow(string $uuid, ?CarbonInterface $failedBefore = null): void
