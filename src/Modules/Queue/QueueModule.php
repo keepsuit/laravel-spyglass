@@ -251,7 +251,9 @@ class QueueModule extends Module
             }
 
             // Ignoring duplicates: a worker may have indexed the same job meanwhile.
-            $added += $rows === [] ? 0 : $db->table(self::FAILED_JOBS)->insertOrIgnore($rows);
+            foreach ($rows === [] ? [] : array_chunk($rows, Spyglass::chunkSize($rows[0])) as $insert) {
+                $added += $db->table(self::FAILED_JOBS)->insertOrIgnore($insert);
+            }
         }
 
         return $added;
@@ -305,8 +307,8 @@ class QueueModule extends Module
     }
 
     /**
-     * The configured context keys of the Laravel Context dehydrated in the payload at dispatch, null when
-     * the payload has none.
+     * The configured context keys of the Laravel Context dehydrated in the payload at dispatch. Null when the
+     * payload has none, or when a configured value cannot be read: the scope would be derived from a partial context.
      *
      * @param  array<array-key, mixed>  $payload
      * @return array<string, mixed>|null
@@ -322,28 +324,54 @@ class QueueModule extends Module
         $context = [];
 
         foreach ((array) config('spyglass.context', []) as $key) {
-            $serialized = $data[$key] ?? null;
-
-            if (! is_string($serialized)) {
+            if (! array_key_exists($key, $data)) {
                 continue;
             }
 
-            $value = @unserialize($serialized, ['allowed_classes' => false]);
-            $plain = $value !== false || $serialized === 'b:0;';
+            $value = $this->plainValue($data[$key]);
 
-            // Objects (models, dates) cannot be restored here without side effects: only plain values are kept.
-            if (is_array($value)) {
-                array_walk_recursive($value, function (mixed $item) use (&$plain) {
-                    $plain = $plain && ! is_object($item);
-                });
+            if ($value === null) {
+                return null;
             }
 
-            if ($plain && ! is_object($value)) {
-                $context[$key] = $value;
-            }
+            $context[$key] = $value[0];
         }
 
         return $context;
+    }
+
+    /**
+     * The value of a serialized Context entry, wrapped to tell `false` from a failure. Null for what cannot be
+     * restored here without side effects: objects (models, dates) at any depth, and anything unreadable.
+     *
+     * @return array{mixed}|null
+     */
+    protected function plainValue(mixed $serialized): ?array
+    {
+        if (! is_string($serialized)) {
+            return null;
+        }
+
+        $value = @unserialize($serialized, ['allowed_classes' => false]);
+
+        if ($value === false && $serialized !== 'b:0;') {
+            return null;
+        }
+
+        $plain = ! is_object($value);
+
+        if ($plain && is_array($value)) {
+            try {
+                array_walk_recursive($value, function (mixed $item) use (&$plain) {
+                    $plain = $plain && ! is_object($item);
+                });
+            } catch (Throwable) {
+                // A recursive array.
+                return null;
+            }
+        }
+
+        return $plain ? [$value] : null;
     }
 
     /**
@@ -352,7 +380,9 @@ class QueueModule extends Module
      */
     protected function exceptionClass(string $exception): string
     {
-        $block = Str::of($exception)->afterLast("\n\nNext ")->before("\nStack trace:")->toString();
+        // Only after a trace: a message may hold the separator.
+        $blocks = preg_split('/(?<=\{main\})\n\nNext /', $exception) ?: [$exception];
+        $block = Str::of(end($blocks))->before("\nStack trace:")->toString();
 
         return preg_match('/\A([A-Za-z_]\w*(?:\\\\[A-Za-z_]\w*)*)(?:: .*)? in \S.*:\d+\z/s', $block, $matches) === 1 ? $matches[1] : '';
     }

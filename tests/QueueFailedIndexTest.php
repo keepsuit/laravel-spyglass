@@ -93,12 +93,14 @@ it('indexes the failed jobs of the file failer', function () {
     config()->set(['queue.failed.driver' => 'file', 'queue.failed.path' => $path]);
     app()->forgetInstance('queue.failer');
 
-    failerLog();
-    $this->artisan('spyglass:prune')->assertSuccessful();
+    try {
+        failerLog();
+        $this->artisan('spyglass:prune')->assertSuccessful();
 
-    expect(failedJobsReport()['items'][0])->toMatchArray(['uuid' => 'job-1', 'queue' => 'emails', 'job' => QueueJob::class, 'attempts' => 3, 'exception_class' => RuntimeException::class]);
-
-    unlink($path);
+        expect(failedJobsReport()['items'][0])->toMatchArray(['uuid' => 'job-1', 'queue' => 'emails', 'job' => QueueJob::class, 'attempts' => 3, 'exception_class' => RuntimeException::class]);
+    } finally {
+        unlink($path);
+    }
 });
 
 it('leaves a job already in the index untouched', function () {
@@ -178,6 +180,7 @@ it('parses the exception class of an exception text', function (string $text, st
     ['App\\Exceptions\\PaymentFailed: Card declined in /app/Pay.php:12'."\nStack trace:\n#0 {main}", 'App\\Exceptions\\PaymentFailed'],
     ['App\\Exceptions\\NoMessage in /app/Pay.php:12', 'App\\Exceptions\\NoMessage'],
     ["RuntimeException: First line\nsecond line in /app/Pay.php:12\nStack trace:\n#0 {main}", 'RuntimeException'],
+    ["RuntimeException: First line\n\nNext step failed in /app/Pay.php:12\nStack trace:\n#0 {main}", 'RuntimeException'],
     [(string) new RuntimeException('Outer', 0, new InvalidArgumentException('Inner')), 'RuntimeException'],
 ]);
 
@@ -241,21 +244,42 @@ it('leaves scope and context null when the payload has no context, whatever the 
     expect(DB::table(QueueModule::FAILED_JOBS)->first())->scope->toBeNull()->context->toBeNull();
 });
 
-it('keeps a false context value and drops values holding objects', function () {
-    config()->set('spyglass.context', ['flag', 'object', 'nested']);
-    Spyglass::resolveScopeUsing(fn (array $context) => 'keys:'.implode(',', array_keys($context)));
-    failerLog(payload: ['illuminate:log:context' => ['data' => [
-        'flag' => serialize(false),
-        'object' => serialize(new stdClass),
-        'nested' => serialize(['a' => ['b' => new stdClass]]),
-    ], 'hidden' => []]]);
+it('keeps a false context value', function () {
+    config()->set('spyglass.context', ['flag']);
+    Spyglass::resolveScopeUsing(fn (array $context) => 'flag:'.json_encode($context['flag'] ?? null));
+    failerLog(payload: ['illuminate:log:context' => ['data' => ['flag' => serialize(false)], 'hidden' => []]]);
 
     $this->artisan('spyglass:prune')->assertSuccessful();
 
     $row = DB::table(QueueModule::FAILED_JOBS)->first();
 
-    expect($row->scope)->toBe('keys:flag')
+    expect($row->scope)->toBe('flag:false')
         ->and(json_decode($row->context, true))->toBe(['flag' => false]);
+});
+
+it('leaves scope and context null when a configured context value cannot be read', function (string $serialized) {
+    config()->set('spyglass.context', ['tenant', 'region']);
+    Spyglass::resolveScopeUsing(fn (array $context) => $context['tenant'] ?? 'central');
+    failerLog(payload: ['illuminate:log:context' => ['data' => ['tenant' => $serialized, 'region' => serialize('eu')], 'hidden' => []]]);
+
+    $this->artisan('spyglass:prune')->assertSuccessful();
+
+    expect(DB::table(QueueModule::FAILED_JOBS)->first())->scope->toBeNull()->context->toBeNull();
+})->with([
+    'malformed' => 'garbage',
+    'object' => fn () => serialize(new stdClass),
+    'object in an array' => fn () => serialize(['a' => ['b' => new stdClass]]),
+    'recursive array' => 'a:1:{i:0;a:1:{i:0;R:2;}}',
+]);
+
+it('calls the resolver with no values when the payload has a context without the configured keys', function () {
+    config()->set('spyglass.context', ['tenant']);
+    Spyglass::resolveScopeUsing(fn (array $context) => $context['tenant'] ?? 'central');
+    failerLog(payload: ['illuminate:log:context' => ['data' => ['other' => serialize('x')], 'hidden' => []]]);
+
+    $this->artisan('spyglass:prune')->assertSuccessful();
+
+    expect(DB::table(QueueModule::FAILED_JOBS)->first())->scope->toBe('central')->context->toBeNull();
 });
 
 it('dates a file failer record from its timestamp, as the stored time is ambiguous when the clock repeats an hour', function () {
@@ -264,14 +288,31 @@ it('dates a file failer record from its timestamp, as the stored time is ambiguo
     app()->forgetInstance('queue.failer');
     $this->freezeTime();
 
-    failerLog();
-    $records = json_decode(file_get_contents($path), true);
-    $records[0]['failed_at'] = '2000-01-01 00:00:00';
-    file_put_contents($path, json_encode($records));
+    try {
+        failerLog();
+        $records = json_decode(file_get_contents($path), true);
+        $records[0]['failed_at'] = '2000-01-01 00:00:00';
+        file_put_contents($path, json_encode($records));
+
+        $this->artisan('spyglass:prune')->assertSuccessful();
+
+        expect(DB::table(QueueModule::FAILED_JOBS)->pluck('failed_at')->all())->toBe([now()->utc()->toDateTimeString()]);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('inserts the backfilled rows within the bound parameters of a statement', function () {
+    DB::table('failed_jobs')->insert(array_map(fn (int $i) => [
+        'uuid' => "job-{$i}", 'connection' => 'database', 'queue' => 'default', 'payload' => json_encode(['uuid' => "job-{$i}"]),
+        'exception' => 'RuntimeException: Boom in file.php:1', 'failed_at' => now(),
+    ], range(1, 200)));
+    Spyglass::connection()->enableQueryLog();
 
     $this->artisan('spyglass:prune')->assertSuccessful();
 
-    expect(DB::table(QueueModule::FAILED_JOBS)->pluck('failed_at')->all())->toBe([now()->utc()->toDateTimeString()]);
+    $bindings = collect(Spyglass::connection()->getQueryLog())->filter(fn (array $query) => str_contains($query['query'], 'insert'))->map(fn (array $query) => count($query['bindings']));
 
-    unlink($path);
+    expect($bindings->max())->toBeLessThanOrEqual(999)
+        ->and(DB::table(QueueModule::FAILED_JOBS)->count())->toBe(200);
 });

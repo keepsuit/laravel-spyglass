@@ -479,7 +479,7 @@ class Spyglass
      * @param  array<string, mixed>  $row
      * @return positive-int
      */
-    protected function chunkSize(array $row): int
+    public function chunkSize(array $row): int
     {
         return max(1, intdiv(999, count($row)));
     }
