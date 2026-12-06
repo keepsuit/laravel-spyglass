@@ -108,7 +108,7 @@ it('summarizes each enabled module in the status', function () {
     $status = agentJson('spyglass:status');
 
     expect($status['since'])->toBe('2026-03-01T12:00:30Z')
-        ->and(array_keys($status['modules']))->toBe(['exceptions', 'queue', 'schedule', 'logs', 'health'])
+        ->and(array_keys($status['modules']))->toBe(['queue', 'exceptions', 'logs', 'schedule', 'health'])
         ->and($status['modules']['exceptions'])->toMatchArray(['summary' => '1 unresolved exceptions', 'count' => 1, 'has_more' => false, 'next' => 'spyglass:exceptions --unresolved'])
         ->and($status['modules']['exceptions']['items'][0]['fingerprint'])->toBe(str_repeat('a', 40))
         ->and($status['modules']['queue'])->toMatchArray(['count' => 1])

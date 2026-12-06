@@ -199,7 +199,8 @@ it('describes the overview of the enabled modules', function () {
         ->and($metrics['failed_jobs_total'])->toMatchArray(['value' => 1, 'tone' => 'error', 'link' => 'queue'])
         ->and($metrics['tasks_attention'])->toMatchArray(['value' => 1, 'tone' => 'warning'])
         ->and($metrics['log_entries']['value'])->toBe(1)
-        ->and(collect($page['widgets'])->where('type', 'group')->pluck('key')->all())->toBe(['queue', 'exceptions', 'logs', 'schedule'])
+        ->and($metrics->keys()->all())->toBe(['log_entries', 'unresolved_exceptions', 'tasks_attention', 'failed_jobs_total', 'processed_jobs'])
+        ->and(collect($page['widgets'])->where('type', 'group')->pluck('key')->all())->toBe(['logs', 'exceptions', 'schedule', 'queue'])
         ->and(apiWidget($page, 'queue'))->toMatchArray(['more' => 'queue'])->not->toHaveKey('width')
         ->and(apiWidget($page, 'logs'))->toMatchArray(['width' => 'half'])
         ->and(array_column(apiWidget($page, 'queue')['widgets'], 'key'))->toBe(['throughput', 'failed_jobs'])
@@ -767,7 +768,7 @@ it('answers the status report on the overview', function () {
     $status = $this->getJson('/spyglass/api/overview?format=agent')->assertOk()->json();
 
     expect($status['since'])->toBe('2026-03-01T12:00:30Z')
-        ->and(array_keys($status['modules']))->toBe(['exceptions', 'queue', 'schedule', 'logs', 'health'])
+        ->and(array_keys($status['modules']))->toBe(['logs', 'exceptions', 'schedule', 'queue', 'health'])
         ->and($status['modules']['exceptions'])->toMatchArray(['count' => 1])->not->toHaveKey('next')
         ->and($this->getJson('/spyglass/api/overview?format=agent&since=7d')->json('since'))->toBe('2026-02-23T12:00:30Z');
 });
