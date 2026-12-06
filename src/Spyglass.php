@@ -302,6 +302,57 @@ class Spyglass
     }
 
     /**
+     * Add a custom module, from the `register()` of a service provider. The defaults go under its entry in
+     * `spyglass.modules`, where the application's own options win, `enabled` included. A module the application does
+     * not configure comes after the others.
+     *
+     * @experimental
+     *
+     * @param  class-string<Module>  $class
+     * @param  array<string, mixed>  $defaults
+     *
+     * @throws InvalidArgumentException when its name is over 16 characters, reserved or taken by another module
+     */
+    public static function module(string $class, array $defaults = []): void
+    {
+        $register = function () use ($class, $defaults) {
+            $name = $class::name();
+
+            // The name is the kind of the module's entries in the shared tables: a 16-character column.
+            if (strlen($name) > 16 || in_array($name, ['exception', 'log'], true)) {
+                throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: the name must be at most 16 characters and neither [exception] nor [log].");
+            }
+
+            foreach (static::allModuleClasses() as $other) {
+                if ($other !== $class && $other::name() === $name) {
+                    throw new InvalidArgumentException("Spyglass modules [{$other}] and [{$class}] share the name [{$name}].");
+                }
+            }
+
+            $key = 'spyglass.modules.'.$class;
+            config()->set($key, array_replace_recursive(['enabled' => true, ...$defaults], config($key, [])));
+        };
+
+        // Until Spyglass registers, its config is not merged in yet: the package config would replace the entry.
+        app()->isBooted() ? $register() : app()->booting($register);
+    }
+
+    /**
+     * The configured and the package module classes that are installed, enabled or not.
+     *
+     * @internal
+     *
+     * @return list<class-string<Module>>
+     */
+    public static function allModuleClasses(): array
+    {
+        return array_values(array_filter(
+            array_unique([...array_keys(config('spyglass.modules', [])), ...array_keys((require __DIR__.'/../config/spyglass.php')['modules'])]),
+            fn (int|string $class) => is_string($class) && is_subclass_of($class, Module::class),
+        ));
+    }
+
+    /**
      * Enabled module classes keyed by name, in config order.
      *
      * @internal

@@ -1,0 +1,134 @@
+<?php
+
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Keepsuit\Spyglass\Dashboard\Widget;
+use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Tests\Fixtures\NamedModule;
+use Keepsuit\Spyglass\Tests\Fixtures\NotesModule;
+use Keepsuit\Spyglass\Tests\Fixtures\NotesServiceProvider;
+use Keepsuit\Spyglass\Tests\Fixtures\TestModule;
+use Keepsuit\Spyglass\Tests\Fixtures\WithNotesModule;
+
+uses(WithNotesModule::class);
+
+beforeEach(function () {
+    Gate::define('viewSpyglass', fn ($user = null) => true);
+});
+
+afterEach(function () {
+    NamedModule::$name = 'named';
+});
+
+it('enables a registered module with its defaults, after the modules already in the config', function () {
+    expect(config('spyglass.modules'))->toBe([
+        TestModule::class => ['enabled' => true, 'retention' => ['entries' => 7]],
+        NotesModule::class => ['enabled' => true, 'retention' => ['entries' => 30]],
+    ]);
+});
+
+it('lets the application config override the defaults of a registered module', function () {
+    $app = $this->bootApplication(['spyglass.modules' => [
+        NotesModule::class => ['retention' => ['entries' => 3]],
+        TestModule::class => ['enabled' => true],
+    ]]);
+
+    expect($app['config']->get('spyglass.modules'))->toBe([
+        NotesModule::class => ['enabled' => true, 'retention' => ['entries' => 3]],
+        TestModule::class => ['enabled' => true],
+    ]);
+
+    $app = $this->bootApplication(['spyglass.modules' => [NotesModule::class => ['enabled' => false]]]);
+
+    expect($app['config']->get('spyglass.modules.'.NotesModule::class))->toBe(['enabled' => false, 'retention' => ['entries' => 30]]);
+});
+
+it('registers the same config again from a cached config', function () {
+    $cached = config('spyglass.modules');
+
+    expect($this->bootApplication(['spyglass.modules' => $cached])['config']->get('spyglass.modules'))->toBe($cached);
+});
+
+it('rejects a module whose name cannot be its kind or is taken', function (string $name) {
+    NamedModule::$name = $name;
+
+    Spyglass::module(NamedModule::class);
+})->with([
+    'over 16 characters' => 'seventeen-chars-x',
+    'reserved for exceptions' => 'exception',
+    'reserved for logs' => 'log',
+    'taken by a registered module' => 'notes',
+    'taken by a configured module' => 'test',
+    'taken by a package module left out of the config' => 'health',
+])->throws(InvalidArgumentException::class);
+
+it('accepts a name of 16 characters', function () {
+    NamedModule::$name = 'sixteen-chars-xx';
+
+    Spyglass::module(NamedModule::class);
+
+    expect(config('spyglass.modules.'.NamedModule::class))->toBe(['enabled' => true]);
+});
+
+function storeNote(string $message, string $recordedAt, string $kind = 'notes'): void
+{
+    DB::table('spyglass_entries')->insert(['kind' => $kind, 'signature' => sha1($message), 'recorded_at' => $recordedAt, 'message' => $message]);
+}
+
+arch('the notes module uses the public API only')
+    ->expect([NotesModule::class, NotesServiceProvider::class])
+    ->toOnlyUse(['Carbon', 'Illuminate', Module::class, Widget::class, Spyglass::class, NotesModule::class]);
+
+it('records its entries through the buffer, from an action that checks the CSRF token', function () {
+    // CSRF is not verified while running unit tests.
+    $this->app['env'] = 'local';
+
+    $this->postJson('/spyglass/api/notes', ['text' => 'Deployed'])->assertStatus(419);
+
+    $this->withSession(['_token' => 'token'])
+        ->postJson('/spyglass/api/notes', ['text' => 'Deployed'], ['X-CSRF-TOKEN' => 'token'])
+        ->assertOk();
+
+    expect(DB::table('spyglass_entries')->where('kind', 'notes')->pluck('message')->all())->toBe(['Deployed']);
+});
+
+it('serves its page under the api path of its name', function () {
+    storeNote('Deployed', now('UTC')->toDateTimeString());
+
+    $this->getJson('/spyglass/api/notes')->assertOk()->assertJson([
+        'title' => 'Notes',
+        'widgets' => [['key' => 'notes_count', 'value' => 1]],
+    ]);
+
+    expect(collect($this->getJson('/spyglass/api')->json('modules'))->pluck('key')->all())->toContain('notes');
+});
+
+it('appears in the overview and in spyglass:status', function () {
+    storeNote('Deployed', now('UTC')->subHour()->toDateTimeString());
+    storeNote('Rolled back', now('UTC')->subDays(2)->toDateTimeString());
+
+    expect(collect($this->getJson('/spyglass/api/overview')->json('widgets'))->firstWhere('key', 'notes_count'))->toMatchArray(['value' => 2]);
+
+    Artisan::call('spyglass:status', ['--json' => true]);
+
+    expect(json_decode(Artisan::output(), true)['modules']['notes'])->toBe(['summary' => '1 notes', 'count' => 1, 'has_more' => false, 'items' => []]);
+});
+
+it('is pruned by spyglass:prune with its retention, leaving the entries of other kinds', function () {
+    storeNote('Recent', now('UTC')->subDays(29)->toDateTimeString());
+    storeNote('Old', now('UTC')->subDays(31)->toDateTimeString());
+    storeNote('Old log', now('UTC')->subDays(31)->toDateTimeString(), kind: 'log');
+
+    $this->artisan('spyglass:prune')->expectsOutputToContain('spyglass_entries (notes)')->assertSuccessful();
+
+    expect(DB::table('spyglass_entries')->orderBy('message')->pluck('message')->all())->toBe(['Old log', 'Recent']);
+});
+
+it('answers 404 on its routes once the application disables it', function () {
+    config(['spyglass.modules.'.NotesModule::class.'.enabled' => false]);
+
+    $this->getJson('/spyglass/api/notes')->assertNotFound();
+    $this->postJson('/spyglass/api/notes', ['text' => 'Deployed'])->assertNotFound();
+});

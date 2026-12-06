@@ -209,14 +209,8 @@ class SpyglassServiceProvider extends PackageServiceProvider
                     Route::get('overview', [OverviewController::class, 'index'])->name('overview');
 
                     // Disabled and shipped modules too: routes are registered once, and may be cached, while the
-                    // middleware reads the config at request time. Not a disabled module left uninstalled, though.
-                    /** @var array<int, class-string<Module>> $classes */
-                    $classes = array_filter(
-                        array_unique([...array_keys(config('spyglass.modules', [])), ...array_keys((require __DIR__.'/../config/spyglass.php')['modules'])]),
-                        fn (int|string $class) => is_string($class) && class_exists($class),
-                    );
-
-                    foreach ($classes as $class) {
+                    // middleware reads the config at request time.
+                    foreach (Spyglass::allModuleClasses() as $class) {
                         $name = $class::name();
                         $group = "spyglass.api.{$name}.";
                         $root = trim(Route::getLastGroupPrefix(), '/')."/{$name}";
