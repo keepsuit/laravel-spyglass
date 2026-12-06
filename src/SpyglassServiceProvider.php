@@ -214,10 +214,13 @@ class SpyglassServiceProvider extends PackageServiceProvider
                             ->name("{$name}.")
                             ->middleware([EnsureModuleEnabled::class.':'.$name, $csrf])
                             ->group(fn () => app($class)->routes());
+                    }
 
-                        // A route without a name of its own takes the group's, trailing dot included.
-                        if (($root = Route::getRoutes()->getByName("spyglass.api.{$name}.")) !== null) {
-                            $root->setAction(['as' => "spyglass.api.{$name}"] + $root->getAction());
+                    // A route without a name of its own takes its group's, trailing dot included. By the final name:
+                    // the lookup by name still holds the group's for every route, as it was when each was added.
+                    foreach (Route::getRoutes()->getRoutes() as $route) {
+                        if (preg_match('/^(spyglass\.api\.[^.]+)\.$/', (string) $route->getName(), $match)) {
+                            $route->setAction(['as' => $match[1]] + $route->getAction());
                         }
                     }
 
