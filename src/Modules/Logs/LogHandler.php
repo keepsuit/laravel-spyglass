@@ -16,6 +16,8 @@ use Throwable;
 
 /**
  * Always lets the record bubble to the other handlers of the stack.
+ *
+ * @internal
  */
 class LogHandler extends AbstractHandler
 {

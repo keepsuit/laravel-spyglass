@@ -37,6 +37,8 @@ use function Illuminate\Support\enum_value;
 
 /**
  * Sync jobs are left out: they are never queued and never reach the failer.
+ *
+ * @internal
  */
 class QueueModule extends Module
 {

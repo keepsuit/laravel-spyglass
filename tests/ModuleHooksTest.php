@@ -3,7 +3,10 @@
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\SubstituteBindings;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Route;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Facade;
@@ -76,6 +79,39 @@ it('checks the CSRF token of every write before the route middleware, whatever t
     expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419);
 });
 
+it('checks the CSRF token after a session started by the route itself', function () {
+    $app = hooksApplication([]);
+    $app['env'] = 'local';
+
+    expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/session'))->toBe(419);
+});
+
+it('checks the CSRF token before the route throttle when the configured middleware has a priority', function () {
+    $app = hooksApplication([StartSession::class, SubstituteBindings::class]);
+    $app['env'] = 'local';
+
+    expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419)
+        ->and(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419);
+});
+
+it('checks the CSRF token before the route throttle when the application priority has no session', function () {
+    $app = hooksApplication([StartSession::class]);
+    $app['env'] = 'local';
+    // Before Spyglass adds its own, as the application's `withMiddleware()` does.
+    $app->resolving(Kernel::class, fn (HttpKernel $kernel) => $kernel->setMiddlewarePriority([ThrottleRequests::class]));
+
+    expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419)
+        ->and(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419);
+});
+
+it('checks the CSRF token after the session when the application priority puts the session last', function () {
+    $app = hooksApplication([StartSession::class]);
+    $app['env'] = 'local';
+    $app->resolving(Kernel::class, fn (HttpKernel $kernel) => $kernel->setMiddlewarePriority([SubstituteBindings::class, StartSession::class]));
+
+    expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/ping'))->toBe(419);
+});
+
 it('names after the module only the first GET route at its root, leaving the other unnamed routes without a name', function () {
     $routes = collect(app('router')->getRoutes()->getRoutes());
     $names = $routes->map(fn (Route $route) => $route->getName())->filter();
@@ -89,6 +125,22 @@ it('names after the module only the first GET route at its root, leaving the oth
 
     $this->getJson('/spyglass/api/hooks')->assertOk()->assertJson(['title' => 'Hooks']);
     $this->getJson('/spyglass/api/hooks/details')->assertOk()->assertJson(['title' => 'Hook details']);
+});
+
+it('serves the routes of a module from the route cache', function () {
+    $router = app('router');
+    $routes = $router->getRoutes();
+
+    // What `route:cache` does with each route before writing them.
+    foreach ($routes as $route) {
+        $route->prepareForSerialization();
+    }
+
+    $router->setCompiledRoutes($routes->compile());
+
+    foreach (['hooks' => 'Hooks', 'hooks/details' => 'Hook details', 'hooks/nested' => 'Nested'] as $path => $title) {
+        $this->getJson("/spyglass/api/{$path}")->assertOk()->assertJson(['title' => $title]);
+    }
 });
 
 it('boots with a disabled module whose class is not installed', function () {

@@ -2,21 +2,31 @@
 
 namespace Keepsuit\Spyglass;
 
+use Illuminate\Auth\Middleware\Authorize as AuthorizeAbility;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Events\ScheduledTaskFinished;
 use Illuminate\Console\Events\ScheduledTaskSkipped;
 use Illuminate\Console\Events\ScheduledTaskStarting;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Contracts\Session\Middleware\AuthenticatesSessions;
+use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Log\LogManager;
 use Illuminate\Queue\Events\JobAttempted;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\Looping;
 use Illuminate\Queue\Events\WorkerStopping;
 use Illuminate\Queue\Jobs\SyncJob;
+use Illuminate\Routing\Middleware\SubstituteBindings;
+use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 use Keepsuit\Spyglass\Commands\ExceptionCommand;
 use Keepsuit\Spyglass\Commands\ExceptionsCommand;
 use Keepsuit\Spyglass\Commands\ForgetCommand;
@@ -93,6 +103,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
     public function packageBooted(): void
     {
+
         // Not through `hasViews()`, which would also offer the view for publishing: the page is internal.
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'spyglass');
 
@@ -114,6 +125,8 @@ class SpyglassServiceProvider extends PackageServiceProvider
         // Before the modules, which read it in their listeners on the same events.
         $this->app->make(Sources::class)->register();
 
+        $this->app->instance(Spyglass::BOOTED, true);
+
         // Modules first, so their listeners on lifecycle-ending events run before the flush.
         foreach ($spyglass->modules() as $module) {
             $module->boot();
@@ -122,6 +135,24 @@ class SpyglassServiceProvider extends PackageServiceProvider
         $this->registerLifecycle($spyglass);
         $this->registerAuthorization();
         $this->registerRoutes();
+
+        // Without a priority it keeps its place in the group, before a session or a throttle that a route adds. Right
+        // after the session, or, in an application priority without it, before what follows it in Laravel's own.
+        $this->callAfterResolving(HttpKernel::class, function (object $kernel) {
+            if ($kernel instanceof Kernel && in_array(StartSession::class, $kernel->getMiddlewarePriority(), true)) {
+                $kernel->addToMiddlewarePriorityAfter(StartSession::class, CheckCsrfToken::class);
+            } elseif ($kernel instanceof Kernel) {
+                $kernel->addToMiddlewarePriorityBefore([
+                    ShareErrorsFromSession::class,
+                    AuthenticatesRequests::class,
+                    ThrottleRequests::class,
+                    ThrottleRequestsWithRedis::class,
+                    AuthenticatesSessions::class,
+                    SubstituteBindings::class,
+                    AuthorizeAbility::class,
+                ], CheckCsrfToken::class);
+            }
+        });
 
         if (config('spyglass.schedule_prune')) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
@@ -199,14 +230,8 @@ class SpyglassServiceProvider extends PackageServiceProvider
                     Route::get('overview', [OverviewController::class, 'index'])->name('overview');
 
                     // Disabled and shipped modules too: routes are registered once, and may be cached, while the
-                    // middleware reads the config at request time. Not a disabled module left uninstalled, though.
-                    /** @var array<int, class-string<Module>> $classes */
-                    $classes = array_filter(
-                        array_unique([...array_keys(config('spyglass.modules', [])), ...array_keys((require __DIR__.'/../config/spyglass.php')['modules'])]),
-                        fn (int|string $class) => is_string($class) && class_exists($class),
-                    );
-
-                    foreach ($classes as $class) {
+                    // middleware reads the config at request time.
+                    foreach (Spyglass::allModuleClasses() as $class) {
                         $name = $class::name();
                         $group = "spyglass.api.{$name}.";
                         $root = trim(Route::getLastGroupPrefix(), '/')."/{$name}";

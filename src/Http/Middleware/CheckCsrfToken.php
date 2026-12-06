@@ -18,12 +18,15 @@ class CheckCsrfToken
 
     public function handle(Request $request, Closure $next): Response
     {
-        if ($request->isMethodSafe()) {
-            return $next($request);
-        }
-
         // Laravel 13 renamed it.
         $csrf = class_exists(PreventRequestForgery::class) ? PreventRequestForgery::class : 'Illuminate\Foundation\Http\Middleware\ValidateCsrfToken';
+
+        // `withoutMiddleware()` removes the framework's check, and its subclasses, but not this one, which runs it.
+        $excluded = array_filter($request->route()?->excludedMiddleware() ?? [], fn (mixed $middleware) => is_string($middleware) && is_a($csrf, $middleware, true));
+
+        if ($request->isMethodSafe() || $excluded !== []) {
+            return $next($request);
+        }
 
         return $this->container->make($csrf)->handle($request, $next);
     }

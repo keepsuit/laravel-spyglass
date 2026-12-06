@@ -15,6 +15,9 @@ use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\Sources;
 use Monolog\Logger;
 
+/**
+ * @internal
+ */
 class LogsModule extends Module
 {
     public const string ENTRIES = Sources::ENTRIES;

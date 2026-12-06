@@ -22,6 +22,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Stored data](#stored-data)
+- [Custom modules](#custom-modules)
 - [Coding agents](#coding-agents)
 - [Known limitations](#known-limitations)
 - [Development](#development)
@@ -36,7 +37,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
 | **Health** | Database and cache latency, pending jobs per queue, debug mode in production, PHP, Laravel and package versions, the deployed version |
 
-Not available yet: scheduler and queue heartbeats, alerts, on-demand request tracing, and an API for custom modules.
+Not available yet: scheduler and queue heartbeats, alerts and on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
 
 ## Requirements
 
@@ -179,6 +180,78 @@ Schedule::command('spyglass:prune')->dailyAt('03:00');
 Spyglass never stores job payloads, query bindings or the driver message of query errors: only their SQLSTATE, the driver error code and the SQL with placeholders. It masks query string values unless they are allowed by `query_allowlist`.
 
 It does store exception messages, the authenticated user id of an occurrence, log messages with their context, and the configured Context keys. These can hold personal data, so treat the Spyglass tables like application logs for retention and access.
+
+## Custom modules
+
+> [!WARNING]
+> Experimental. The API in this section (`Module`, `Widget`, `Spyglass::module()`, the shared tables) can change in any `0.x` or `1.x` release until a later `1.x` marks it stable.
+
+An application or a package can add a module of its own: it records its entries through the Spyglass buffer, describes its pages with the same widgets as the shipped modules, without a frontend build, and appears in the overview, in `spyglass:status` and in `spyglass:prune`.
+
+### Registering a module
+
+Extend `Keepsuit\Spyglass\Modules\Module` and register the class from the `register()` method of a service provider, with the defaults of its options:
+
+```php
+use Keepsuit\Spyglass\Facades\Spyglass;
+
+public function register(): void
+{
+    Spyglass::module(DeploysModule::class, [
+        'retention' => ['entries' => 30],
+    ]);
+}
+```
+
+The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key: a list or a scalar the application sets replaces the default whole, so `[]` empties a list. A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. Call it from `register()`, in any order with Spyglass's own provider: the defaults are in the config as soon as it returns. A deferred provider is not supported: loaded once Spyglass has booted, its module has no routes or listeners, and Spyglass, when enabled, logs a warning. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
+
+The module's `name()` is its key in URLs and in the API, and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, or `exception` or `log`, the kinds the exceptions and logs modules still use.
+
+### Hooks
+
+| Method | Purpose |
+|---|---|
+| `name(): string` | Key of the module. Required |
+| `boot(): void` | Registers event listeners. Called at boot, only while the module is enabled |
+| `routes(): void` | Registers the API routes of its pages (see [Pages](#pages)) |
+| `overview(): array` | `metrics` (a list of `Widget::metric()`) joins the overview's metric row, `group` (a `Widget::group()`) its cards |
+| `status(CarbonInterface $since): ?array` | Its section of `spyglass:status`: `summary`, `count`, `has_more`, `items`, and optionally `next`, the console command that lists the rest. `null` leaves it out |
+| `prunable(): array` | Tables pruned by `spyglass:prune`: `[table => ['column' => ..., 'retention' => key, 'kind' => ...]]` deletes the rows whose datetime column (in UTC) is older than `retention.{key}` days, only those of `kind` when it is set |
+| `prune(): array` | Cleanup that a retention cannot express, run by `spyglass:prune`. Returns the outcome by table: a count of deleted rows, or a text |
+| `static config(string $key, mixed $default = null)` | Reads an option from the module's entry in `spyglass.modules` |
+
+### Recording entries
+
+Write entries through the Spyglass buffer, never straight to the database: it stores them in batches at the end of the request, job, command or scheduled task, and whenever more than 1,000 are waiting. A storage failure never reaches the application.
+
+- `Spyglass::insert(string $table, array $row)` buffers a row and adds the `scope` and `context` columns captured now, unless the row already has a `scope`.
+- `Spyglass::upsert(string $table, array $key, array $values = [], array $increment = [], array $max = [], array $min = [])` buffers an upsert on the unique `$key` columns. Calls with the same key are merged in memory: the last `$values` win, `$increment` is summed, `$max` keeps the greatest and `$min` the smallest. It captures no context: merge `Spyglass::captureContext()` into `$values` when needed.
+- `Spyglass::captureContext(?array $context = null)` returns the `scope` and `context` columns for the configured Context keys, or for the given values.
+- `Spyglass::connectionName()` is the database connection of the Spyglass tables, to read them back.
+
+### Storage
+
+A module stores its entries in one of two ways:
+
+- **The shared tables.** `spyglass_entries` holds single entries and `spyglass_groups` counts per group, both told apart by `kind`: the module's name, optionally followed by `:` and a suffix (`deploys`, `deploys:failed`), 16 characters at most. Their schema is part of the experimental API: read it in the package migration. `spyglass_entries` requires `kind`, `signature` (40 characters, such as a `sha1()`), `recorded_at` and `message`. `spyglass_groups` is unique on `kind`, `signature`, `source_type` and `source_hash` (both `''` on the total row) and requires `last_seen_at`. Give `prunable()` the `kind`, so pruning leaves the other modules' rows alone.
+- **Tables of its own.** Create them with standard Laravel migrations in the package or application, on the Spyglass connection: return `Spyglass::connectionName()` from the migration's `getConnection()`, as the Spyglass migration does.
+
+### Pages
+
+`routes()` registers routes with the `Route` facade, with paths relative to `api/{name}`. Spyglass groups them behind the dashboard authorization, names them under `spyglass.api.{name}.` and answers 404 while the module is disabled. The module's menu entry opens the `GET` route at its root, `api/{name}`, which is named `spyglass.api.{name}` unless it has a name of its own. A page returns `Widget::page()` with `Widget::metric()`, `Widget::table()`, `Widget::series()`, `Widget::details()` and `Widget::group()`. Their links and action URLs are relative to the API root, and actions are `POST` requests.
+
+Requests with unsafe methods, such as the actions, check the CSRF token, whatever the `middleware` option. To exempt a route, for example one called from outside the dashboard, register it `withoutMiddleware()` the framework's CSRF middleware (`PreventRequestForgery` on Laravel 13, `ValidateCsrfToken` on Laravel 12).
+
+```php
+public function routes(): void
+{
+    Route::get('/', [DeploysController::class, 'index']);
+    Route::get('{id}', [DeploysController::class, 'show'])->name('show');
+    Route::post('{id}/rollback', [DeploysController::class, 'rollback'])->name('rollback');
+}
+```
+
+Prefer controller actions to closures: `route:cache` cannot serialize two closures declared on the same line.
 
 ## Coding agents
 

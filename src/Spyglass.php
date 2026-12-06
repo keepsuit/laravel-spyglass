@@ -34,6 +34,13 @@ class Spyglass
 
     protected int $buffered = 0;
 
+    /**
+     * Container key bound once Spyglass has booted its modules and registered their routes.
+     *
+     * @internal
+     */
+    public const string BOOTED = 'spyglass.booted';
+
     protected bool $ignoring = false;
 
     /** Set when the storage stops answering, so the rest of the flush does not wait on it statement by statement. */
@@ -66,6 +73,9 @@ class Spyglass
         return Cache::store($this->cacheStore);
     }
 
+    /**
+     * The database connection of the Spyglass tables.
+     */
     public function connectionName(): string
     {
         return $this->connection;
@@ -299,6 +309,84 @@ class Spyglass
     public function isIgnoring(): bool
     {
         return $this->ignoring;
+    }
+
+    /**
+     * Add a custom module, from the `register()` of a service provider. The defaults go under its entry in
+     * `spyglass.modules`, where the application's own options win, `enabled` included. A module the application does
+     * not configure comes after the others. Registered once Spyglass has booted, the module has no routes or listeners:
+     * a warning is logged.
+     *
+     * @experimental
+     *
+     * @param  class-string<Module>  $class
+     * @param  array<string, mixed>  $defaults
+     *
+     * @throws InvalidArgumentException when its name is not a valid kind, is reserved or is taken by another module
+     */
+    public static function module(string $class, array $defaults = []): void
+    {
+        $name = $class::name();
+
+        // The name is a URL segment and the kind of the module's entries in a 16-character column, where `:` starts
+        // a suffix. The reserved names are the shipped kinds and the API routes outside the modules.
+        if (! preg_match('/^[a-z][a-z0-9_-]{0,15}\z/', $name) || in_array($name, ['exception', 'log', 'overview', 'modules'], true)) {
+            throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than exception, log, overview and modules.");
+        }
+
+        // Before Spyglass registers, on a config that was not published: merging the package config keeps an
+        // existing `modules` list whole, so the list starts from the package's.
+        if (! config()->has('spyglass.modules')) {
+            config()->set('spyglass.modules', (require __DIR__.'/../config/spyglass.php')['modules']);
+        }
+
+        foreach (static::allModuleClasses() as $other) {
+            if ($other !== $class && $other::name() === $name) {
+                throw new InvalidArgumentException("Spyglass modules [{$other}] and [{$class}] share the name [{$name}].");
+            }
+        }
+
+        $key = 'spyglass.modules.'.$class;
+        config()->set($key, static::mergeOptions(['enabled' => true, ...$defaults], config($key, [])));
+
+        // Not thrown: a deferred provider is loaded whenever its service is first needed, during any command.
+        if (app()->bound(self::BOOTED)) {
+            Log::warning("Spyglass module [{$class}] was registered after Spyglass booted, so it has no routes or listeners: register it from the register() method of a service provider that is not deferred.");
+        }
+    }
+
+    /**
+     * Options over defaults, key by key. A list or a scalar replaces the default whole.
+     *
+     * @param  array<array-key, mixed>  $defaults
+     * @param  array<array-key, mixed>  $options
+     * @return array<array-key, mixed>
+     */
+    protected static function mergeOptions(array $defaults, array $options): array
+    {
+        foreach ($options as $key => $value) {
+            $default = $defaults[$key] ?? null;
+            $defaults[$key] = is_array($value) && ! array_is_list($value) && is_array($default) && ! array_is_list($default)
+                ? static::mergeOptions($default, $value)
+                : $value;
+        }
+
+        return $defaults;
+    }
+
+    /**
+     * The configured and the package module classes that are installed, enabled or not.
+     *
+     * @internal
+     *
+     * @return list<class-string<Module>>
+     */
+    public static function allModuleClasses(): array
+    {
+        return array_values(array_filter(
+            array_unique([...array_keys(config('spyglass.modules', [])), ...array_keys((require __DIR__.'/../config/spyglass.php')['modules'])]),
+            fn (int|string $class) => is_string($class) && is_subclass_of($class, Module::class),
+        ));
     }
 
     /**

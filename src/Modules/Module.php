@@ -5,12 +5,15 @@ namespace Keepsuit\Spyglass\Modules;
 use Carbon\CarbonInterface;
 
 /**
- * @internal
+ * One area of the dashboard with its own entries, configuration and retention. Extend it to add a custom module.
+ *
+ * @experimental
  */
 abstract class Module
 {
     /**
-     * Key of the module in URLs and in the API: renaming the class must not change it.
+     * Key of the module in URLs, in the API and as the kind of its entries in the shared tables: renaming the class
+     * must not change it. Plural, at most 16 characters.
      */
     abstract public static function name(): string;
 
@@ -31,7 +34,8 @@ abstract class Module
      * Register the API routes of the module with the `Route` facade, relative to `api/{name}`. Called whether or not
      * the module is enabled: its routes answer 404 while it is disabled. Names go under `spyglass.api.{name}.`; the
      * first unnamed GET route at the module root is named `spyglass.api.{name}`, other unnamed routes stay unnamed.
-     * Requests with unsafe methods check the CSRF token.
+     * Requests with unsafe methods check the CSRF token, unless the route is registered `withoutMiddleware()` the
+     * framework's CSRF middleware.
      */
     public function routes(): void {}
 
