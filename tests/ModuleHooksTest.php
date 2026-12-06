@@ -104,6 +104,14 @@ it('checks the CSRF token before the route throttle when the application priorit
         ->and(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419);
 });
 
+it('checks the CSRF token after the session when the application priority puts the session last', function () {
+    $app = hooksApplication([StartSession::class]);
+    $app['env'] = 'local';
+    $app->resolving(Kernel::class, fn (HttpKernel $kernel) => $kernel->setMiddlewarePriority([SubstituteBindings::class, StartSession::class]));
+
+    expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/ping'))->toBe(419);
+});
+
 it('names after the module only the first GET route at its root, leaving the other unnamed routes without a name', function () {
     $routes = collect(app('router')->getRoutes()->getRoutes());
     $names = $routes->map(fn (Route $route) => $route->getName())->filter();

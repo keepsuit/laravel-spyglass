@@ -22,6 +22,7 @@ use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
@@ -135,10 +136,12 @@ class SpyglassServiceProvider extends PackageServiceProvider
         $this->registerAuthorization();
         $this->registerRoutes();
 
-        // Without a priority it keeps its place in the group, before a session or a throttle that a route adds. Before
-        // what follows the session in Laravel's priority, also when the application's own list leaves the session out.
+        // Without a priority it keeps its place in the group, before a session or a throttle that a route adds. Right
+        // after the session, or, in an application priority without it, before what follows it in Laravel's own.
         $this->callAfterResolving(HttpKernel::class, function (object $kernel) {
-            if ($kernel instanceof Kernel) {
+            if ($kernel instanceof Kernel && in_array(StartSession::class, $kernel->getMiddlewarePriority(), true)) {
+                $kernel->addToMiddlewarePriorityAfter(StartSession::class, CheckCsrfToken::class);
+            } elseif ($kernel instanceof Kernel) {
                 $kernel->addToMiddlewarePriorityBefore([
                     ShareErrorsFromSession::class,
                     AuthenticatesRequests::class,
