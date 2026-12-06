@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Date;
  * are templates: `{column}` is replaced with the row's value. Actions are POST requests. Datetimes are ISO 8601 UTC.
  * Each widget lists the page filters it responds to: the others do not change it.
  *
- * @internal
+ * @experimental
  *
  * @phpstan-type Field array{key: string, label: string, type: string, tones?: array<string, string>, sortable?: true}
  * @phpstan-type Action array{key: string, label: string, url: string}
