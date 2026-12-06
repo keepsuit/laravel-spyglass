@@ -68,6 +68,7 @@ it('rejects a module whose name cannot be its kind or is taken', function (strin
     $this->bootApplication([]);
 })->with([
     'over 16 characters' => 'seventeen-chars-x',
+    'with a trailing newline' => "sixteen-chars-xx\n",
     'with the kind suffix separator' => 'notes:events',
     'with a slash' => 'notes/events',
     'with a comma' => 'notes,events',

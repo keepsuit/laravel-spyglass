@@ -328,7 +328,7 @@ class Spyglass
 
             // The name is a URL segment and the kind of the module's entries in a 16-character column, where `:` starts
             // a suffix. The reserved names are the shipped kinds and the API routes outside the modules.
-            if (! preg_match('/^[a-z][a-z0-9_-]{0,15}$/', $name) || in_array($name, ['exception', 'log', 'overview', 'modules'], true)) {
+            if (! preg_match('/^[a-z][a-z0-9_-]{0,15}\z/', $name) || in_array($name, ['exception', 'log', 'overview', 'modules'], true)) {
                 throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than exception, log, overview and modules.");
             }
 
