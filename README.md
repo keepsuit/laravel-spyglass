@@ -203,6 +203,14 @@ public function register(): void
 }
 ```
 
+A package that integrates with Spyglass without requiring it registers the module only when Spyglass is installed, and lists it under `suggest`. As the API is experimental, it also declares the Spyglass versions it does not support under `conflict`, such as `"keepsuit/laravel-spyglass": "<0.2 || >=0.3"`:
+
+```php
+if (class_exists(\Keepsuit\Spyglass\Spyglass::class)) {
+    Spyglass::module(DeploysModule::class, [/* defaults */]);
+}
+```
+
 The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key: a list or a scalar the application sets replaces the default whole, so `[]` empties a list. A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. Call it from `register()`, in any order with Spyglass's own provider: the defaults are in the config as soon as it returns. A deferred provider is not supported: loaded once Spyglass has booted, its module has no routes or listeners, and Spyglass, when enabled, logs a warning. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
 
 The module's static `name()` is its key in URLs and in the API, its menu label (`Str::headline()` of it), and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, or `exception` or `log`, the kinds the exceptions and logs modules still use.
@@ -236,6 +244,8 @@ A module stores its entries in one of two ways:
 - **The shared tables.** `spyglass_entries` holds single entries and `spyglass_groups` counts per group, both told apart by `kind`: the module's name, optionally followed by `:` and a suffix (`deploys`, `deploys:failed`), 16 characters at most. Their schema is part of the experimental API: read it in the package migration. `spyglass_entries` requires `kind`, `signature` (40 characters, such as a `sha1()`), `recorded_at` and `message`. `spyglass_groups` is unique on `kind`, `signature`, `source_type` and `source_hash` (both `''` on the total row) and requires `last_seen_at`. Give `prunable()` the `kind`, so pruning leaves the other modules' rows alone.
 
   In `spyglass_entries`, a custom kind can use `level` (16 characters), `message` (text), `body` (text or JSON, up to 16 MB), `source_type` (16), `source` (text), `source_id` (64), `route` (255), `user_id` (191) and `cause_class` (255) / `cause_message` (text) with meanings of its own. `scope` and `context` are reserved: `Spyglass::insert()` fills them from the Context keys, so a module's own context goes in `body`.
+
+  Datetimes in the shared tables are UTC with milliseconds: write and compare them as `$time->copy()->utc()->format('Y-m-d H:i:s.v')`. On SQLite, a value to the second compares as earlier than the same second with milliseconds.
 - **Tables of its own.** Create them with standard Laravel migrations in the package or application, on the Spyglass connection: return `Spyglass::connectionName()` from the migration's `getConnection()`, as the Spyglass migration does.
 
 ### Pages
@@ -254,6 +264,10 @@ public function routes(): void
 ```
 
 Prefer controller actions to closures: `route:cache` cannot serialize two closures declared on the same line. The module itself can be the controller (`[self::class, 'index']`).
+
+### Testing a module
+
+With Orchestra Testbench, register the provider that calls `Spyglass::module()` and Spyglass's own provider, and load the Spyglass migration from `vendor/keepsuit/laravel-spyglass/database/migrations`, or the module's own migrations. Entries recorded during a test request are stored when it ends. Entries recorded outside a request, such as from a dispatched event in the test itself, stay in the buffer until `Spyglass::flush()`. `spyglass:prune` prunes every enabled module, and a module that fails is reported without stopping the others.
 
 ## Coding agents
 

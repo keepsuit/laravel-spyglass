@@ -2,6 +2,8 @@
 
 use Illuminate\Support\Facades\DB;
 use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Tests\Fixtures\FailingPruneModule;
+use Keepsuit\Spyglass\Tests\Fixtures\TestModule;
 
 beforeEach(function () {
     DB::table('spyglass_test_entries')->insert([
@@ -35,6 +37,20 @@ it('does not prune disabled modules', function () {
     $this->artisan('spyglass:prune')->assertSuccessful();
 
     expect(DB::table('spyglass_test_entries')->count())->toBe(2);
+});
+
+it('prunes the other modules when one fails, and reports the failure', function () {
+    config()->set('spyglass.modules', [
+        FailingPruneModule::class => ['enabled' => true],
+        TestModule::class => ['enabled' => true, 'retention' => ['entries' => 7]],
+    ]);
+
+    $this->artisan('spyglass:prune')->expectsOutputToContain('failing')->assertFailed();
+
+    expect(DB::table('spyglass_test_entries')->pluck('name')->all())->toBe(['new'])
+        ->and($this->spyglassErrors)->toHaveCount(1)
+        ->and($this->spyglassErrors[0]->message)->toContain('Prune failed');
+    $this->spyglassErrors = [];
 });
 
 it('schedules the prune command daily', function () {
