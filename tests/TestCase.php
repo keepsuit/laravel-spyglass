@@ -59,8 +59,13 @@ class TestCase extends Orchestra
         ];
     }
 
-    protected function defineEnvironment($app): void
+    /**
+     * Before the providers register, as an application's config is: a module registered in `register()` writes over it.
+     */
+    protected function resolveApplicationConfiguration($app): void
     {
+        parent::resolveApplicationConfiguration($app);
+
         // The real build is made by CI on main; the tests never depend on it.
         DashboardController::$dist = __DIR__.'/Fixtures/dist';
         $app['config']->set([
