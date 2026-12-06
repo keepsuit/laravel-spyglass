@@ -2,13 +2,16 @@
 
 namespace Keepsuit\Spyglass;
 
+use Illuminate\Auth\Middleware\Authorize as AuthorizeAbility;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Events\ScheduledTaskFinished;
 use Illuminate\Console\Events\ScheduledTaskSkipped;
 use Illuminate\Console\Events\ScheduledTaskStarting;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Contracts\Session\Middleware\AuthenticatesSessions;
 use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Log\LogManager;
 use Illuminate\Queue\Events\JobAttempted;
@@ -16,10 +19,13 @@ use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\Looping;
 use Illuminate\Queue\Events\WorkerStopping;
 use Illuminate\Queue\Jobs\SyncJob;
-use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Routing\Middleware\SubstituteBindings;
+use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 use Keepsuit\Spyglass\Commands\ExceptionCommand;
 use Keepsuit\Spyglass\Commands\ExceptionsCommand;
 use Keepsuit\Spyglass\Commands\ForgetCommand;
@@ -129,10 +135,19 @@ class SpyglassServiceProvider extends PackageServiceProvider
         $this->registerAuthorization();
         $this->registerRoutes();
 
-        // Without a priority it keeps its place in the group, before a session or a throttle that a route adds.
+        // Without a priority it keeps its place in the group, before a session or a throttle that a route adds. Before
+        // what follows the session in Laravel's priority, also when the application's own list leaves the session out.
         $this->callAfterResolving(HttpKernel::class, function (object $kernel) {
             if ($kernel instanceof Kernel) {
-                $kernel->addToMiddlewarePriorityAfter(StartSession::class, CheckCsrfToken::class);
+                $kernel->addToMiddlewarePriorityBefore([
+                    ShareErrorsFromSession::class,
+                    AuthenticatesRequests::class,
+                    ThrottleRequests::class,
+                    ThrottleRequestsWithRedis::class,
+                    AuthenticatesSessions::class,
+                    SubstituteBindings::class,
+                    AuthorizeAbility::class,
+                ], CheckCsrfToken::class);
             }
         });
 

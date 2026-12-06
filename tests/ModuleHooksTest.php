@@ -3,8 +3,10 @@
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Middleware\SubstituteBindings;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Route;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Facade;
@@ -87,6 +89,16 @@ it('checks the CSRF token after a session started by the route itself', function
 it('checks the CSRF token before the route throttle when the configured middleware has a priority', function () {
     $app = hooksApplication([StartSession::class, SubstituteBindings::class]);
     $app['env'] = 'local';
+
+    expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419)
+        ->and(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419);
+});
+
+it('checks the CSRF token before the route throttle when the application priority has no session', function () {
+    $app = hooksApplication([StartSession::class]);
+    $app['env'] = 'local';
+    // Before Spyglass adds its own, as the application's `withMiddleware()` does.
+    $app->resolving(Kernel::class, fn (HttpKernel $kernel) => $kernel->setMiddlewarePriority([ThrottleRequests::class]));
 
     expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419)
         ->and(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419);
