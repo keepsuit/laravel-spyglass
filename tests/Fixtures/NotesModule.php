@@ -4,6 +4,8 @@ namespace Keepsuit\Spyglass\Tests\Fixtures;
 
 use Carbon\CarbonInterface;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -38,6 +40,10 @@ class NotesModule extends Module
 
             return ['recorded' => true];
         });
+
+        // Called from outside the dashboard, without a session. Laravel 13 renamed the CSRF middleware.
+        Route::post('inbox', static fn () => ['received' => true])
+            ->withoutMiddleware(class_exists(PreventRequestForgery::class) ? PreventRequestForgery::class : ValidateCsrfToken::class);
     }
 
     public function overview(): array

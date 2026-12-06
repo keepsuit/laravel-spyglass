@@ -94,6 +94,12 @@ it('records its entries through the buffer, from an action that checks the CSRF 
     expect(DB::table('spyglass_entries')->where('kind', 'notes')->pluck('message')->all())->toBe(['Deployed']);
 });
 
+it('exempts from the CSRF check a route without the framework CSRF middleware', function () {
+    $this->app['env'] = 'local';
+
+    $this->postJson('/spyglass/api/notes/inbox')->assertOk()->assertJson(['received' => true]);
+});
+
 it('serves its page under the api path of its name', function () {
     storeNote('Deployed', now('UTC')->toDateTimeString());
 
