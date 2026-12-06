@@ -13,6 +13,8 @@ use stdClass;
 
 /**
  * Read side of the exceptions module. Every query is bounded. Datetimes are UTC strings, as stored.
+ *
+ * @internal
  */
 class ExceptionQueries
 {

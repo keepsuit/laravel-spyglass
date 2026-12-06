@@ -24,6 +24,9 @@ use PDOException;
 use Throwable;
 use WeakMap;
 
+/**
+ * @internal
+ */
 class ExceptionsModule extends Module
 {
     public const string GROUPS = Sources::GROUPS;

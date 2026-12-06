@@ -66,6 +66,9 @@ class Spyglass
         return Cache::store($this->cacheStore);
     }
 
+    /**
+     * The database connection of the Spyglass tables.
+     */
     public function connectionName(): string
     {
         return $this->connection;

@@ -15,6 +15,8 @@ use Throwable;
 
 /**
  * Read side of the queue module. Every query is bounded.
+ *
+ * @internal
  */
 class QueueQueries
 {

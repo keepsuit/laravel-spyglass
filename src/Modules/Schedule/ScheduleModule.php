@@ -45,6 +45,8 @@ use WeakMap;
  * row (flushed at `ScheduledTaskStarting`) and its closing write are the same row. Skips are not runs: they
  * only update the task row. Neither are successful runs of sub-minute tasks: up to 86,400 a day, so only
  * the last one is kept on the task row, and only failed ones become rows.
+ *
+ * @internal
  */
 class ScheduleModule extends Module
 {

@@ -12,6 +12,8 @@ use stdClass;
 
 /**
  * Read side of the logs module. Every query is bounded. Datetimes are UTC strings, as stored.
+ *
+ * @internal
  */
 class LogQueries
 {

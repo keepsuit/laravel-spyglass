@@ -2,6 +2,9 @@
 
 namespace Keepsuit\Spyglass\Modules\Queue;
 
+/**
+ * @internal
+ */
 enum Outcome: string
 {
     case Done = 'done';

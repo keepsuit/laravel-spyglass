@@ -22,6 +22,8 @@ use Throwable;
 /**
  * Checks of the application's services, run on demand: nothing is stored or cached.
  *
+ * @internal
+ *
  * @phpstan-type Status 'ok'|'warning'|'error'|'info'
  * @phpstan-type Check array{key: string, label: string, status: Status, value: mixed, message: ?string}
  */

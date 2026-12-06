@@ -203,7 +203,7 @@ public function register(): void
 }
 ```
 
-The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key (`array_replace_recursive`, so lists are merged by index). A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
+The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key (`array_replace_recursive`, so lists are merged by index). A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. Call it from `register()`: the defaults are written when the application boots, so a call from a provider's `boot()` is never applied. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
 
 The module's `name()` is its key in URLs and in the API, and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 characters. `Spyglass::module()` throws when the name is longer, when another module has it, or when it is `exception` or `log`, the kinds the exceptions and logs modules still use.
 
@@ -234,7 +234,7 @@ Write entries through the Spyglass buffer, never straight to the database: it st
 A module stores its entries in one of two ways:
 
 - **The shared tables.** `spyglass_entries` holds single entries and `spyglass_groups` counts per group, both told apart by `kind`: the module's name, optionally followed by `:` and a suffix (`deploys`, `deploys:failed`), 16 characters at most. Their schema is part of the experimental API: read it in the package migration. `spyglass_entries` requires `kind`, `signature` (40 characters, such as a `sha1()`), `recorded_at` and `message`. `spyglass_groups` is unique on `kind`, `signature`, `source_type` and `source_hash` (both `''` on the total row) and requires `last_seen_at`. Give `prunable()` the `kind`, so pruning leaves the other modules' rows alone.
-- **Tables of its own.** Create them with standard Laravel migrations in the package or application, on the Spyglass connection: `Schema::connection(Spyglass::connectionName())`.
+- **Tables of its own.** Create them with standard Laravel migrations in the package or application, on the Spyglass connection: return `Spyglass::connectionName()` from the migration's `getConnection()`, as the Spyglass migration does.
 
 ### Pages
 

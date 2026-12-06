@@ -18,6 +18,8 @@ use Throwable;
 /**
  * Read side of the schedule module: only the tables the scheduler writes, never the console kernel.
  * Every query is bounded. Datetimes are UTC strings, as stored.
+ *
+ * @internal
  */
 class ScheduleQueries
 {
