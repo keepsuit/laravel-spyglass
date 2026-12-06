@@ -19,7 +19,6 @@ use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\Text;
-use LogicException;
 use RuntimeException;
 use Throwable;
 
@@ -35,8 +34,12 @@ class Spyglass
 
     protected int $buffered = 0;
 
-    /** Container key of the modules registered with `module()` before Spyglass boots, false after. */
-    protected const string PENDING_MODULES = 'spyglass.pending_modules';
+    /**
+     * Container key bound once Spyglass has booted its modules and registered their routes.
+     *
+     * @internal
+     */
+    public const string BOOTED = 'spyglass.booted';
 
     protected bool $ignoring = false;
 
@@ -309,9 +312,10 @@ class Spyglass
     }
 
     /**
-     * Add a custom module, from the `register()` of a service provider: it is applied when Spyglass boots, and
-     * refused after. The defaults go under its entry in `spyglass.modules`, where the application's own options win,
-     * `enabled` included. A module the application does not configure comes after the others.
+     * Add a custom module, from the `register()` of a service provider. The defaults go under its entry in
+     * `spyglass.modules`, where the application's own options win, `enabled` included. A module the application does
+     * not configure comes after the others. Registered once Spyglass has booted, the module has no routes or listeners:
+     * a warning is logged.
      *
      * @experimental
      *
@@ -319,54 +323,35 @@ class Spyglass
      * @param  array<string, mixed>  $defaults
      *
      * @throws InvalidArgumentException when its name is not a valid kind, is reserved or is taken by another module
-     * @throws LogicException when Spyglass has already booted
      */
     public static function module(string $class, array $defaults = []): void
     {
-        $register = function () use ($class, $defaults) {
-            $name = $class::name();
+        $name = $class::name();
 
-            // The name is a URL segment and the kind of the module's entries in a 16-character column, where `:` starts
-            // a suffix. The reserved names are the shipped kinds and the API routes outside the modules.
-            if (! preg_match('/^[a-z][a-z0-9_-]{0,15}\z/', $name) || in_array($name, ['exception', 'log', 'overview', 'modules'], true)) {
-                throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than exception, log, overview and modules.");
-            }
-
-            foreach (static::allModuleClasses() as $other) {
-                if ($other !== $class && $other::name() === $name) {
-                    throw new InvalidArgumentException("Spyglass modules [{$other}] and [{$class}] share the name [{$name}].");
-                }
-            }
-
-            $key = 'spyglass.modules.'.$class;
-            config()->set($key, static::mergeOptions(['enabled' => true, ...$defaults], config($key, [])));
-        };
-
-        $pending = app()->bound(self::PENDING_MODULES) ? app(self::PENDING_MODULES) : [];
-
-        if (! is_array($pending)) {
-            throw new LogicException("Spyglass module [{$class}] was registered after Spyglass booted, too late for its routes and listeners: call Spyglass::module() from the register() method of a service provider.");
+        // The name is a URL segment and the kind of the module's entries in a 16-character column, where `:` starts
+        // a suffix. The reserved names are the shipped kinds and the API routes outside the modules.
+        if (! preg_match('/^[a-z][a-z0-9_-]{0,15}\z/', $name) || in_array($name, ['exception', 'log', 'overview', 'modules'], true)) {
+            throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than exception, log, overview and modules.");
         }
 
-        // Applied when Spyglass boots: until Spyglass registers, an entry already written in `spyglass.modules`
-        // would replace the package's whole list of modules when its config is merged.
-        app()->instance(self::PENDING_MODULES, [...$pending, $register]);
-    }
+        // Before Spyglass registers, on a config that was not published: merging the package config keeps an
+        // existing `modules` list whole, so the list starts from the package's.
+        if (! config()->has('spyglass.modules')) {
+            config()->set('spyglass.modules', (require __DIR__.'/../config/spyglass.php')['modules']);
+        }
 
-    /**
-     * Write the modules registered with `module()` into the config. Called once, when Spyglass boots.
-     *
-     * @internal
-     */
-    public static function registerPendingModules(): void
-    {
-        $pending = app()->bound(self::PENDING_MODULES) ? app(self::PENDING_MODULES) : [];
-        app()->instance(self::PENDING_MODULES, false);
-
-        foreach (is_array($pending) ? $pending : [] as $register) {
-            if ($register instanceof Closure) {
-                $register();
+        foreach (static::allModuleClasses() as $other) {
+            if ($other !== $class && $other::name() === $name) {
+                throw new InvalidArgumentException("Spyglass modules [{$other}] and [{$class}] share the name [{$name}].");
             }
+        }
+
+        $key = 'spyglass.modules.'.$class;
+        config()->set($key, static::mergeOptions(['enabled' => true, ...$defaults], config($key, [])));
+
+        // Not thrown: a deferred provider is loaded whenever its service is first needed, during any command.
+        if (app()->bound(self::BOOTED)) {
+            Log::warning("Spyglass module [{$class}] was registered after Spyglass booted, so it has no routes or listeners: register it from the register() method of a service provider that is not deferred.");
         }
     }
 

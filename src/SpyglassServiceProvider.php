@@ -103,8 +103,6 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
     public function packageBooted(): void
     {
-        // First, and also when disabled: everything below reads the modules from the config.
-        Spyglass::registerPendingModules();
 
         // Not through `hasViews()`, which would also offer the view for publishing: the page is internal.
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'spyglass');
@@ -126,6 +124,8 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
         // Before the modules, which read it in their listeners on the same events.
         $this->app->make(Sources::class)->register();
+
+        $this->app->instance(Spyglass::BOOTED, true);
 
         // Modules first, so their listeners on lifecycle-ending events run before the flush.
         foreach ($spyglass->modules() as $module) {

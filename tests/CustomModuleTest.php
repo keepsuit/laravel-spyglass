@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Gate;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Tests\Fixtures\DeferredModuleServiceProvider;
 use Keepsuit\Spyglass\Tests\Fixtures\NamedModule;
 use Keepsuit\Spyglass\Tests\Fixtures\NotesModule;
 use Keepsuit\Spyglass\Tests\Fixtures\NotesServiceProvider;
@@ -56,6 +57,17 @@ it('merges the options of a registered module key by key, but takes a list from 
     'a scalar over a list' => [['tags' => null], ['enabled' => true, 'retention' => ['entries' => 30], 'tags' => null]],
 ]);
 
+it('has the defaults in the config for the providers booting before Spyglass', function () {
+    expect(NotesServiceProvider::$retentionAtBoot)->toBe(30);
+});
+
+it('keeps the package modules of a config that was not published, registered before Spyglass', function () {
+    $app = $this->bootApplication(['spyglass' => []]);
+
+    expect(array_keys($app['config']->get('spyglass.modules')))->toBe([...array_keys((require __DIR__.'/../config/spyglass.php')['modules']), NotesModule::class])
+        ->and($app['config']->get('spyglass.path'))->toBe('spyglass');
+});
+
 it('registers the same config again from a cached config', function () {
     $cached = config('spyglass.modules');
 
@@ -91,9 +103,15 @@ it('accepts a name of lowercase letters, digits, dashes and underscores, up to 1
     expect($this->bootApplication([])['config']->get('spyglass.modules.'.NamedModule::class))->toBe(['enabled' => true]);
 })->with(['sixteen-chars-xx', 'http_failures', 'audit2']);
 
-it('refuses a module registered once Spyglass has booted, as its routes and listeners are already registered', function () {
-    Spyglass::module(NamedModule::class);
-})->throws(LogicException::class, 'register()');
+it('warns about a module registered once Spyglass has booted, such as from a deferred provider, without breaking the application', function () {
+    $this->app->register(DeferredModuleServiceProvider::class);
+
+    expect(config('spyglass.modules.'.NamedModule::class))->toBe(['enabled' => true])
+        ->and(array_map(fn ($event) => $event->level, $this->spyglassErrors))->toBe(['warning'])
+        ->and($this->spyglassErrors[0]->message)->toContain(NamedModule::class, 'register()');
+
+    $this->spyglassErrors = [];
+});
 
 function storeNote(string $message, string $recordedAt, string $kind = 'notes'): void
 {
