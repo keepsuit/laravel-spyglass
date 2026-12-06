@@ -179,3 +179,7 @@ it('answers 404 on its routes once the application disables it', function () {
     $this->getJson('/spyglass/api/notes')->assertNotFound();
     $this->postJson('/spyglass/api/notes', ['text' => 'Deployed'])->assertNotFound();
 });
+
+it('rejects a series line keyed like its x key, which would overwrite it', function () {
+    Widget::series('hits', 'Hits', 'hour', [['key' => 'hour', 'label' => 'Hour']], []);
+})->throws(InvalidArgumentException::class, 'Series [hits] has a line keyed [hour], its x key.');

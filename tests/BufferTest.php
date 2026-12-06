@@ -194,6 +194,20 @@ it('stores the other rows of a table when one statement fails', function () {
     $this->spyglassErrors = [];
 });
 
+it('stores the other rows of a batch when one row is rejected', function () {
+    Spyglass::insert('spyglass_test_entries', ['name' => 'first', 'scope' => null]);
+    Spyglass::insert('spyglass_test_entries', ['name' => null, 'scope' => null]);
+    Spyglass::insert('spyglass_test_entries', ['name' => 'last', 'scope' => null]);
+    Spyglass::upsert('spyglass_test_counters', ['bucket' => 'b1', 'name' => 'kept'], increment: ['count' => 1]);
+    Spyglass::upsert('spyglass_test_counters', ['bucket' => 'b1', 'name' => null], increment: ['count' => 1]);
+    Spyglass::flush();
+
+    expect(array_column(entries(), 'name'))->toBe(['first', 'last'])
+        ->and(DB::table('spyglass_test_counters')->pluck('name')->all())->toBe(['kept'])
+        ->and($this->spyglassErrors)->toHaveCount(1);
+    $this->spyglassErrors = [];
+});
+
 it('stops the flush when the storage connection is lost', function () {
     $attempts = 0;
     $lost = true;

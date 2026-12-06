@@ -205,24 +205,24 @@ public function register(): void
 
 The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key: a list or a scalar the application sets replaces the default whole, so `[]` empties a list. A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. Call it from `register()`, in any order with Spyglass's own provider: the defaults are in the config as soon as it returns. A deferred provider is not supported: loaded once Spyglass has booted, its module has no routes or listeners, and Spyglass, when enabled, logs a warning. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
 
-The module's `name()` is its key in URLs and in the API, and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, or `exception` or `log`, the kinds the exceptions and logs modules still use.
+The module's static `name()` is its key in URLs and in the API, its menu label (`Str::headline()` of it), and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, or `exception` or `log`, the kinds the exceptions and logs modules still use.
 
 ### Hooks
 
 | Method | Purpose |
 |---|---|
-| `name(): string` | Key of the module. Required |
+| `static name(): string` | Key of the module. Required |
 | `boot(): void` | Registers event listeners. Called at boot, only while the module is enabled |
 | `routes(): void` | Registers the API routes of its pages (see [Pages](#pages)) |
-| `overview(): array` | `metrics` (a list of `Widget::metric()`) joins the overview's metric row, `group` (a `Widget::group()`) its cards |
-| `status(CarbonInterface $since): ?array` | Its section of `spyglass:status`: `summary`, `count`, `has_more`, `items`, and optionally `next`, the console command that lists the rest. `null` leaves it out |
+| `overview(): array` | `metrics`, a list of one or two `Widget::metric()` with a link to the module's page, joins the overview's metric row. `group`, a `Widget::group()` with a chart or a short table, `width: 'half'` and `more: '{name}'`, joins its cards. Both are optional |
+| `status(CarbonInterface $since): ?array` | Its section of `spyglass:status`, for what needs attention since `$since`: `summary` (a line such as `3 failed deploys`), `count`, `has_more`, `items` (at most 5 flat arrays), and optionally `next`, the console command that lists the rest. In the Markdown output keys ending in `_at` and prose keys such as `summary` and `status` print as text, other strings as code: give datetimes as ISO 8601 UTC strings (`toIso8601ZuluString()`). `null` leaves it out |
 | `prunable(): array` | Tables pruned by `spyglass:prune`: `[table => ['column' => ..., 'retention' => key, 'kind' => ...]]` deletes the rows whose datetime column (in UTC) is older than `retention.{key}` days, only those of `kind` when it is set |
 | `prune(): array` | Cleanup that a retention cannot express, run by `spyglass:prune`. Returns the outcome by table: a count of deleted rows, or a text |
 | `static config(string $key, mixed $default = null)` | Reads an option from the module's entry in `spyglass.modules` |
 
 ### Recording entries
 
-Write entries through the Spyglass buffer, never straight to the database: it stores them in batches at the end of the request, job, command or scheduled task, and whenever more than 1,000 are waiting. A storage failure never reaches the application.
+Write entries through the Spyglass buffer, never straight to the database: it stores them in batches at the end of the request, job, command or scheduled task, and whenever more than 1,000 are waiting. A storage failure never reaches the application. A row the database rejects, such as a value longer than its column on a strict database, is lost and logged, without the other rows of its batch: clip strings to their column.
 
 - `Spyglass::insert(string $table, array $row)` buffers a row and adds the `scope` and `context` columns captured now, unless the row already has a `scope`.
 - `Spyglass::upsert(string $table, array $key, array $values = [], array $increment = [], array $max = [], array $min = [])` buffers an upsert on the unique `$key` columns. Calls with the same key are merged in memory: the last `$values` win, `$increment` is summed, `$max` keeps the greatest and `$min` the smallest. It captures no context: merge `Spyglass::captureContext()` into `$values` when needed.
@@ -234,6 +234,8 @@ Write entries through the Spyglass buffer, never straight to the database: it st
 A module stores its entries in one of two ways:
 
 - **The shared tables.** `spyglass_entries` holds single entries and `spyglass_groups` counts per group, both told apart by `kind`: the module's name, optionally followed by `:` and a suffix (`deploys`, `deploys:failed`), 16 characters at most. Their schema is part of the experimental API: read it in the package migration. `spyglass_entries` requires `kind`, `signature` (40 characters, such as a `sha1()`), `recorded_at` and `message`. `spyglass_groups` is unique on `kind`, `signature`, `source_type` and `source_hash` (both `''` on the total row) and requires `last_seen_at`. Give `prunable()` the `kind`, so pruning leaves the other modules' rows alone.
+
+  In `spyglass_entries`, a custom kind can use `level` (16 characters), `message` (text), `body` (text or JSON, up to 16 MB), `source_type` (16), `source` (text), `source_id` (64), `route` (255), `user_id` (191) and `cause_class` (255) / `cause_message` (text) with meanings of its own. `scope` and `context` are reserved: `Spyglass::insert()` fills them from the Context keys, so a module's own context goes in `body`.
 - **Tables of its own.** Create them with standard Laravel migrations in the package or application, on the Spyglass connection: return `Spyglass::connectionName()` from the migration's `getConnection()`, as the Spyglass migration does.
 
 ### Pages
@@ -251,7 +253,7 @@ public function routes(): void
 }
 ```
 
-Prefer controller actions to closures: `route:cache` cannot serialize two closures declared on the same line.
+Prefer controller actions to closures: `route:cache` cannot serialize two closures declared on the same line. The module itself can be the controller (`[self::class, 'index']`).
 
 ## Coding agents
 
@@ -294,6 +296,7 @@ The same reports are available from the browser, behind the same authorization:
 - With a `database` cache store, occurrences and log entries are throttled per process only, so several processes can store the same one in a minute, and a cache query inside an open transaction could abort it on PostgreSQL. With stancl/tenancy this is often the store in use: see [Storage and cache](#storage-and-cache).
 - A console command stopped by a signal (Ctrl+C, the `SIGTERM` of a Kubernetes pod) loses the entries still in memory. Queue workers and the scheduler are not affected: they finish the current job or task first. To try Spyglass from tinker, run `php artisan tinker --execute="..."` or leave the session with `exit`.
 - With a scope filter, exception counts are approximate (a lower bound), and resolving or reopening an exception applies to every scope.
+- Custom modules have no `?format=agent` report, no range or scope filter and no WebMCP tools of their own.
 - `Bus::batch()` on the `database` queue driver does not fire `JobQueued`, so the `queued` counter undercounts batched jobs there.
 
 ## Development

@@ -185,7 +185,7 @@ class Spyglass
     }
 
     /**
-     * Buffer a row, adding `scope` and `context` captured now unless the row already has them.
+     * Buffer a row, adding `scope` and `context` captured now unless the row already has a `scope`.
      *
      * @param  array<string, mixed>  $row
      */
@@ -487,7 +487,7 @@ class Spyglass
     {
         foreach ($this->groupByColumns($rows) as $group) {
             foreach (array_chunk($group, $this->chunkSize($group[0])) as $chunk) {
-                $this->storeChunk($table, fn () => $db->table($table)->insert($chunk));
+                $this->storeRows($table, $chunk, fn (array $rows) => $db->table($table)->insert($rows));
             }
         }
     }
@@ -540,24 +540,46 @@ class Spyglass
         $rows = array_map(fn (array $entry) => $entry['key'] + $entry['values'] + $entry['increment'] + $entry['max'] + $entry['min'], $group);
 
         foreach (array_chunk($rows, $this->chunkSize($rows[0])) as $chunk) {
-            $this->storeChunk($table, fn () => $db->table($table)->upsert($chunk, array_keys($first['key']), $update));
+            $this->storeRows($table, $chunk, fn (array $rows) => $db->table($table)->upsert($rows, array_keys($first['key']), $update));
         }
     }
 
     /**
-     * One rejected statement, such as a row PostgreSQL refuses, must not drop the other rows of its table.
+     * A rejected row, such as a value too long for its column, fails its whole statement: retried one by one,
+     * it loses only itself.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @param  Closure(list<array<string, mixed>>): mixed  $store
      */
-    protected function storeChunk(string $table, Closure $store): void
+    protected function storeRows(string $table, array $rows, Closure $store): void
+    {
+        if ($this->storeChunk($table, fn () => $store($rows)) || $this->unavailable || count($rows) === 1) {
+            return;
+        }
+
+        foreach ($rows as $row) {
+            $this->storeChunk($table, fn () => $store([$row]));
+        }
+    }
+
+    /**
+     * One failed statement must not stop the others, of this table or another one.
+     */
+    protected function storeChunk(string $table, Closure $store): bool
     {
         if ($this->unavailable) {
-            return;
+            return false;
         }
 
         try {
             $store();
+
+            return true;
         } catch (Throwable $e) {
             $this->unavailable = $this->causedByLostConnection($e) || $this->causedByConcurrencyError($e);
             $this->report("Spyglass failed to store entries in [{$table}]", $e);
+
+            return false;
         }
     }
 
