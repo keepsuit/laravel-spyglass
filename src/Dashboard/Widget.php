@@ -6,6 +6,7 @@ use DateTimeInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Support\Facades\Date;
+use InvalidArgumentException;
 
 /**
  * The few widget shapes the dashboard draws without code of its own for each module.
@@ -137,6 +138,10 @@ final class Widget
         $columns = [self::field($x, $x, 'datetime')];
 
         foreach ($lines as $line) {
+            if ($line['key'] === $x) {
+                throw new InvalidArgumentException("Series [{$key}] has a line keyed [{$x}], its x key.");
+            }
+
             $columns[] = self::field($line['key'], $line['label'], 'number');
         }
 
