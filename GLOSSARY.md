@@ -7,8 +7,12 @@ A monitoring dashboard that lives inside one Laravel application and shows what 
 ### Collection
 
 **Module**:
-One area of the dashboard with its own data, configuration and retention: Schedule, Queue, Exceptions, Logs or Health.
+One area of the dashboard with its own data, configuration and retention. Spyglass ships Schedule, Queue, Exceptions, Logs and Health; an application or a package can add a **Custom module**.
 _Avoid_: Watcher, recorder, feature
+
+**Custom module**:
+A **Module** added by an application or a package rather than shipped with Spyglass.
+_Avoid_: Plugin, extension
 
 **Entry**:
 One thing recorded by a **Module**: an **Occurrence**, a **Log entry**, a **Run**, a **Failed job** or a queue counter.

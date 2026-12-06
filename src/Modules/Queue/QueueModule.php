@@ -2,6 +2,7 @@
 
 namespace Keepsuit\Spyglass\Modules\Queue;
 
+use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Queue\Events\JobAttempted;
@@ -20,8 +21,11 @@ use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Http\Controllers\QueueController;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\JobName;
@@ -461,5 +465,25 @@ class QueueModule extends Module
         if ($scope !== '' && static::config('aggregate_by_scope')) {
             Spyglass::upsert(self::AGGREGATES, [...$key, 'scope' => $scope], increment: $increment, max: ['duration_max' => $duration ?? 0]);
         }
+    }
+
+    public function routes(): void
+    {
+        Route::get('/', [QueueController::class, 'index']);
+        Route::get('failed-jobs/{uuid}', [QueueController::class, 'show'])->name('failed-jobs.show');
+        Route::post('failed-jobs/{uuid}/retry', [QueueController::class, 'retry'])->name('failed-jobs.retry');
+        Route::post('failed-jobs/{uuid}/delete', [QueueController::class, 'delete'])->name('failed-jobs.delete');
+    }
+
+    public function overview(): array
+    {
+        return app(QueueController::class)->overview();
+    }
+
+    public function status(CarbonInterface $since): array
+    {
+        $reports = app(Reports::class);
+
+        return $reports->summary('failed jobs', $reports->failedJobs($since, limit: Reports::LISTED), 'spyglass:jobs --failed');
     }
 }

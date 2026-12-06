@@ -23,8 +23,11 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Http\Controllers\ScheduleController;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\Sources;
@@ -756,5 +759,23 @@ class ScheduleModule extends Module
     protected function stamp(CarbonInterface $time): string
     {
         return $time->copy()->utc()->format('Y-m-d H:i:s.v');
+    }
+
+    public function routes(): void
+    {
+        Route::get('/', [ScheduleController::class, 'index']);
+        Route::get('{task}', [ScheduleController::class, 'show'])->name('show');
+    }
+
+    public function overview(): array
+    {
+        return app(ScheduleController::class)->overview();
+    }
+
+    public function status(CarbonInterface $since): array
+    {
+        $reports = app(Reports::class);
+
+        return $reports->summary('failing tasks', $reports->schedule(failed: true, limit: Reports::LISTED), 'spyglass:schedule --failed');
     }
 }

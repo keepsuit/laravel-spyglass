@@ -185,4 +185,29 @@ class ExceptionsController extends Controller
             'interval' => $group['interval'] === null ? null : Text::interval($group['interval']),
         ];
     }
+
+    /**
+     * The metrics and the group of this module on the overview.
+     *
+     * @return array{metrics: list<array<string, mixed>>, group: array<string, mixed>}
+     */
+    public function overview(): array
+    {
+        $unresolved = $this->queries->groups(['status' => 'unresolved'], perPage: self::COUNTED);
+        $count = count($unresolved->items());
+
+        return [
+            'metrics' => [Widget::metric('unresolved_exceptions', 'Unresolved exceptions', Text::count($count, $unresolved->hasMorePages()), link: 'exceptions?status=unresolved', tone: $count > 0 ? 'error' : 'ok')],
+            'group' => Widget::group('exceptions', 'Exceptions', [
+                self::chart($this->queries->hourly($from = Buckets::start(24, self::HOUR)), $from, 'Recorded in 24h'),
+                Widget::table('unresolved', 'Unresolved', [
+                    Widget::field('class', 'Class'),
+                    Widget::field('message', 'Message'),
+                    Widget::field('count', 'Count', 'number'),
+                    Widget::field('last_seen_at', 'Last seen at', 'datetime'),
+                ], array_map(self::group(...), $this->rows(array_slice($unresolved->items(), 0, self::LISTED))),
+                    link: 'exceptions/{fingerprint}', empty: 'No unresolved exceptions.'),
+            ], more: 'exceptions?status=unresolved', width: 'half'),
+        ];
+    }
 }
