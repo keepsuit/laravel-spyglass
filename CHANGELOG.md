@@ -2,6 +2,23 @@
 
 All notable changes to `laravel-spyglass` will be documented in this file.
 
+## v0.2.0 - 2026-12-06
+
+No migrations to publish.
+
+### Added
+
+- **Custom modules (experimental).** An application or a package can add a module of its own with `Spyglass::module()`: it records entries through the Spyglass buffer, describes its pages with the same widgets as the shipped modules, without a frontend build, and appears in the menu, the overview, `spyglass:status` and `spyglass:prune`. It can store its entries in the shared `spyglass_entries` and `spyglass_groups` tables or in tables of its own. `Module`, `Widget`, `Spyglass::module()` and the shared tables are experimental: they can change in any `0.x` or `1.x` release until a later `1.x` marks them stable. See [Custom modules](https://github.com/keepsuit/laravel-spyglass#custom-modules) (#22, #41, #42, #46).
+
+### Changed
+
+- The overview and `spyglass:status` follow the order of `spyglass.modules` (default: schedule, queue, exceptions, logs) (#41).
+- Every unsafe request to the dashboard API checks the CSRF token, whatever the `middleware` option. With a stack other than `web`, a request without a token to a disabled or unauthorized module now gets 419 instead of 404 or 403, the same order as the `web` group (#42).
+
+### Fixed
+
+- When the database rejects one row of a batch, only that row is lost and logged. Before, the other rows stored in the same statement were lost too (#46).
+
 ## v0.1.1 - 2026-12-04
 
 No migrations to publish.
