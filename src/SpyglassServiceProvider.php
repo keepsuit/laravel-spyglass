@@ -8,12 +8,15 @@ use Illuminate\Console\Events\ScheduledTaskSkipped;
 use Illuminate\Console\Events\ScheduledTaskStarting;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Log\LogManager;
 use Illuminate\Queue\Events\JobAttempted;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\Looping;
 use Illuminate\Queue\Events\WorkerStopping;
 use Illuminate\Queue\Jobs\SyncJob;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
@@ -122,6 +125,13 @@ class SpyglassServiceProvider extends PackageServiceProvider
         $this->registerLifecycle($spyglass);
         $this->registerAuthorization();
         $this->registerRoutes();
+
+        // Without a priority it keeps its place in the group, before a session or a throttle that a route adds.
+        $this->callAfterResolving(HttpKernel::class, function (object $kernel) {
+            if ($kernel instanceof Kernel) {
+                $kernel->addToMiddlewarePriorityAfter(StartSession::class, CheckCsrfToken::class);
+            }
+        });
 
         if (config('spyglass.schedule_prune')) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {

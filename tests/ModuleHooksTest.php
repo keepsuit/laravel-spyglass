@@ -4,6 +4,7 @@ use Illuminate\Container\Container;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Routing\Route;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Facade;
@@ -74,6 +75,21 @@ it('checks the CSRF token of every write before the route middleware, whatever t
 
     // A rejected token does not spend the quota of the route.
     expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419);
+});
+
+it('checks the CSRF token after a session started by the route itself', function () {
+    $app = hooksApplication([]);
+    $app['env'] = 'local';
+
+    expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/session'))->toBe(419);
+});
+
+it('checks the CSRF token before the route throttle when the configured middleware has a priority', function () {
+    $app = hooksApplication([StartSession::class, SubstituteBindings::class]);
+    $app['env'] = 'local';
+
+    expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419)
+        ->and(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419);
 });
 
 it('names after the module only the first GET route at its root, leaving the other unnamed routes without a name', function () {
