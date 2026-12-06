@@ -7,6 +7,8 @@ use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
+use Keepsuit\Spyglass\Http\Controllers\LogsController;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\Sources;
 use Monolog\Logger;
@@ -50,5 +52,11 @@ class LogsModule extends Module
     public static function signature(string $level, string $message): string
     {
         return sha1($level.'|'.$message);
+    }
+
+    public function routes(): void
+    {
+        Route::get('/', [LogsController::class, 'index']);
+        Route::get('{id}', [LogsController::class, 'show'])->whereNumber('id')->name('show');
     }
 }

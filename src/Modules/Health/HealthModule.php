@@ -2,6 +2,8 @@
 
 namespace Keepsuit\Spyglass\Modules\Health;
 
+use Illuminate\Support\Facades\Route;
+use Keepsuit\Spyglass\Http\Controllers\HealthController;
 use Keepsuit\Spyglass\Modules\Module;
 
 /**
@@ -12,5 +14,10 @@ class HealthModule extends Module
     public static function name(): string
     {
         return 'health';
+    }
+
+    public function routes(): void
+    {
+        Route::get('/', [HealthController::class, 'index']);
     }
 }

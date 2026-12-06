@@ -26,6 +26,13 @@ abstract class Module
     public function boot(): void {}
 
     /**
+     * Register the API routes of the module with the `Route` facade, relative to `api/{name}`. Called whether or not
+     * the module is enabled: its routes answer 404 while it is disabled. Named under `spyglass.api.{name}.`, the
+     * route at the module root as `spyglass.api.{name}`; every route checks the CSRF token of unsafe methods.
+     */
+    public function routes(): void {}
+
+    /**
      * Tables pruned by `spyglass:prune`: rows whose datetime column (stored in UTC) is older than
      * `retention.{key}` days of the module config are deleted, only those of `kind` in a shared table.
      *

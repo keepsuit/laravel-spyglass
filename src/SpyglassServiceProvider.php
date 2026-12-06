@@ -29,20 +29,11 @@ use Keepsuit\Spyglass\Commands\RetryCommand;
 use Keepsuit\Spyglass\Commands\ScheduleCommand;
 use Keepsuit\Spyglass\Commands\StatusCommand;
 use Keepsuit\Spyglass\Http\Controllers\DashboardController;
-use Keepsuit\Spyglass\Http\Controllers\ExceptionsController;
-use Keepsuit\Spyglass\Http\Controllers\HealthController;
-use Keepsuit\Spyglass\Http\Controllers\LogsController;
 use Keepsuit\Spyglass\Http\Controllers\OverviewController;
-use Keepsuit\Spyglass\Http\Controllers\QueueController;
-use Keepsuit\Spyglass\Http\Controllers\ScheduleController;
 use Keepsuit\Spyglass\Http\Middleware\AcceptJson;
 use Keepsuit\Spyglass\Http\Middleware\Authorize;
 use Keepsuit\Spyglass\Http\Middleware\EnsureModuleEnabled;
-use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
-use Keepsuit\Spyglass\Modules\Health\HealthModule;
-use Keepsuit\Spyglass\Modules\Logs\LogsModule;
-use Keepsuit\Spyglass\Modules\Queue\QueueModule;
-use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
+use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\Sources;
 use Monolog\Handler\NoopHandler;
 use Monolog\Logger;
@@ -210,40 +201,27 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
                     Route::get('overview', [OverviewController::class, 'index'])->name('overview');
 
-                    Route::middleware(EnsureModuleEnabled::class.':'.ScheduleModule::name())->group(function () {
-                        Route::get('schedule', [ScheduleController::class, 'index'])->name('schedule');
-                        Route::get('schedule/{task}', [ScheduleController::class, 'show'])->name('schedule.show');
-                    });
+                    // Disabled and shipped modules too: routes are registered once, and may be cached, while the
+                    // middleware reads the config at request time.
+                    /** @var list<class-string<Module>> $classes */
+                    $classes = array_unique([...array_keys(config('spyglass.modules', [])), ...array_keys((require __DIR__.'/../config/spyglass.php')['modules'])]);
 
-                    Route::middleware(EnsureModuleEnabled::class.':'.QueueModule::name())->group(function () use ($csrf) {
-                        Route::get('queue', [QueueController::class, 'index'])->name('queue');
-                        Route::get('queue/failed-jobs/{uuid}', [QueueController::class, 'show'])->name('queue.failed-jobs.show');
+                    foreach ($classes as $class) {
+                        $name = $class::name();
 
-                        // Also when `spyglass.middleware` leaves out the `web` group, which normally checks it.
-                        Route::middleware($csrf)->group(function () {
-                            Route::post('queue/failed-jobs/{uuid}/retry', [QueueController::class, 'retry'])->name('queue.failed-jobs.retry');
-                            Route::post('queue/failed-jobs/{uuid}/delete', [QueueController::class, 'delete'])->name('queue.failed-jobs.delete');
-                        });
-                    });
+                        // CSRF also when `spyglass.middleware` leaves out the `web` group, which normally checks it.
+                        Route::prefix($name)
+                            ->name("{$name}.")
+                            ->middleware([EnsureModuleEnabled::class.':'.$name, $csrf])
+                            ->group(fn () => app($class)->routes());
 
-                    Route::middleware(EnsureModuleEnabled::class.':'.ExceptionsModule::name())->group(function () use ($csrf) {
-                        Route::get('exceptions', [ExceptionsController::class, 'index'])->name('exceptions');
-                        Route::get('exceptions/{fingerprint}', [ExceptionsController::class, 'show'])->name('exceptions.show');
+                        // A route without a name of its own takes the group's, trailing dot included.
+                        if (($root = Route::getRoutes()->getByName("spyglass.api.{$name}.")) !== null) {
+                            $root->setAction(['as' => "spyglass.api.{$name}"] + $root->getAction());
+                        }
+                    }
 
-                        Route::middleware($csrf)->group(function () {
-                            Route::post('exceptions/{fingerprint}/resolve', [ExceptionsController::class, 'resolve'])->name('exceptions.resolve');
-                            Route::post('exceptions/{fingerprint}/reopen', [ExceptionsController::class, 'reopen'])->name('exceptions.reopen');
-                        });
-                    });
-
-                    Route::middleware(EnsureModuleEnabled::class.':'.LogsModule::name())->group(function () {
-                        Route::get('logs', [LogsController::class, 'index'])->name('logs');
-                        Route::get('logs/{id}', [LogsController::class, 'show'])->whereNumber('id')->name('logs.show');
-                    });
-
-                    Route::middleware(EnsureModuleEnabled::class.':'.HealthModule::name())->group(function () {
-                        Route::get('health', [HealthController::class, 'index'])->name('health');
-                    });
+                    Route::getRoutes()->refreshNameLookups();
                 });
 
                 // Client-side routes. Unknown API paths stay JSON 404s.

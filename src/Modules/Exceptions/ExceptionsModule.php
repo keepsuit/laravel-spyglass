@@ -10,7 +10,9 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Http\Controllers\ExceptionsController;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\Sources;
@@ -336,5 +338,13 @@ class ExceptionsModule extends Module
         } while (count($fingerprints) === 900);
 
         return [self::GROUPS.' (exception, resolved)' => $deleted];
+    }
+
+    public function routes(): void
+    {
+        Route::get('/', [ExceptionsController::class, 'index']);
+        Route::get('{fingerprint}', [ExceptionsController::class, 'show'])->name('show');
+        Route::post('{fingerprint}/resolve', [ExceptionsController::class, 'resolve'])->name('resolve');
+        Route::post('{fingerprint}/reopen', [ExceptionsController::class, 'reopen'])->name('reopen');
     }
 }
