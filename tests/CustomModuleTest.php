@@ -19,7 +19,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    NamedModule::$name = 'named';
+    NamedModule::$name = null;
 });
 
 it('enables a registered module with its defaults, after the modules already in the config', function () {
@@ -65,7 +65,7 @@ it('registers the same config again from a cached config', function () {
 it('rejects a module whose name cannot be its kind or is taken', function (string $name) {
     NamedModule::$name = $name;
 
-    Spyglass::module(NamedModule::class);
+    $this->bootApplication([]);
 })->with([
     'over 16 characters' => 'seventeen-chars-x',
     'with the kind suffix separator' => 'notes:events',
@@ -87,10 +87,12 @@ it('rejects a module whose name cannot be its kind or is taken', function (strin
 it('accepts a name of lowercase letters, digits, dashes and underscores, up to 16 characters', function (string $name) {
     NamedModule::$name = $name;
 
-    Spyglass::module(NamedModule::class);
-
-    expect(config('spyglass.modules.'.NamedModule::class))->toBe(['enabled' => true]);
+    expect($this->bootApplication([])['config']->get('spyglass.modules.'.NamedModule::class))->toBe(['enabled' => true]);
 })->with(['sixteen-chars-xx', 'http_failures', 'audit2']);
+
+it('refuses a module registered once Spyglass has booted, as its routes and listeners are already registered', function () {
+    Spyglass::module(NamedModule::class);
+})->throws(LogicException::class, 'register()');
 
 function storeNote(string $message, string $recordedAt, string $kind = 'notes'): void
 {

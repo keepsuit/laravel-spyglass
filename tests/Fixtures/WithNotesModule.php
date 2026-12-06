@@ -9,7 +9,7 @@ trait WithNotesModule
      */
     protected function getPackageProviders($app): array
     {
-        return [NotesServiceProvider::class, ...parent::getPackageProviders($app)];
+        return [NotesServiceProvider::class, NamedModuleServiceProvider::class, ...parent::getPackageProviders($app)];
     }
 
     protected function defineDatabaseMigrations(): void

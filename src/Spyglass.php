@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\Text;
+use LogicException;
 use RuntimeException;
 use Throwable;
 
@@ -33,6 +34,9 @@ class Spyglass
     protected array $upserts = [];
 
     protected int $buffered = 0;
+
+    /** Container key of the modules registered with `module()` before Spyglass boots, false after. */
+    protected const string PENDING_MODULES = 'spyglass.pending_modules';
 
     protected bool $ignoring = false;
 
@@ -305,9 +309,9 @@ class Spyglass
     }
 
     /**
-     * Add a custom module, from the `register()` of a service provider. The defaults go under its entry in
-     * `spyglass.modules`, where the application's own options win, `enabled` included. A module the application does
-     * not configure comes after the others.
+     * Add a custom module, from the `register()` of a service provider: it is applied when Spyglass boots, and
+     * refused after. The defaults go under its entry in `spyglass.modules`, where the application's own options win,
+     * `enabled` included. A module the application does not configure comes after the others.
      *
      * @experimental
      *
@@ -315,6 +319,7 @@ class Spyglass
      * @param  array<string, mixed>  $defaults
      *
      * @throws InvalidArgumentException when its name is not a valid kind, is reserved or is taken by another module
+     * @throws LogicException when Spyglass has already booted
      */
     public static function module(string $class, array $defaults = []): void
     {
@@ -337,8 +342,32 @@ class Spyglass
             config()->set($key, static::mergeOptions(['enabled' => true, ...$defaults], config($key, [])));
         };
 
-        // Until Spyglass registers, its config is not merged in yet: the package config would replace the entry.
-        app()->isBooted() ? $register() : app()->booting($register);
+        $pending = app()->bound(self::PENDING_MODULES) ? app(self::PENDING_MODULES) : [];
+
+        if (! is_array($pending)) {
+            throw new LogicException("Spyglass module [{$class}] was registered after Spyglass booted, too late for its routes and listeners: call Spyglass::module() from the register() method of a service provider.");
+        }
+
+        // Applied when Spyglass boots: until Spyglass registers, an entry already written in `spyglass.modules`
+        // would replace the package's whole list of modules when its config is merged.
+        app()->instance(self::PENDING_MODULES, [...$pending, $register]);
+    }
+
+    /**
+     * Write the modules registered with `module()` into the config. Called once, when Spyglass boots.
+     *
+     * @internal
+     */
+    public static function registerPendingModules(): void
+    {
+        $pending = app()->bound(self::PENDING_MODULES) ? app(self::PENDING_MODULES) : [];
+        app()->instance(self::PENDING_MODULES, false);
+
+        foreach (is_array($pending) ? $pending : [] as $register) {
+            if ($register instanceof Closure) {
+                $register();
+            }
+        }
     }
 
     /**

@@ -6,10 +6,11 @@ use Keepsuit\Spyglass\Modules\Module;
 
 class NamedModule extends Module
 {
-    public static string $name = 'named';
+    /** Registered by `NamedModuleServiceProvider` when set. */
+    public static ?string $name = null;
 
     public static function name(): string
     {
-        return static::$name;
+        return static::$name ?? 'named';
     }
 }
