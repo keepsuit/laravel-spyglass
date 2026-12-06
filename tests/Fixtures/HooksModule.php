@@ -19,6 +19,7 @@ class HooksModule extends Module
         // A named route first: the root route must not be found through the names of the others.
         Route::post('ping', fn () => ['pong' => true])->name('ping');
         Route::get('/', fn () => Widget::page('Hooks', []));
+        Route::get('details', fn () => Widget::page('Hook details', []));
     }
 
     public function overview(): array

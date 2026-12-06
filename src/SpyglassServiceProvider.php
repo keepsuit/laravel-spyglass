@@ -202,28 +202,43 @@ class SpyglassServiceProvider extends PackageServiceProvider
                     Route::get('overview', [OverviewController::class, 'index'])->name('overview');
 
                     // Disabled and shipped modules too: routes are registered once, and may be cached, while the
-                    // middleware reads the config at request time.
-                    /** @var list<class-string<Module>> $classes */
-                    $classes = array_unique([...array_keys(config('spyglass.modules', [])), ...array_keys((require __DIR__.'/../config/spyglass.php')['modules'])]);
+                    // middleware reads the config at request time. Not a disabled module left uninstalled, though.
+                    /** @var array<int, class-string<Module>> $classes */
+                    $classes = array_filter(
+                        array_unique([...array_keys(config('spyglass.modules', [])), ...array_keys((require __DIR__.'/../config/spyglass.php')['modules'])]),
+                        fn (int|string $class) => is_string($class) && class_exists($class),
+                    );
 
                     foreach ($classes as $class) {
                         $name = $class::name();
+                        $group = "spyglass.api.{$name}.";
 
-                        // CSRF also when `spyglass.middleware` leaves out the `web` group, which normally checks it.
                         Route::prefix($name)
                             ->name("{$name}.")
-                            ->middleware([EnsureModuleEnabled::class.':'.$name, $csrf])
+                            ->middleware(EnsureModuleEnabled::class.':'.$name)
                             ->group(fn () => app($class)->routes());
-                    }
 
-                    // A route without a name of its own takes its group's, trailing dot included. By the final name:
-                    // the lookup by name still holds the group's for every route, as it was when each was added.
-                    foreach (Route::getRoutes()->getRoutes() as $route) {
-                        if (preg_match('/^(spyglass\.api\.[^.]+)\.$/', (string) $route->getName(), $match)) {
-                            $route->setAction(['as' => $match[1]] + $route->getAction());
+                        foreach (Route::getRoutes()->getRoutes() as $route) {
+                            if (! str_starts_with((string) $route->getName(), $group)) {
+                                continue;
+                            }
+
+                            // Also when `spyglass.middleware` leaves out the `web` group, which normally checks it. Not
+                            // on reads: it needs a session, which that configuration may not start.
+                            if (array_diff($route->methods(), ['GET', 'HEAD', 'OPTIONS']) !== []) {
+                                $route->middleware($csrf);
+                            }
+
+                            // A route without a name of its own takes the group's, trailing dot included.
+                            if ($route->getName() === $group) {
+                                $action = $route->getAction();
+                                unset($action['as']);
+                                $route->setAction($route->uri() === $route->getPrefix() ? ['as' => "spyglass.api.{$name}"] + $action : $action);
+                            }
                         }
                     }
 
+                    // Names were indexed as each route was added, before the renames above.
                     Route::getRoutes()->refreshNameLookups();
                 });
 
