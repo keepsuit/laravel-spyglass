@@ -120,7 +120,7 @@ function storeNote(string $message, string $recordedAt, string $kind = 'notes'):
 
 arch('the notes module uses the public API only')
     ->expect([NotesModule::class, NotesServiceProvider::class])
-    ->toOnlyUse(['Carbon', 'Illuminate', Module::class, Widget::class, Spyglass::class, NotesModule::class]);
+    ->toOnlyUse(['Carbon', 'Illuminate\Database', 'Illuminate\Foundation\Http\Middleware', 'Illuminate\Http\Request', 'Illuminate\Support', Module::class, Widget::class, Spyglass::class, NotesModule::class]);
 
 it('records its entries through the buffer, from an action that checks the CSRF token', function () {
     // CSRF is not verified while running unit tests.
