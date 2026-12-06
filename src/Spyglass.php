@@ -314,16 +314,17 @@ class Spyglass
      * @param  class-string<Module>  $class
      * @param  array<string, mixed>  $defaults
      *
-     * @throws InvalidArgumentException when its name is over 16 characters, reserved or taken by another module
+     * @throws InvalidArgumentException when its name is not a valid kind, is reserved or is taken by another module
      */
     public static function module(string $class, array $defaults = []): void
     {
         $register = function () use ($class, $defaults) {
             $name = $class::name();
 
-            // The name is the kind of the module's entries in the shared tables: a 16-character column.
-            if (strlen($name) > 16 || in_array($name, ['exception', 'log'], true)) {
-                throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: the name must be at most 16 characters and neither [exception] nor [log].");
+            // The name is a URL segment and the kind of the module's entries in a 16-character column, where `:` starts
+            // a suffix. The reserved names are the shipped kinds and the API routes outside the modules.
+            if (! preg_match('/^[a-z][a-z0-9_-]{0,15}$/', $name) || in_array($name, ['exception', 'log', 'overview', 'modules'], true)) {
+                throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than exception, log, overview and modules.");
             }
 
             foreach (static::allModuleClasses() as $other) {

@@ -57,20 +57,29 @@ it('rejects a module whose name cannot be its kind or is taken', function (strin
     Spyglass::module(NamedModule::class);
 })->with([
     'over 16 characters' => 'seventeen-chars-x',
+    'with the kind suffix separator' => 'notes:events',
+    'with a slash' => 'notes/events',
+    'with a comma' => 'notes,events',
+    'with capitals' => 'Notes',
+    'outside ASCII' => 'téléchargements',
+    'starting with a digit' => '2fa',
+    'empty' => '',
     'reserved for exceptions' => 'exception',
     'reserved for logs' => 'log',
+    'reserved for the overview' => 'overview',
+    'reserved for the module list' => 'modules',
     'taken by a registered module' => 'notes',
     'taken by a configured module' => 'test',
     'taken by a package module left out of the config' => 'health',
 ])->throws(InvalidArgumentException::class);
 
-it('accepts a name of 16 characters', function () {
-    NamedModule::$name = 'sixteen-chars-xx';
+it('accepts a name of lowercase letters, digits, dashes and underscores, up to 16 characters', function (string $name) {
+    NamedModule::$name = $name;
 
     Spyglass::module(NamedModule::class);
 
     expect(config('spyglass.modules.'.NamedModule::class))->toBe(['enabled' => true]);
-});
+})->with(['sixteen-chars-xx', 'http_failures', 'audit2']);
 
 function storeNote(string $message, string $recordedAt, string $kind = 'notes'): void
 {
