@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ScheduleController;
 use Keepsuit\Spyglass\Modules\Module;
@@ -769,5 +770,12 @@ class ScheduleModule extends Module
     public function overview(): array
     {
         return app(ScheduleController::class)->overview();
+    }
+
+    public function status(CarbonInterface $since): array
+    {
+        $reports = app(Reports::class);
+
+        return $reports->summary('failing tasks', $reports->schedule(failed: true, limit: Reports::LISTED), 'spyglass:schedule --failed');
     }
 }

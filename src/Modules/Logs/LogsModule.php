@@ -2,12 +2,14 @@
 
 namespace Keepsuit\Spyglass\Modules\Logs;
 
+use Carbon\CarbonInterface;
 use Illuminate\Console\Events\ScheduledTaskStarting;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Http\Controllers\LogsController;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\Sources;
@@ -63,5 +65,12 @@ class LogsModule extends Module
     public function overview(): array
     {
         return app(LogsController::class)->overview();
+    }
+
+    public function status(CarbonInterface $since): array
+    {
+        $reports = app(Reports::class);
+
+        return $reports->summary('warning+ log entries', $reports->logs($since, limit: Reports::MAX_LIMIT), 'spyglass:logs');
     }
 }

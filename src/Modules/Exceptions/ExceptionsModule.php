@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Modules\Exceptions;
 
 use BadMethodCallException;
+use Carbon\CarbonInterface;
 use Error;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\Query\Builder;
@@ -11,6 +12,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Route;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ExceptionsController;
 use Keepsuit\Spyglass\Modules\Module;
@@ -351,5 +353,12 @@ class ExceptionsModule extends Module
     public function overview(): array
     {
         return app(ExceptionsController::class)->overview();
+    }
+
+    public function status(CarbonInterface $since): array
+    {
+        $reports = app(Reports::class);
+
+        return $reports->summary('unresolved exceptions', $reports->exceptions($since, unresolved: true, limit: Reports::MAX_LIMIT), 'spyglass:exceptions --unresolved');
     }
 }

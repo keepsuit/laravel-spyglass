@@ -2,6 +2,8 @@
 
 namespace Keepsuit\Spyglass\Modules;
 
+use Carbon\CarbonInterface;
+
 /**
  * @internal
  */
@@ -41,6 +43,17 @@ abstract class Module
     public function overview(): array
     {
         return [];
+    }
+
+    /**
+     * What needs attention in the module since `$since`, for `spyglass:status`: `summary`, `count`, `has_more`
+     * and the first `items`, plus the console command that lists the rest as `next`. Null to stay out of it.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function status(CarbonInterface $since): ?array
+    {
+        return null;
     }
 
     /**

@@ -7,7 +7,6 @@ use DateTimeInterface;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
-use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\Logs\LogQueries;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
@@ -39,7 +38,7 @@ class Reports
     protected const int THROW_SITE_FRAMES = 5;
 
     /** Items listed per module by `status()`. */
-    protected const int LISTED = 5;
+    public const int LISTED = 5;
 
     /** Runs searched for the last failed one of a task. */
     protected const int RUNS = 100;
@@ -80,30 +79,10 @@ class Reports
     {
         $report = ['since' => $this->datetime($since), 'modules' => []];
 
-        if ($this->spyglass->enabled('exceptions')) {
-            $report['modules']['exceptions'] = $this->summary('unresolved exceptions', $this->exceptions($since, unresolved: true, limit: self::MAX_LIMIT), 'spyglass:exceptions --unresolved');
-        }
-
-        if ($this->spyglass->enabled('queue')) {
-            $report['modules']['queue'] = $this->summary('failed jobs', $this->failedJobs($since, limit: self::LISTED), 'spyglass:jobs --failed');
-        }
-
-        if ($this->spyglass->enabled('schedule')) {
-            $report['modules']['schedule'] = $this->summary('failing tasks', $this->schedule(failed: true, limit: self::LISTED), 'spyglass:schedule --failed');
-        }
-
-        if ($this->spyglass->enabled('logs')) {
-            $report['modules']['logs'] = $this->summary('warning+ log entries', $this->logs($since, limit: self::MAX_LIMIT), 'spyglass:logs');
-        }
-
-        if ($this->spyglass->enabled('health')) {
-            $checks = array_values(array_filter(app(HealthQueries::class)->checks(), fn (array $check) => in_array($check['status'], ['warning', 'error'], true)));
-            $report['modules']['health'] = [
-                'summary' => count($checks).' failing checks',
-                'count' => count($checks),
-                'has_more' => false,
-                'items' => array_map(fn (array $check) => array_intersect_key($check, array_flip(['key', 'label', 'status', 'value', 'message'])), $checks),
-            ];
+        foreach ($this->spyglass->modules() as $name => $module) {
+            if (($status = $module->status($since)) !== null) {
+                $report['modules'][$name] = $status;
+            }
         }
 
         return $report;
@@ -323,7 +302,7 @@ class Reports
      * @param  array<string, mixed>  $list
      * @return array<string, mixed>
      */
-    protected function summary(string $label, array $list, string $command): array
+    public function summary(string $label, array $list, string $command): array
     {
         $count = $list['total'] ?? count($list['items']);
         $more = ! isset($list['total']) && $list['has_more'];

@@ -38,3 +38,9 @@ it('adds the metrics and the group of each enabled module to the overview', func
 
     expect($this->getJson('/spyglass/api/overview')->json('widgets'))->toBe([]);
 });
+
+it('keys the status of each enabled module by its name, leaving out those without one', function () {
+    $status = $this->getJson('/spyglass/api/overview?format=agent')->assertOk()->json('modules');
+
+    expect($status)->toBe(['hooks' => ['summary' => '3 hooks', 'count' => 3, 'has_more' => false, 'items' => []]]);
+});
