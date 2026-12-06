@@ -2,6 +2,18 @@
 
 All notable changes to `laravel-spyglass` will be documented in this file.
 
+## v0.2.1 - 2026-12-06
+
+No migrations to publish.
+
+### Fixed
+
+- `spyglass:prune` keeps pruning the other modules when one of them fails, such as on a missing table. The failure is logged and shown next to the module's name, and the command returns a failure exit code instead of throwing: a schedule `onFailure` hook now fires there (#47).
+
+### Documentation
+
+- Custom modules: registering only when Spyglass is installed, with `suggest` and `conflict`; datetimes in the shared tables (UTC with milliseconds); testing a module (#47).
+
 ## v0.2.0 - 2026-12-06
 
 No migrations to publish.
