@@ -10,6 +10,7 @@ use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Logs\LogQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Buckets;
+use Keepsuit\Spyglass\Support\Text;
 
 /**
  * @internal
@@ -118,5 +119,27 @@ class LogsController extends Controller
             ], $entry),
             $this->sources($this->queries->sources((string) $entry['level'], (string) $entry['message'])),
         ]);
+    }
+
+    /**
+     * The metrics and the group of this module on the overview.
+     *
+     * @return array{metrics: list<array<string, mixed>>, group: array<string, mixed>}
+     */
+    public function overview(): array
+    {
+        $entries = $this->queries->entries(['from' => now()->subDay()], perPage: self::COUNTED);
+
+        return [
+            'metrics' => [Widget::metric('log_entries', 'Log entries in 24h', Text::count(count($entries->items()), $entries->hasMorePages()), link: 'logs')],
+            'group' => Widget::group('logs', 'Logs', [
+                self::chart($this->queries->hourly($from = Buckets::start(24, self::HOUR)), $from, 'Recorded in 24h'),
+                Widget::table('latest_logs', 'Latest entries', [
+                    Widget::field('level', 'Level', 'status', self::TONES),
+                    Widget::field('message', 'Message'),
+                    Widget::field('logged_at', 'Logged at', 'datetime'),
+                ], $this->rows(array_slice($entries->items(), 0, self::LISTED)), link: 'logs/{id}', empty: 'No log entries in the last 24 hours.'),
+            ], more: 'logs', width: 'half'),
+        ];
     }
 }

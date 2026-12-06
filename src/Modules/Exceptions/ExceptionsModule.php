@@ -347,4 +347,9 @@ class ExceptionsModule extends Module
         Route::post('{fingerprint}/resolve', [ExceptionsController::class, 'resolve'])->name('resolve');
         Route::post('{fingerprint}/reopen', [ExceptionsController::class, 'reopen'])->name('reopen');
     }
+
+    public function overview(): array
+    {
+        return app(ExceptionsController::class)->overview();
+    }
 }

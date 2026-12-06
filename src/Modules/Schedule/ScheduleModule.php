@@ -765,4 +765,9 @@ class ScheduleModule extends Module
         Route::get('/', [ScheduleController::class, 'index']);
         Route::get('{task}', [ScheduleController::class, 'show'])->name('show');
     }
+
+    public function overview(): array
+    {
+        return app(ScheduleController::class)->overview();
+    }
 }

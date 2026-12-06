@@ -472,4 +472,9 @@ class QueueModule extends Module
         Route::post('failed-jobs/{uuid}/retry', [QueueController::class, 'retry'])->name('failed-jobs.retry');
         Route::post('failed-jobs/{uuid}/delete', [QueueController::class, 'delete'])->name('failed-jobs.delete');
     }
+
+    public function overview(): array
+    {
+        return app(QueueController::class)->overview();
+    }
 }

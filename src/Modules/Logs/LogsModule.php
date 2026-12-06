@@ -59,4 +59,9 @@ class LogsModule extends Module
         Route::get('/', [LogsController::class, 'index']);
         Route::get('{id}', [LogsController::class, 'show'])->whereNumber('id')->name('show');
     }
+
+    public function overview(): array
+    {
+        return app(LogsController::class)->overview();
+    }
 }

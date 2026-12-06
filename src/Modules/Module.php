@@ -33,6 +33,17 @@ abstract class Module
     public function routes(): void {}
 
     /**
+     * What needs attention in the module, on the overview: its metrics join the metric row, its group the cards,
+     * in the order of `spyglass.modules`.
+     *
+     * @return array{metrics?: list<array<string, mixed>>, group?: array<string, mixed>}
+     */
+    public function overview(): array
+    {
+        return [];
+    }
+
+    /**
      * Tables pruned by `spyglass:prune`: rows whose datetime column (stored in UTC) is older than
      * `retention.{key}` days of the module config are deleted, only those of `kind` in a shared table.
      *

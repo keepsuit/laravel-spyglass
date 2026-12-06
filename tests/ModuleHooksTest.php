@@ -28,3 +28,13 @@ it('answers 404 on the routes of a disabled module', function () {
     $this->getJson('/spyglass/api/hooks')->assertNotFound();
     $this->postJson('/spyglass/api/hooks/ping')->assertNotFound();
 });
+
+it('adds the metrics and the group of each enabled module to the overview', function () {
+    $widgets = $this->getJson('/spyglass/api/overview')->assertOk()->json('widgets');
+
+    expect(array_column($widgets, 'key'))->toBe(['hooks_count', 'hooks']);
+
+    config(['spyglass.modules.'.HooksModule::class.'.enabled' => false]);
+
+    expect($this->getJson('/spyglass/api/overview')->json('widgets'))->toBe([]);
+});

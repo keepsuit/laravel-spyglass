@@ -129,4 +129,33 @@ class ScheduleController extends Controller
     {
         return $schedule['expression'].($schedule['repeat_seconds'] ? " every {$schedule['repeat_seconds']}s" : '');
     }
+
+    /**
+     * The metrics and the group of this module on the overview.
+     *
+     * @return array{metrics: list<array<string, mixed>>, group: array<string, mixed>}
+     */
+    public function overview(): array
+    {
+        $tasks = $this->queries->tasks()
+            ->reject(fn (array $task) => $task['removed'])
+            ->map(fn (array $task) => [...self::flatten($task), 'attention' => ScheduleQueries::failing($task)]);
+        $attention = $tasks->where('attention', true)->count();
+
+        return [
+            'metrics' => [Widget::metric('tasks_attention', 'Tasks needing attention', $attention, link: 'schedule', tone: $attention === 0 ? 'ok' : 'warning')],
+            // Those needing attention first, then the latest run.
+            'group' => Widget::group('schedule', 'Schedule', [
+                Widget::table('tasks', 'Tasks', [
+                    Widget::field('name', 'Task', 'label'),
+                    Widget::field('last_status', 'Last run', 'status', self::TONES),
+                    Widget::field('recent', 'Recent runs', 'runs', self::TONES),
+                    Widget::field('last_started_at', 'Last started at', 'datetime'),
+                    Widget::field('last_duration_ms', 'Duration', 'duration'),
+                    Widget::field('next_run', 'Next run', 'datetime'),
+                    Widget::field('missed', 'Missed', 'boolean'),
+                ], $tasks->sort(fn (array $a, array $b) => [$b['attention'], $b['last_started_at'] ?? ''] <=> [$a['attention'], $a['last_started_at'] ?? ''])->take(self::LISTED)->values(), link: 'schedule/{key}', empty: 'No scheduled tasks yet.'),
+            ], more: 'schedule'),
+        ];
+    }
 }

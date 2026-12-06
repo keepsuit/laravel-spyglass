@@ -26,6 +26,12 @@ abstract class Controller
 
     protected const int HOUR = 3600;
 
+    /** Rows listed on the overview. */
+    protected const int LISTED = 5;
+
+    /** Counted on the first page of the overview: the count reads `100+` past it. */
+    protected const int COUNTED = 100;
+
     public function __construct(protected Spyglass $spyglass) {}
 
     /**

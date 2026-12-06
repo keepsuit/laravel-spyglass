@@ -207,4 +207,32 @@ class QueueController extends Controller
 
         return response()->json(['outcome' => $outcome->value, 'message' => $outcome->message()], $status);
     }
+
+    /**
+     * The metrics and the group of this module on the overview.
+     *
+     * @return array{metrics: list<array<string, mixed>>, group: array<string, mixed>}
+     */
+    public function overview(): array
+    {
+        $from = Buckets::start(24, 300);
+        $totals = $this->queries->totals($from, now(), [])->first() ?? [];
+        $failed = $this->queries->failedJobs(perPage: self::LISTED);
+
+        return [
+            'metrics' => [
+                Widget::metric('failed_jobs_total', 'Failed jobs', $failed->total(), link: 'queue', tone: $failed->total() > 0 ? 'error' : 'ok'),
+                Widget::metric('processed_jobs', 'Jobs processed in 24h', $totals['processed'] ?? 0, link: 'queue'),
+            ],
+            'group' => Widget::group('queue', 'Queue', [
+                self::chart($this->queries->series($from, now()), $from, 300, ['processed', 'failed'], label: 'Throughput in 24h'),
+                Widget::table('failed_jobs', 'Latest failed jobs', [
+                    Widget::field('job', 'Job', 'link'),
+                    Widget::field('queue', 'Queue'),
+                    Widget::field('exception_class', 'Exception'),
+                    Widget::field('failed_at', 'Failed at', 'datetime'),
+                ], array_map(fn (array $row) => [...$row, 'job' => $this->jobLink($row['job'])], $this->rows($failed->items())), link: 'queue/failed-jobs/{uuid}', empty: 'No failed jobs.'),
+            ], more: 'queue'),
+        ];
+    }
 }
