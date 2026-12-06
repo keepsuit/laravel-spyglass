@@ -30,8 +30,8 @@ abstract class Module
     /**
      * Register the API routes of the module with the `Route` facade, relative to `api/{name}`. Called whether or not
      * the module is enabled: its routes answer 404 while it is disabled. Names go under `spyglass.api.{name}.`; the
-     * route at the module root, left unnamed, is `spyglass.api.{name}`, and other unnamed routes stay unnamed. Routes
-     * with unsafe methods check the CSRF token.
+     * first unnamed GET route at the module root is named `spyglass.api.{name}`, other unnamed routes stay unnamed.
+     * Requests with unsafe methods check the CSRF token.
      */
     public function routes(): void {}
 

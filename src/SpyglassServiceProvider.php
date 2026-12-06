@@ -8,7 +8,6 @@ use Illuminate\Console\Events\ScheduledTaskSkipped;
 use Illuminate\Console\Events\ScheduledTaskStarting;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\Access\Gate;
-use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Log\LogManager;
 use Illuminate\Queue\Events\JobAttempted;
 use Illuminate\Queue\Events\JobProcessing;
@@ -32,6 +31,7 @@ use Keepsuit\Spyglass\Http\Controllers\DashboardController;
 use Keepsuit\Spyglass\Http\Controllers\OverviewController;
 use Keepsuit\Spyglass\Http\Middleware\AcceptJson;
 use Keepsuit\Spyglass\Http\Middleware\Authorize;
+use Keepsuit\Spyglass\Http\Middleware\CheckCsrfToken;
 use Keepsuit\Spyglass\Http\Middleware\EnsureModuleEnabled;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\Sources;
@@ -189,10 +189,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
                 Route::get('/', [DashboardController::class, 'index'])->name('index');
                 Route::get('assets/{file}', [DashboardController::class, 'asset'])->name('asset');
 
-                // The class the `web` group uses, so the check runs once: Laravel 13 renamed it.
-                $csrf = class_exists(PreventRequestForgery::class) ? PreventRequestForgery::class : 'Illuminate\Foundation\Http\Middleware\ValidateCsrfToken';
-
-                Route::prefix('api')->middleware(AcceptJson::class)->name('api.')->group(function () use ($csrf) {
+                Route::prefix('api')->middleware(AcceptJson::class)->name('api.')->group(function () {
                     // The overview leads the list: the dashboard opens on its first entry.
                     Route::get('/', fn (Spyglass $spyglass) => ['modules' => [
                         ['key' => 'overview', 'label' => 'Overview'],
@@ -212,28 +209,24 @@ class SpyglassServiceProvider extends PackageServiceProvider
                     foreach ($classes as $class) {
                         $name = $class::name();
                         $group = "spyglass.api.{$name}.";
+                        $root = trim(Route::getLastGroupPrefix(), '/')."/{$name}";
 
                         Route::prefix($name)
                             ->name("{$name}.")
-                            ->middleware(EnsureModuleEnabled::class.':'.$name)
+                            ->middleware([EnsureModuleEnabled::class.':'.$name, CheckCsrfToken::class])
                             ->group(fn () => app($class)->routes());
 
+                        // A route without a name of its own takes the group's, trailing dot included: only the first
+                        // read at the module root keeps one, so no two routes share it.
+                        $named = false;
+
                         foreach (Route::getRoutes()->getRoutes() as $route) {
-                            if (! str_starts_with((string) $route->getName(), $group)) {
-                                continue;
-                            }
-
-                            // Also when `spyglass.middleware` leaves out the `web` group, which normally checks it. Not
-                            // on reads: it needs a session, which that configuration may not start.
-                            if (array_diff($route->methods(), ['GET', 'HEAD', 'OPTIONS']) !== []) {
-                                $route->middleware($csrf);
-                            }
-
-                            // A route without a name of its own takes the group's, trailing dot included.
                             if ($route->getName() === $group) {
                                 $action = $route->getAction();
                                 unset($action['as']);
-                                $route->setAction($route->uri() === $route->getPrefix() ? ['as' => "spyglass.api.{$name}"] + $action : $action);
+                                $isRoot = ! $named && $route->uri() === $root && in_array('GET', $route->methods(), true);
+                                $route->setAction($isRoot ? ['as' => "spyglass.api.{$name}"] + $action : $action);
+                                $named = $named || $isRoot;
                             }
                         }
                     }

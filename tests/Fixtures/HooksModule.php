@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Tests\Fixtures;
 
 use Carbon\CarbonInterface;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Module;
@@ -18,8 +19,15 @@ class HooksModule extends Module
     {
         // A named route first: the root route must not be found through the names of the others.
         Route::post('ping', fn () => ['pong' => true])->name('ping');
-        Route::get('/', fn () => Widget::page('Hooks', []));
+        Route::prefix('/')->group(fn () => Route::get('/', fn () => Widget::page('Hooks', [])));
+        Route::post('/', fn () => ['posted' => true]);
         Route::get('details', fn () => Widget::page('Hook details', []));
+        Route::prefix('nested')->group(fn () => Route::get('/', fn () => Widget::page('Nested', [])));
+        Route::match(['GET', 'POST'], 'both', fn () => ['both' => true]);
+        Route::any('anything', fn () => ['any' => true]);
+        Route::post('limited', fn () => ['limited' => true])->middleware(ThrottleRequests::class.':1,1');
+        // Memoizes the middleware of the route before Spyglass adds its own.
+        Route::post('memoized', fn () => ['memoized' => true])->gatherMiddleware();
     }
 
     public function overview(): array

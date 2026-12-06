@@ -1,9 +1,14 @@
 <?php
 
-use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Container\Container;
+use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Foundation\Application;
+use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
+use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Gate;
-use Keepsuit\Spyglass\Modules\Health\HealthModule;
+use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Tests\Fixtures\HooksModule;
 use Keepsuit\Spyglass\Tests\Fixtures\WithHooksModule;
 
@@ -13,30 +18,76 @@ beforeEach(function () {
     Gate::define('viewSpyglass', fn ($user = null) => true);
 });
 
-it('serves the routes of a module under its name, CSRF on unsafe methods only', function () {
-    $csrf = class_exists(PreventRequestForgery::class) ? PreventRequestForgery::class : 'Illuminate\Foundation\Http\Middleware\ValidateCsrfToken';
-    $routes = collect(app('router')->getRoutes()->getRoutes())->filter(fn (Route $route) => str_starts_with((string) $route->getName(), 'spyglass.api.'));
+/**
+ * The status of a request to an application booted with this `spyglass.middleware` and every module enabled.
+ */
+function hooksStatus(Application $app, string $method, string $uri): int
+{
+    $app[Spyglass::class]->auth(fn () => true);
+    // Request code reads the global container.
+    $previous = Container::getInstance();
+    Container::setInstance($app);
+    Facade::setFacadeApplication($app);
+    Facade::clearResolvedInstances();
 
-    foreach ($routes as $route) {
-        expect(in_array($csrf, $route->gatherMiddleware(), true))->toBe($route->methods() !== ['GET', 'HEAD'], (string) $route->getName());
+    try {
+        return $app[Kernel::class]->handle(Request::create($uri, $method))->getStatusCode();
+    } finally {
+        Container::setInstance($previous);
+        Facade::setFacadeApplication($previous);
+        Facade::clearResolvedInstances();
     }
+}
 
-    expect($routes->map(fn (Route $route) => $route->getName())->all())->toContain('spyglass.api.hooks.ping', 'spyglass.api.health');
+/**
+ * @param  list<string>  $middleware
+ */
+function hooksApplication(array $middleware): Application
+{
+    return test()->bootApplication([
+        'spyglass.middleware' => $middleware,
+        'spyglass.modules' => (require __DIR__.'/../config/spyglass.php')['modules'],
+    ]);
+}
 
-    $this->enableModule($this->app, HealthModule::class);
+it('serves the reads of a module without a session', function () {
+    $app = hooksApplication([]);
 
-    $this->getJson('/spyglass/api/hooks')->assertOk()->assertJson(['title' => 'Hooks']);
-    $this->getJson('/spyglass/api/health')->assertOk();
+    foreach ([['GET', 'hooks'], ['GET', 'hooks/both'], ['HEAD', 'hooks/both'], ['OPTIONS', 'hooks/anything'], ['GET', 'health']] as [$method, $path]) {
+        expect(hooksStatus($app, $method, "/spyglass/api/{$path}"))->toBe(200, "{$method} {$path}");
+    }
 });
 
-it('names only the root route of a module after the module, leaving its other unnamed routes without a name', function () {
-    $names = collect(app('router')->getRoutes()->getRoutes())->map(fn (Route $route) => $route->getName())->filter();
+it('checks the CSRF token of every write before the route middleware, whatever the configured middleware', function () {
+    $app = hooksApplication([StartSession::class]);
+    // CSRF is not verified while running unit tests.
+    $app['env'] = 'local';
 
-    expect(route('spyglass.api.hooks', absolute: false))->toBe('/spyglass/api/hooks')
-        ->and($names->duplicates()->all())->toBe([])
+    $writes = collect($app['router']->getRoutes()->getRoutes())
+        ->filter(fn (Route $route) => str_starts_with($route->uri(), 'spyglass/api/') && in_array('POST', $route->methods(), true));
+
+    expect($writes->map(fn (Route $route) => $route->uri())->all())->toContain('spyglass/api/hooks', 'spyglass/api/hooks/memoized', 'spyglass/api/exceptions/{fingerprint}/resolve', 'spyglass/api/queue/failed-jobs/{uuid}/retry');
+
+    foreach ($writes as $route) {
+        expect(hooksStatus($app, 'POST', '/'.preg_replace('/\{\w+\}/', 'x', $route->uri())))->toBe(419, $route->uri());
+    }
+
+    // A rejected token does not spend the quota of the route.
+    expect(hooksStatus($app, 'POST', '/spyglass/api/hooks/limited'))->toBe(419);
+});
+
+it('names after the module only the first GET route at its root, leaving the other unnamed routes without a name', function () {
+    $routes = collect(app('router')->getRoutes()->getRoutes());
+    $names = $routes->map(fn (Route $route) => $route->getName())->filter();
+    $named = fn (string $uri) => $routes->filter(fn (Route $route) => $route->uri() === $uri)->mapWithKeys(fn (Route $route) => [implode('|', $route->methods()) => $route->getName()])->all();
+
+    expect($names->duplicates()->all())->toBe([])
         ->and($names->all())->not->toContain('spyglass.api.hooks.')
-        ->and(app('router')->getRoutes()->match(request()->create('/spyglass/api/hooks/details'))->getName())->toBeNull();
+        ->and($named('spyglass/api/hooks'))->toBe(['GET|HEAD' => 'spyglass.api.hooks', 'POST' => null])
+        ->and($named('spyglass/api/hooks/nested'))->toBe(['GET|HEAD' => null])
+        ->and($named('spyglass/api/hooks/details'))->toBe(['GET|HEAD' => null]);
 
+    $this->getJson('/spyglass/api/hooks')->assertOk()->assertJson(['title' => 'Hooks']);
     $this->getJson('/spyglass/api/hooks/details')->assertOk()->assertJson(['title' => 'Hook details']);
 });
 

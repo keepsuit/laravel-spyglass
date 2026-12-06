@@ -2,7 +2,6 @@
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Console\ClosureCommand;
-use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Collection;
@@ -137,15 +136,7 @@ it('answers 404 on every endpoint of a disabled module, leaving its data untouch
         ->and($this->getJson('/spyglass/api')->json('modules.*.key'))->not->toContain($module)->toContain('test');
 })->with(['schedule', 'queue', 'exceptions', 'logs', 'health']);
 
-it('checks the CSRF token of every action, whatever the configured middleware', function () {
-    $csrf = class_exists(PreventRequestForgery::class) ? PreventRequestForgery::class : 'Illuminate\Foundation\Http\Middleware\ValidateCsrfToken';
-
-    foreach (apiRoutes() as $route) {
-        if (in_array('POST', $route->methods(), true)) {
-            expect($route->gatherMiddleware())->toContain($csrf);
-        }
-    }
-
+it('checks the CSRF token of an action', function () {
     // CSRF is not verified while running unit tests.
     $this->app['env'] = 'local';
     seedExceptionGroup(str_repeat('a', 40));
