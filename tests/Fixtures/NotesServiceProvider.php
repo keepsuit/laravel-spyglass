@@ -9,6 +9,6 @@ class NotesServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        Spyglass::module(NotesModule::class, ['retention' => ['entries' => 30]]);
+        Spyglass::module(NotesModule::class, ['retention' => ['entries' => 30], 'tags' => ['deploy', 'rollback']]);
     }
 }

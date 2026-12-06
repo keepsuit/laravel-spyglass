@@ -25,7 +25,7 @@ afterEach(function () {
 it('enables a registered module with its defaults, after the modules already in the config', function () {
     expect(config('spyglass.modules'))->toBe([
         TestModule::class => ['enabled' => true, 'retention' => ['entries' => 7]],
-        NotesModule::class => ['enabled' => true, 'retention' => ['entries' => 30]],
+        NotesModule::class => ['enabled' => true, 'retention' => ['entries' => 30], 'tags' => ['deploy', 'rollback']],
     ]);
 });
 
@@ -36,14 +36,25 @@ it('lets the application config override the defaults of a registered module', f
     ]]);
 
     expect($app['config']->get('spyglass.modules'))->toBe([
-        NotesModule::class => ['enabled' => true, 'retention' => ['entries' => 3]],
+        NotesModule::class => ['enabled' => true, 'retention' => ['entries' => 3], 'tags' => ['deploy', 'rollback']],
         TestModule::class => ['enabled' => true],
     ]);
 
     $app = $this->bootApplication(['spyglass.modules' => [NotesModule::class => ['enabled' => false]]]);
 
-    expect($app['config']->get('spyglass.modules.'.NotesModule::class))->toBe(['enabled' => false, 'retention' => ['entries' => 30]]);
+    expect($app['config']->get('spyglass.modules.'.NotesModule::class))->toBe(['enabled' => false, 'retention' => ['entries' => 30], 'tags' => ['deploy', 'rollback']]);
 });
+
+it('merges the options of a registered module key by key, but takes a list from the application whole', function (array $options, array $expected) {
+    $app = $this->bootApplication(['spyglass.modules' => [NotesModule::class => $options]]);
+
+    expect($app['config']->get('spyglass.modules.'.NotesModule::class))->toBe($expected);
+})->with([
+    'a shorter list' => [['tags' => ['incident']], ['enabled' => true, 'retention' => ['entries' => 30], 'tags' => ['incident']]],
+    'an empty list' => [['tags' => []], ['enabled' => true, 'retention' => ['entries' => 30], 'tags' => []]],
+    'a new nested key' => [['retention' => ['archived' => 90]], ['enabled' => true, 'retention' => ['entries' => 30, 'archived' => 90], 'tags' => ['deploy', 'rollback']]],
+    'a scalar over a list' => [['tags' => null], ['enabled' => true, 'retention' => ['entries' => 30], 'tags' => null]],
+]);
 
 it('registers the same config again from a cached config', function () {
     $cached = config('spyglass.modules');

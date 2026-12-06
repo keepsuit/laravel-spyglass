@@ -334,11 +334,30 @@ class Spyglass
             }
 
             $key = 'spyglass.modules.'.$class;
-            config()->set($key, array_replace_recursive(['enabled' => true, ...$defaults], config($key, [])));
+            config()->set($key, static::mergeOptions(['enabled' => true, ...$defaults], config($key, [])));
         };
 
         // Until Spyglass registers, its config is not merged in yet: the package config would replace the entry.
         app()->isBooted() ? $register() : app()->booting($register);
+    }
+
+    /**
+     * Options over defaults, key by key. A list or a scalar replaces the default whole.
+     *
+     * @param  array<array-key, mixed>  $defaults
+     * @param  array<array-key, mixed>  $options
+     * @return array<array-key, mixed>
+     */
+    protected static function mergeOptions(array $defaults, array $options): array
+    {
+        foreach ($options as $key => $value) {
+            $default = $defaults[$key] ?? null;
+            $defaults[$key] = is_array($value) && ! array_is_list($value) && is_array($default) && ! array_is_list($default)
+                ? static::mergeOptions($default, $value)
+                : $value;
+        }
+
+        return $defaults;
     }
 
     /**
