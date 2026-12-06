@@ -107,6 +107,22 @@ it('names after the module only the first GET route at its root, leaving the oth
     $this->getJson('/spyglass/api/hooks/details')->assertOk()->assertJson(['title' => 'Hook details']);
 });
 
+it('serves the routes of a module from the route cache', function () {
+    $router = app('router');
+    $routes = $router->getRoutes();
+
+    // What `route:cache` does with each route before writing them.
+    foreach ($routes as $route) {
+        $route->prepareForSerialization();
+    }
+
+    $router->setCompiledRoutes($routes->compile());
+
+    foreach (['hooks' => 'Hooks', 'hooks/details' => 'Hook details', 'hooks/nested' => 'Nested'] as $path => $title) {
+        $this->getJson("/spyglass/api/{$path}")->assertOk()->assertJson(['title' => $title]);
+    }
+});
+
 it('boots with a disabled module whose class is not installed', function () {
     $app = $this->bootApplication(['spyglass.modules' => ['Vendor\\Dev\\DebugModule' => ['enabled' => false]]]);
 
