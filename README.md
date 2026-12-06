@@ -222,7 +222,7 @@ The module's `name()` is its key in URLs and in the API, and the kind of its ent
 
 ### Recording entries
 
-Write entries through the Spyglass buffer, never straight to the database: it stores them in one batch at the end of the request, job, command or scheduled task, and a storage failure never reaches the application.
+Write entries through the Spyglass buffer, never straight to the database: it stores them in batches at the end of the request, job, command or scheduled task, and whenever more than 1,000 are waiting. A storage failure never reaches the application.
 
 - `Spyglass::insert(string $table, array $row)` buffers a row and adds the `scope` and `context` columns captured now, unless the row already has a `scope`.
 - `Spyglass::upsert(string $table, array $key, array $values = [], array $increment = [], array $max = [], array $min = [])` buffers an upsert on the unique `$key` columns. Calls with the same key are merged in memory: the last `$values` win, `$increment` is summed, `$max` keeps the greatest and `$min` the smallest. It captures no context: merge `Spyglass::captureContext()` into `$values` when needed.
