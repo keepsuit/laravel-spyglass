@@ -225,13 +225,15 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
         // Without the dashboard's domain, middleware and gate: an in-cluster scrape reaches the service by its own
         // host name, and the endpoints check their token themselves, statelessly.
-        Route::prefix(trim((string) config('spyglass.path'), '/').'/monitoring')->name('spyglass.monitoring.')->group(function () {
-            foreach (['metrics', 'health'] as $endpoint) {
-                if (MonitoringController::token($endpoint) !== null) {
-                    Route::get($endpoint, [MonitoringController::class, $endpoint])->name($endpoint);
+        Route::prefix(trim((string) config('spyglass.path'), '/').'/monitoring')
+            ->middleware(config('spyglass.monitoring.middleware', []))
+            ->name('spyglass.monitoring.')->group(function () {
+                foreach (['metrics', 'health'] as $endpoint) {
+                    if (MonitoringController::token($endpoint) !== null) {
+                        Route::get($endpoint, [MonitoringController::class, $endpoint])->name($endpoint);
+                    }
                 }
-            }
-        });
+            });
 
         Route::domain(config('spyglass.domain'))
             ->prefix(config('spyglass.path'))

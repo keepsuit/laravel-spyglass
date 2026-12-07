@@ -50,15 +50,18 @@ return [
     'schedule_monitor' => true,
 
     /*
-     * Endpoints for external monitoring, under `{path}/monitoring` on any domain, outside the dashboard middleware.
-     * Each route is registered only once its token is set. `metrics`: Prometheus text format, with the token as a
-     * bearer token; `internal_only` rejects proxied requests (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`).
+     * Endpoints for external monitoring, under `{path}/monitoring` on any domain, outside the dashboard middleware:
+     * `monitoring.middleware` runs instead, e.g. `throttle:60,1` or an IP allowlist. Each route is registered only once
+     * its token is set. `metrics`: Prometheus text format, with the token as a bearer token.
      * `health`: 200 or 503, with the token as a bearer token or the `token` query parameter. Its scheduler heartbeat
      * fails when older than `scheduler_late_after` seconds, or unknown.
      */
+    'monitoring' => [
+        'middleware' => [],
+    ],
+
     'metrics' => [
         'token' => env('SPYGLASS_METRICS_TOKEN'),
-        'internal_only' => env('SPYGLASS_METRICS_INTERNAL_ONLY', true),
     ],
 
     'health' => [

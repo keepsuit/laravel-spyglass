@@ -2,7 +2,6 @@
 
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Foundation\Application;
-use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
@@ -161,20 +160,6 @@ describe('metrics', function () {
         $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()
             ->assertHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
     });
-
-    it('rejects proxied requests while internal only, whatever the trusted proxies', function (string $header) {
-        TrustProxies::at('*');
-
-        try {
-            $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret', $header => '10.0.0.1'])->assertForbidden();
-
-            config()->set('spyglass.metrics.internal_only', false);
-
-            $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret', $header => '10.0.0.1'])->assertOk();
-        } finally {
-            TrustProxies::flushState();
-        }
-    })->with(['X-Forwarded-For', 'Forwarded', 'X-Real-IP']);
 
     it('exposes the heartbeats, unresolved exception groups, failed jobs, failing tasks and health checks', function () {
         Date::setTestNow('2026-03-01 12:00:00');
@@ -561,11 +546,19 @@ function metricsTask(string $label, string $status): void
 describe('denials', function () {
     beforeEach(fn () => config()->set('app.debug', true));
 
+    it('runs the monitoring middleware, not the dashboard one', function () {
+        $app = $this->bootApplication(['spyglass.monitoring.middleware' => ['throttle:60,1']]);
+
+        foreach (['health', 'metrics'] as $endpoint) {
+            expect($app['router']->getRoutes()->getByName("spyglass.monitoring.{$endpoint}")->gatherMiddleware())->toBe(['throttle:60,1']);
+        }
+    });
+
     it('answers a plain 404 to a token that is not set, even from cached routes', function (mixed $token) {
         config()->set(['spyglass.health.token' => $token, 'spyglass.metrics.token' => $token]);
 
         foreach (['health', 'metrics'] as $endpoint) {
-            $this->getJson("/spyglass/monitoring/{$endpoint}", ['Authorization' => 'Bearer x', 'X-Forwarded-For' => '10.0.0.1'])
+            $this->getJson("/spyglass/monitoring/{$endpoint}", ['Authorization' => 'Bearer x'])
                 ->assertNotFound()->assertContent('Not Found')->assertHeader('Content-Type', 'text/plain; charset=utf-8');
         }
     })->with(['null' => null, 'empty' => '', 'blank' => '   ', 'integer' => 123, 'array' => [['x']]]);
@@ -582,13 +575,5 @@ describe('denials', function () {
             $this->getJson("/spyglass/monitoring/{$endpoint}", ['Authorization' => 'Bearer wrong'])
                 ->assertUnauthorized()->assertContent('Unauthorized')->assertHeader('WWW-Authenticate', 'Bearer');
         }
-    });
-
-    it('answers a plain 403 to a proxied scrape, internal only by default', function () {
-        // As a published config that predates the option: the package's own is merged only at the top level.
-        config()->set('spyglass.metrics', ['token' => 'metrics-secret']);
-
-        $this->getJson('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret', 'X-Forwarded-For' => '10.0.0.1'])
-            ->assertForbidden()->assertContent('Forbidden');
     });
 });

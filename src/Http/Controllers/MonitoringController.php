@@ -18,9 +18,6 @@ use Throwable;
  */
 class MonitoringController
 {
-    /** Set by a proxy: a scrape from inside the cluster reaches the service directly, internet traffic never does. */
-    protected const array PROXY_HEADERS = ['X-Forwarded-For', 'Forwarded', 'X-Real-IP'];
-
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
@@ -35,11 +32,7 @@ class MonitoringController
 
     public function metrics(Request $request): Response
     {
-        // The raw headers, not `ip()`: trusted proxies would replace the address with the client's. Defaults to on when
-        // a published config predates the option: it is merged only at the top level.
-        $proxied = config('spyglass.metrics.internal_only', true) && collect(self::PROXY_HEADERS)->contains(fn (string $header) => $request->headers->has($header));
-
-        return $this->denial('metrics', $request->bearerToken(), $proxied)
+        return $this->denial('metrics', $request->bearerToken())
             ?? response($this->spyglass->ignore($this->render(...)), 200, ['Content-Type' => 'text/plain; version=0.0.4; charset=utf-8']);
     }
 
@@ -92,7 +85,7 @@ class MonitoringController
     /**
      * Plain answers, not `abort()`: with debug mode on, the exception rendering would show a trace to anyone.
      */
-    protected function denial(string $endpoint, ?string $given, bool $proxied = false): ?Response
+    protected function denial(string $endpoint, ?string $given): ?Response
     {
         $token = self::token($endpoint);
         $plain = fn (int $status, string $text, array $headers = []) => response($text, $status, ['Content-Type' => 'text/plain; charset=utf-8', ...$headers]);
@@ -100,7 +93,6 @@ class MonitoringController
         return match (true) {
             // Cached routes outlive the removal of the token.
             $token === null => $plain(404, 'Not Found'),
-            $proxied => $plain(403, 'Forbidden'),
             $given === null || ! hash_equals($token, $given) => $plain(401, 'Unauthorized', ['WWW-Authenticate' => 'Bearer']),
             default => null,
         };
