@@ -1,0 +1,151 @@
+<?php
+
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Queue;
+use Keepsuit\Spyglass\Modules\Queue\QueueModule;
+use Keepsuit\Spyglass\Support\Heartbeats;
+use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
+use Keepsuit\Spyglass\Tests\Fixtures\WithQueueModule;
+
+uses(WithQueueModule::class);
+
+function heartbeats(): Heartbeats
+{
+    return app(Heartbeats::class);
+}
+
+it('has no scheduler heartbeat before spyglass:monitor runs', function () {
+    expect(heartbeats()->schedulerAge())->toBeNull();
+});
+
+it('records the scheduler heartbeat when spyglass:monitor runs', function () {
+    $this->freezeSecond();
+    $this->artisan('spyglass:monitor')->assertSuccessful();
+
+    expect(heartbeats()->schedulerAge())->toBe(0);
+
+    $this->travel(90)->seconds();
+
+    expect(heartbeats()->schedulerAge())->toBe(90);
+
+    $this->artisan('spyglass:monitor')->assertSuccessful();
+
+    expect(heartbeats()->schedulerAge())->toBe(0);
+});
+
+function monitorEvents(Application $app): array
+{
+    return array_values(array_filter($app->make(Schedule::class)->events(), fn (Event $event) => str_contains($event->command ?? '', 'spyglass:monitor')));
+}
+
+it('schedules spyglass:monitor every minute, even in maintenance mode', function () {
+    $events = monitorEvents($this->bootApplication(['spyglass.schedule_monitor' => true]));
+
+    expect($events)->toHaveCount(1)
+        ->and($events[0]->expression)->toBe('* * * * *')
+        ->and($events[0]->evenInMaintenanceMode)->toBeTrue();
+});
+
+it('can disable the monitor schedule', function () {
+    expect(monitorEvents($this->bootApplication(['spyglass.schedule_monitor' => false])))->toBeEmpty();
+});
+
+function heartbeatQueue(string $connection, string $queue, ?string $bucket = null): void
+{
+    DB::table(QueueModule::AGGREGATES)->insert(['bucket' => $bucket ?? now()->toDateTimeString(), 'connection' => $connection, 'queue' => $queue, 'job' => 'A', 'queued' => 1]);
+}
+
+it('reads the age of the oldest pending job of each queue against its threshold', function () {
+    $this->freezeSecond();
+    config()->set(moduleKey('queue').'.stuck_after', ['*' => 600, 'database:emails' => 60]);
+    heartbeatQueue('database', 'default');
+    heartbeatQueue('database', 'emails');
+    heartbeatQueue('database', 'empty');
+    Queue::connection('database')->push(new QueueJob);
+    Queue::connection('database')->push(new QueueJob, queue: 'emails');
+    Queue::connection('database')->later(3600, new QueueJob, queue: 'empty');
+
+    $this->travel(5)->minutes();
+
+    expect(heartbeats()->queues())->toBe([
+        ['connection' => 'database', 'queue' => 'default', 'pending' => 1, 'oldest_pending_seconds' => 300, 'stuck_after_seconds' => 600, 'stuck' => false],
+        ['connection' => 'database', 'queue' => 'emails', 'pending' => 1, 'oldest_pending_seconds' => 300, 'stuck_after_seconds' => 60, 'stuck' => true],
+        ['connection' => 'database', 'queue' => 'empty', 'pending' => 0, 'oldest_pending_seconds' => 0, 'stuck_after_seconds' => 600, 'stuck' => false],
+    ]);
+
+    $this->travel(6)->minutes();
+
+    expect(heartbeats()->queues()[0])->toMatchArray(['oldest_pending_seconds' => 660, 'stuck' => true]);
+});
+
+it('leaves the oldest pending job age unavailable when the driver cannot report it', function () {
+    config()->set('queue.connections.broken', ['driver' => 'missing']);
+    heartbeatQueue('sync', 'default');
+    heartbeatQueue('broken', 'default');
+
+    expect(heartbeats()->queues())->toBe([
+        ['connection' => 'broken', 'queue' => 'default', 'pending' => null, 'oldest_pending_seconds' => null, 'stuck_after_seconds' => 600, 'stuck' => null],
+        ['connection' => 'sync', 'queue' => 'default', 'pending' => 0, 'oldest_pending_seconds' => null, 'stuck_after_seconds' => 600, 'stuck' => null],
+    ]);
+});
+
+it('checks the queues seen within the aggregates retention', function () {
+    heartbeatQueue('database', 'recent', now()->subDays(6)->toDateTimeString());
+    heartbeatQueue('database', 'old', now()->subDays(8)->toDateTimeString());
+
+    expect(array_column(heartbeats()->queues(), 'queue'))->toBe(['recent']);
+});
+
+it('has no queues to check when the queue module is disabled', function () {
+    heartbeatQueue('database', 'default');
+    config()->set(moduleKey('queue').'.enabled', false);
+
+    expect(heartbeats()->queues())->toBe([]);
+});
+
+it('shows the oldest pending job age of each queue in spyglass:status, and counts the stuck ones', function () {
+    $this->freezeSecond();
+    heartbeatQueue('database', 'default');
+    heartbeatQueue('database', 'emails');
+    Queue::connection('database')->push(new QueueJob);
+
+    $this->travel(11)->minutes();
+
+    Artisan::call('spyglass:status', ['--json' => true]);
+    $queue = json_decode(Artisan::output(), true)['modules']['queue'];
+
+    expect($queue['summary'])->toBe('0 failed jobs, 1 stuck queues')
+        ->and($queue['queues'])->toBe([
+            ['connection' => 'database', 'queue' => 'default', 'pending' => 1, 'oldest_pending_seconds' => 660, 'stuck_after_seconds' => 600, 'stuck' => true],
+            ['connection' => 'database', 'queue' => 'emails', 'pending' => 0, 'oldest_pending_seconds' => 0, 'stuck_after_seconds' => 600, 'stuck' => false],
+        ]);
+
+    Artisan::call('spyglass:status');
+
+    expect(Artisan::output())->toContain('- connection: `database` · queue: `default` · pending: 1 · oldest_pending_seconds: 660 · stuck_after_seconds: 600 · stuck: yes');
+});
+
+it('shows the oldest pending job age of each queue on the queue page', function () {
+    Gate::define('viewSpyglass', fn ($user = null) => true);
+    $this->freezeSecond();
+    heartbeatQueue('database', 'default');
+    heartbeatQueue('database', 'emails');
+    heartbeatQueue('sync', 'default');
+    Queue::connection('database')->push(new QueueJob);
+
+    $this->travel(11)->minutes();
+
+    $sizes = collect($this->getJson('/spyglass/api/queue')->assertOk()->json('widgets'))->firstWhere('key', 'sizes');
+
+    expect(collect($sizes['columns'])->pluck('key')->all())->toBe(['connection', 'queue', 'pending', 'running', 'delayed', 'oldest_pending', 'stuck'])
+        ->and(collect($sizes['rows'])->map(fn (array $row) => [$row['queue'], $row['oldest_pending'], $row['stuck']])->all())->toBe([
+            ['default', 660_000, 'Stuck'],
+            ['emails', 0, null],
+            ['default', 'Unavailable', null],
+        ]);
+});

@@ -128,15 +128,16 @@ class QueueQueries
     }
 
     /**
-     * Current sizes of the queues seen since `$since`. A size is null when the driver cannot report it.
+     * Current sizes of the queues seen since `$since`, with the age in seconds of the oldest pending job (0 without
+     * one) and whether it waited longer than `stuck_after`. A value is null when the driver cannot report it.
      *
-     * @return Collection<int, array{connection: string, queue: string, pending: ?int, running: ?int, delayed: ?int}>
+     * @return Collection<int, array{connection: string, queue: string, pending: ?int, running: ?int, delayed: ?int, oldest_pending_seconds: ?int, stuck_after_seconds: int, stuck: ?bool}>
      */
     public function sizes(CarbonInterface $since): Collection
     {
         // Each size is a call to the queue backend, repeated by every dashboard refresh.
         return collect($this->spyglass->cache()->remember(
-            'spyglass:queue:sizes:'.intdiv($since->getTimestamp(), 300),
+            'spyglass:queue:sizes:v2:'.intdiv($since->getTimestamp(), 300),
             5,
             fn () => $this->queues($since)
                 ->map(fn (array $queue) => $this->queueSizes($queue['connection'], $queue['queue']))
@@ -163,17 +164,57 @@ class QueueQueries
     }
 
     /**
-     * @return array{connection: string, queue: string, pending: ?int, running: ?int, delayed: ?int}
+     * @return array{connection: string, queue: string, pending: ?int, running: ?int, delayed: ?int, oldest_pending_seconds: ?int, stuck_after_seconds: int, stuck: ?bool}
      */
     protected function queueSizes(string $connection, string $queue): array
     {
+        $thresholds = (array) QueueModule::config('stuck_after', []);
+        $stuckAfter = (int) ($thresholds["{$connection}:{$queue}"] ?? $thresholds['*'] ?? 600);
+        $oldest = $this->oldestPending($connection, $queue);
+
         return [
             'connection' => $connection,
             'queue' => $queue,
             'pending' => $this->size(fn () => Queue::connection($connection)->pendingSize($queue)),
             'running' => $this->size(fn () => Queue::connection($connection)->reservedSize($queue)),
             'delayed' => $this->size(fn () => Queue::connection($connection)->delayedSize($queue)),
+            'oldest_pending_seconds' => $oldest,
+            'stuck_after_seconds' => $stuckAfter,
+            'stuck' => $oldest === null ? null : $oldest > $stuckAfter,
         ];
+    }
+
+    /**
+     * Seconds since the oldest pending job was created, 0 without one. The other drivers return null whether or not
+     * a job is pending.
+     */
+    protected function oldestPending(string $connection, string $queue): ?int
+    {
+        if (! $this->reportsOldestPending($connection)) {
+            return null;
+        }
+
+        try {
+            $created = Queue::connection($connection)->creationTimeOfOldestPendingJob($queue);
+        } catch (Throwable) {
+            return null;
+        }
+
+        return is_numeric($created) ? max(0, now()->getTimestamp() - (int) $created) : 0;
+    }
+
+    /**
+     * A failover connection reads its first connection.
+     */
+    protected function reportsOldestPending(string $connection, int $depth = 0): bool
+    {
+        $config = config("queue.connections.{$connection}");
+
+        return match ($config['driver'] ?? null) {
+            'database', 'redis' => true,
+            'failover' => $depth < 5 && is_string($first = $config['connections'][0] ?? null) && $this->reportsOldestPending($first, $depth + 1),
+            default => false,
+        };
     }
 
     public function retry(string $uuid): Outcome

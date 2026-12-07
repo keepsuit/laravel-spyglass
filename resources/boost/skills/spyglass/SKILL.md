@@ -15,6 +15,7 @@ Prefix every command with the production prefix documented in the application's 
 
 1. Triage with `spyglass:status --json`: what needs attention in each enabled module, over the last 24h for lists, current state for tasks and checks.
    - Completion: you know which module holds the problem, and its `next` command.
+   - The queue module lists every queue under `queues`: `stuck: true` means its oldest pending job has waited longer than `stuck_after_seconds` (age in `oldest_pending_seconds`, null when the driver cannot report it). A stuck queue fails no job: the workers are stopped, or fail before they reserve a job.
    - An exception with `ongoing: true` is still happening: `interval` is the average seconds between occurrences, `active_minutes` how many of the last 60 minutes it occurred in. Prefer it over a past burst with a higher `count`.
 2. Drill down with that module's command (table below) until you hold a fingerprint, a job uuid or a task.
    - Completion: the failing code location or the failing service is identified.
