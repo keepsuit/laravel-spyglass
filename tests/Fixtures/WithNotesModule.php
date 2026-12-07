@@ -11,11 +11,4 @@ trait WithNotesModule
     {
         return [NotesServiceProvider::class, NamedModuleServiceProvider::class, ...parent::getPackageProviders($app)];
     }
-
-    protected function defineDatabaseMigrations(): void
-    {
-        parent::defineDatabaseMigrations();
-
-        $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
-    }
 }
