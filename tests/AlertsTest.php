@@ -3,6 +3,7 @@
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\ChannelManager;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -10,6 +11,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Alerts\AlertNotification;
+use Keepsuit\Spyglass\Alerts\Monitor;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
@@ -126,10 +128,10 @@ function fakeQueueHeartbeat(ArrayObject $stuck): void
     app()->instance(Heartbeats::class, $heartbeats);
 }
 
-function alertTask(string $label, string $type = 'command'): void
+function alertTask(string $label, string $type = 'command', ?string $description = null): void
 {
     DB::table(ScheduleModule::TASKS)->insert([
-        'key' => sha1($label), 'label' => $label, 'type' => $type, 'command' => "php artisan {$label}",
+        'key' => sha1($label), 'label' => $label, 'type' => $type, 'command' => $type === 'exec' ? $label : "php artisan {$label}", 'description' => $description,
         'schedules' => json_encode([['expression' => '0 3 * * *', 'timezone' => 'UTC']]),
         'first_seen_at' => '2026-01-01 00:00:00', 'last_seen_at' => '2026-03-01 12:00:00',
     ]);
@@ -192,6 +194,25 @@ describe('exceptions', function () {
         expect(sentAlerts())->toBe(['[Shop] Reopened exception: RuntimeException']);
     });
 
+    it('does not alert for a group reopened before the window', function () {
+        seedExceptionGroup(str_repeat('a', 40), ['first_seen_at' => '2026-02-01 10:00:00', 'resolved_at' => '2026-02-02 10:00:00', 'last_seen_at' => '2026-03-01 11:59:00']);
+        DB::table('spyglass_entries')->insert(['kind' => 'exception', 'signature' => str_repeat('a', 40), 'recorded_at' => '2026-02-03 10:00:00', 'message' => 'Boom']);
+
+        monitor();
+
+        expect(sentAlerts())->toBe([]);
+    });
+
+    it('does not alert again when a resolution is undone by hand', function () {
+        seedExceptionGroup(str_repeat('a', 40), ['first_seen_at' => '2026-02-01 10:00:00', 'resolved_at' => '2026-02-02 10:00:00', 'last_seen_at' => '2026-03-01 11:59:00']);
+        monitor();
+
+        updateExceptionGroup(str_repeat('a', 40), ['resolved_at' => null]);
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Reopened exception: RuntimeException']);
+    });
+
     it('alerts again for a group resolved and reopened between two runs', function () {
         newExceptionGroup(str_repeat('a', 40));
         monitor();
@@ -240,14 +261,34 @@ describe('schedule', function () {
         expect(sentAlerts())->toBe(['[Shop] Scheduled task failed: backup:run']);
     });
 
-    it('names a command task without its arguments', function () {
-        alertTask('backup:run --password=secret');
-        alertRun('backup:run --password=secret', 'failed', '2026-03-01 03:00:00');
+    it('names a task without its command line', function (string $label, string $type, ?string $description, string $name) {
+        alertTask($label, $type, $description);
+        alertRun($label, 'failed', '2026-03-01 03:00:00');
 
         monitor();
 
-        expect(sentAlerts())->toBe(['[Shop] Scheduled task failed: backup:run'])
-            ->and(json_encode(sentNotifications()[0]->toArray(new AnonymousNotifiable)))->not->toContain('secret');
+        expect(sentAlerts())->toBe(["[Shop] Scheduled task failed: {$name}"])
+            ->and(json_encode(sentNotifications()[0]->toArray(new AnonymousNotifiable)))->not->toContain('demo');
+    })->with([
+        'artisan, arguments after a space' => ['backup:run --token=demo', 'command', null, 'backup:run'],
+        'artisan, arguments after a tab' => ["backup:run\t--token=demo", 'command', null, 'backup:run'],
+        'exec with an environment prefix' => ['TOKEN=demo billing-sync', 'exec', null, 'shell command'],
+        'with a description' => ['backup:run --token=demo', 'command', 'Nightly backup', 'Nightly backup'],
+    ]);
+
+    it('waits for the outcome of a run still running before recovering a removed task', function () {
+        alertTask('backup:run');
+        alertRun('backup:run', 'failed', '2026-03-01 03:00:00');
+        monitor();
+
+        alertRun('backup:run', 'running', '2026-03-01 11:59:00');
+        DB::table(ScheduleModule::TASKS)->where('key', sha1('backup:run'))->update(['last_seen_at' => '2026-03-01 11:50:00']);
+        // Newer: `backup:run` is no longer in the schedule.
+        alertTask('other:run');
+        monitor();
+
+        expect(sentAlerts())->toContain('[Shop] Scheduled task failed: backup:run')
+            ->not->toContain('[Shop] Scheduled task recovered: backup:run');
     });
 });
 
@@ -307,6 +348,77 @@ describe('queues', function () {
         expect(sentAlerts())->toBe(['[Shop] Queue stuck: database / default']);
     });
 
+    it('alerts for a stuck queue while the cache is down', function () {
+        Cache::extend('array', fn () => Cache::repository(new class extends ArrayStore
+        {
+            public function get($key)
+            {
+                throw new RuntimeException('Cache down');
+            }
+
+            public function put($key, $value, $seconds)
+            {
+                throw new RuntimeException('Cache down');
+            }
+
+            public function lock($name, $seconds = 0, $owner = null)
+            {
+                throw new RuntimeException('Cache down');
+            }
+        }));
+        Cache::forgetDriver('array');
+
+        monitor();
+        $this->travel(1)->minutes();
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Queue stuck: database / default']);
+        $this->spyglassErrors = [];
+    });
+
+    it('does not confirm a stuck queue across a failed state read', function () {
+        fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
+        $failing = new ArrayObject(['rows' => false]);
+        $this->app->instance(Monitor::class, new class(app(Spyglass::class), $failing) extends Monitor
+        {
+            public function __construct(Spyglass $spyglass, public ArrayObject $failing)
+            {
+                parent::__construct($spyglass);
+            }
+
+            protected function rows(string $condition): Collection
+            {
+                throw_if($this->failing['rows'] && $condition === 'queues', new RuntimeException('State down'));
+
+                return parent::rows($condition);
+            }
+        });
+
+        monitor();
+        $failing['rows'] = true;
+        monitor();
+        $failing['rows'] = false;
+        monitor();
+
+        expect(sentAlerts())->toBe([]);
+        $this->spyglassErrors = [];
+    });
+
+    it('does not confirm a stuck queue on a run long after the first', function () {
+        fakeQueueHeartbeat(new ArrayObject(['value' => true]));
+
+        monitor();
+        $this->travel(3)->minutes();
+        monitor();
+
+        expect(sentAlerts())->toBe([]);
+
+        $this->travel(1)->minutes();
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Queue stuck: database / default']);
+    });
+
     it('does not confirm a stuck queue across a failed read', function () {
         fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
 
@@ -340,6 +452,19 @@ it('alerts for a health check in error and when it recovers', function () {
 
     expect(sentAlerts())->toBe(['[Shop] Health check in error: Debug mode', '[Shop] Health check recovered: Debug mode']);
 });
+
+it('keeps the first line of a message whatever its line breaks and encoding', function (string $message, ?string $line) {
+    newExceptionGroup(str_repeat('a', 40), ['message' => $message]);
+
+    monitor();
+
+    expect(sentNotifications()[0]->lines()[0])->toBe($line ?? 'Location: app/Foo.php:1');
+})->with([
+    'unicode letters' => ["Åland failed\nStack trace:\n#0 /app/Secret.php", 'Åland failed'],
+    'unicode line separator' => ["Boom\u{2028}#0 /app/Secret.php", 'Boom'],
+    'blank first line' => ["\n#0 /app/Secret.php", null],
+    'invalid UTF-8' => ["Boom \xFF\n#0 /app/Secret.php", 'Boom ?'],
+]);
 
 it('sends only the first line of a message, never a stack trace in it', function () {
     newExceptionGroup(str_repeat('a', 40), ['message' => "Boom\nStack trace:\n#0 /app/Secret.php(12): run()"]);
@@ -429,6 +554,20 @@ describe('reminders', function () {
         monitor();
 
         expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException', '[Shop] Still failing: New exception: RuntimeException']);
+    });
+
+    it('records a notification at its send, not at the start of the run', function () {
+        $channels = recordingChannels();
+        config()->set('spyglass.alerts.channels', ['chat' => 'ops']);
+        $channels['travel'] = 120;
+        newExceptionGroup(str_repeat('a', 40));
+
+        monitor();
+        updateExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 12:01:00']);
+        $this->travel(2)->hours();
+        monitor();
+
+        expect($channels['chat'])->toBe(['[Shop] New exception: RuntimeException']);
     });
 
     it('does not remind of an exception that no longer occurs', function () {
@@ -603,6 +742,20 @@ describe('state', function () {
         monitor();
 
         expect(sentAlerts())->toBe(['[Shop] Queue stuck: database / default', '[Shop] Queue stuck: database / default']);
+    });
+
+    it('treats a key back on the first run after a day as a new failure', function () {
+        fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
+        monitor();
+        monitor();
+
+        $stuck['value'] = 'gone';
+        $this->travel(25)->hours();
+        $stuck['value'] = true;
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Queue stuck: database / default'])
+            ->and(DB::table('spyglass_alerts')->value('status'))->toBe('pending');
     });
 
     it('forgets silently the alerts of a condition turned off', function () {

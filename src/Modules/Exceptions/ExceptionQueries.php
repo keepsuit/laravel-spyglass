@@ -99,7 +99,7 @@ class ExceptionQueries
 
     /**
      * Unresolved groups among `$fingerprints`, and up to `$limit` others last seen since `$since` that are new (first
-     * seen since then) or reopened (resolved once, then seen again), last seen first. `resolved_at` is kept: set, the
+     * seen since then) or reopened since then (resolved, then seen again), last seen first. `resolved_at` is kept: set, the
      * group was reopened.
      *
      * @param  list<string>  $fingerprints
@@ -113,7 +113,15 @@ class ExceptionQueries
         return Candidates::of(
             fn () => $this->whereUnresolved($this->groupsTable()),
             fn (Builder $query) => $query->where("{$groups}.last_seen_at", '>=', $from)
-                ->where(fn (Builder $query) => $query->where("{$groups}.first_seen_at", '>=', $from)->orWhereNotNull("{$groups}.resolved_at")),
+                ->where(fn (Builder $query) => $query->where("{$groups}.first_seen_at", '>=', $from)->orWhere(fn (Builder $query) => $query
+                    ->whereNotNull("{$groups}.resolved_at")
+                    // Reopened in the window: no occurrence stored between the resolution and the window. Occurrences
+                    // are throttled, so the first one after the resolution may be missing, never one before the window.
+                    ->whereNotExists(fn (Builder $query) => $query->from(ExceptionsModule::OCCURRENCES)
+                        ->where('kind', 'exception')
+                        ->whereColumn(ExceptionsModule::OCCURRENCES.'.signature', "{$groups}.signature")
+                        ->whereColumn(ExceptionsModule::OCCURRENCES.'.recorded_at', '>', "{$groups}.resolved_at")
+                        ->where(ExceptionsModule::OCCURRENCES.'.recorded_at', '<', $from)))),
             $fingerprints,
             "{$groups}.signature",
             'fingerprint',

@@ -168,18 +168,32 @@ class QueueQueries
      */
     public function sizes(CarbonInterface $since, ?int $limit = self::MAX_QUEUES, array $include = []): Collection
     {
-        // Each size is a call to the queue backend, repeated by every dashboard refresh.
-        return collect($this->spyglass->cache()->remember(
-            'spyglass:queue:sizes:v2:'.sha1(serialize([intdiv($since->getTimestamp(), 300), $limit, $include])),
-            5,
-            fn () => $this->queues($since, $limit)
+        // Each size is a call to the queue backend, repeated by every dashboard refresh. Live when the cache is down: the
+        // stuck-queue alert must not depend on it.
+        $key = 'spyglass:queue:sizes:v2:'.sha1(serialize([intdiv($since->getTimestamp(), 300), $limit, $include]));
+
+        try {
+            $sizes = $this->spyglass->cache()->get($key);
+        } catch (Throwable) {
+            $sizes = null;
+        }
+
+        if (! is_array($sizes)) {
+            $sizes = $this->queues($since, $limit)
                 ->concat($include)
                 ->unique(fn (array $queue) => $queue['connection']."\0".$queue['queue'])
                 ->sortBy([['connection', 'asc'], ['queue', 'asc']])
                 ->map(fn (array $queue) => $this->queueSizes($queue['connection'], $queue['queue']))
                 ->values()
-                ->all(),
-        ));
+                ->all();
+
+            try {
+                $this->spyglass->cache()->put($key, $sizes, 5);
+            } catch (Throwable) {
+            }
+        }
+
+        return collect($sizes);
     }
 
     /**

@@ -8,6 +8,7 @@ use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
@@ -54,6 +55,9 @@ class Monitor
 
     /** Hours after which a key its condition no longer reports is forgotten. */
     protected const int FORGET_AFTER = 24;
+
+    /** Seconds within which the next run confirms a pending key: about two runs. Later, it is pending anew. */
+    protected const int CONFIRM_WITHIN = 150;
 
     protected ?CarbonInterface $deadline = null;
 
@@ -138,28 +142,33 @@ class Monitor
      */
     protected function evaluate(array $channels): void
     {
-        $evaluated = [];
+        $conditions = array_filter(
+            $this->conditions(),
+            fn (array $definition, string $condition) => config("spyglass.alerts.conditions.{$condition}") && $this->spyglass->enabled($definition['module']),
+            ARRAY_FILTER_USE_BOTH,
+        );
 
-        foreach ($this->conditions() as $condition => $definition) {
-            if (! config("spyglass.alerts.conditions.{$condition}") || ! $this->spyglass->enabled($definition['module'])) {
-                continue;
-            }
+        // Before the evaluation, so a key back on this run is a new failure: without an evaluation there is no recovery
+        // to tell.
+        $this->table()
+            ->where(fn (Builder $query) => $query
+                ->whereNotIn('condition', array_keys($conditions))
+                ->orWhere('evaluated_at', '<', $this->stamp(Date::now()->subHours(self::FORGET_AFTER))))
+            ->delete();
 
-            $evaluated[] = $condition;
-
+        foreach ($conditions as $condition => $definition) {
             try {
                 $this->update($condition, $definition, $channels);
             } catch (Throwable $e) {
+                // A pending key is confirmed only by the next evaluation. If this fails too, `CONFIRM_WITHIN` expires it.
+                try {
+                    $this->table()->where('condition', $condition)->where('status', 'pending')->delete();
+                } catch (Throwable) {
+                }
+
                 $this->spyglass->report("Spyglass could not evaluate the {$condition} alerts", $e);
             }
         }
-
-        // Without an evaluation there is no recovery to tell, and a key coming back long after is a new failure.
-        $this->table()
-            ->where(fn (Builder $query) => $query
-                ->whereNotIn('condition', $evaluated)
-                ->orWhere('evaluated_at', '<', $this->stamp(Date::now()->subHours(self::FORGET_AFTER))))
-            ->delete();
     }
 
     /**
@@ -168,17 +177,9 @@ class Monitor
      */
     protected function update(string $condition, array $definition, array $channels): void
     {
-        $rows = $this->table()->where('condition', $condition)->get()->keyBy('key');
-        $now = Date::now();
-
-        try {
-            $results = $definition['evaluate'](array_values(array_map(strval(...), $rows->keys()->all())));
-        } catch (Throwable $e) {
-            // A pending key is confirmed only by the next evaluation.
-            $this->table()->where('condition', $condition)->where('status', 'pending')->delete();
-
-            throw $e;
-        }
+        $rows = $this->rows($condition);
+        $results = $definition['evaluate'](array_values(array_map(strval(...), $rows->keys()->all())));
+        $confirmFrom = Date::now()->subSeconds(self::CONFIRM_WITHIN);
 
         foreach ($results as $key => $alert) {
             $key = (string) $key;
@@ -194,8 +195,13 @@ class Monitor
 
             /** @var Alert|null $stored */
             $stored = $row === null ? null : json_decode($row->alert, true);
+            $episode = $alert['episode'] ?? null;
             // Its failure supersedes a recovery still owed.
-            $fresh = $row === null || $row->status === 'resolved' || ($stored['episode'] ?? null) !== ($alert['episode'] ?? null);
+            $fresh = $row === null
+                || $row->status === 'resolved'
+                || ($row->status === 'pending' && Date::parse($row->evaluated_at, 'UTC')->lt($confirmFrom))
+                // Not to null: that is a resolution undone, with no occurrence since.
+                || ($episode !== null && $episode !== ($stored['episode'] ?? null));
 
             if ($fresh && ($definition['confirm'] ?? false)) {
                 $this->save($condition, $key, 'pending', $alert, []);
@@ -209,8 +215,9 @@ class Monitor
             foreach ($channels as $channel => $route) {
                 $last = $notified[$channel] ?? null;
 
-                if (($last === null || $this->remind($last, $alert, $now)) && $this->send($channel, $route, $alert, $last === null ? 'failing' : 'reminder')) {
-                    $notified[$channel] = $this->stamp($now);
+                if (($last === null || $this->remind($last, $alert)) && $this->send($channel, $route, $alert, $last === null ? 'failing' : 'reminder')) {
+                    // At the send: an occurrence during a slow run is not news to it.
+                    $notified[$channel] = $this->stamp(Date::now());
                 }
             }
 
@@ -224,10 +231,21 @@ class Monitor
     }
 
     /**
+     * The state of each key of the condition, by key.
+     *
+     * @return Collection<string, stdClass>
+     */
+    protected function rows(string $condition): Collection
+    {
+        return $this->table()->where('condition', $condition)->get()->keyBy('key');
+    }
+
+    /**
      * @param  Alert  $alert
      */
-    protected function remind(string $last, array $alert, CarbonInterface $now): bool
+    protected function remind(string $last, array $alert): bool
     {
+        $now = Date::now();
         $hours = config('spyglass.alerts.remind_after');
         $last = Date::parse($last, 'UTC');
 
@@ -357,7 +375,7 @@ class Monitor
         foreach (app(ScheduleQueries::class)->tasks() as $task) {
             $status = $task['last_run']['status'] ?? null;
 
-            if (! $task['removed'] && ! $task['missed'] && $status === 'running') {
+            if (! $task['missed'] && $status === 'running') {
                 unset($results[$task['key']]);
 
                 continue;
@@ -369,8 +387,7 @@ class Monitor
                 continue;
             }
 
-            // The arguments of a command can hold secrets.
-            $name = in_array($task['type'], ['command', 'exec'], true) ? (string) strtok((string) $task['label'], ' ') : (string) $task['label'];
+            $name = $this->taskName($task);
             $status = $task['missed'] ? 'missed' : (string) $status;
 
             $results[$task['key']] = [
@@ -386,6 +403,22 @@ class Monitor
         }
 
         return $results;
+    }
+
+    /**
+     * Its description, else a name without the command line, whose arguments, or environment for a shell command, can
+     * hold secrets: an Artisan command's name alone.
+     *
+     * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
+     */
+    protected function taskName(array $task): string
+    {
+        return match (true) {
+            filled($task['description']) => (string) $task['description'],
+            $task['type'] === 'command' => (preg_split('/\s+/u', trim(mb_scrub((string) $task['label'], 'UTF-8'))) ?: [''])[0],
+            $task['type'] === 'exec' => 'shell command',
+            default => (string) $task['label'],
+        };
     }
 
     /**
@@ -503,9 +536,10 @@ class Monitor
      */
     protected function message(mixed $value, int $length = 200): ?string
     {
-        $line = trim(preg_split('/\R/', trim((string) $value), 2)[0] ?? '');
+        // Valid UTF-8 first: the pattern fails on anything else.
+        $line = trim((preg_split('/\R/u', mb_scrub((string) $value, 'UTF-8'), 2) ?: [''])[0]);
 
-        return $line === '' ? null : Text::clip($line, $length).(mb_strlen($line) > $length ? '…' : '');
+        return $line === '' ? null : (mb_strlen($line) > $length ? Text::clip($line, $length).'…' : $line);
     }
 
     protected function datetime(mixed $value): string
