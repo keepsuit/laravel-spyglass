@@ -261,7 +261,7 @@ describe('metrics', function () {
 
         expect(mb_check_encoding($body, 'UTF-8'))->toBeTrue()
             ->and($body)->toContain('queue="bad?"');
-    });
+    })->skip(fn () => DB::getDriverName() !== 'sqlite', 'Only SQLite stores invalid UTF-8.');
 
     it('exposes the stuck threshold of each queue', function () {
         config()->set(moduleKey('queue').'.stuck_after', ['*' => 600, 'database:emails' => 60]);
