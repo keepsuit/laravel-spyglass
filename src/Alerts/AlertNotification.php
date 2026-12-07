@@ -20,9 +20,8 @@ class AlertNotification extends Notification
 {
     /**
      * @param  StoredAlert  $alert
-     * @param  'failing'|'reminder'|'resolved'  $state
      */
-    public function __construct(public readonly array $alert, public readonly string $state) {}
+    public function __construct(public readonly array $alert, public readonly NotificationKind $kind) {}
 
     /**
      * @return list<string>
@@ -34,10 +33,10 @@ class AlertNotification extends Notification
 
     public function subject(): string
     {
-        return '['.config('app.name').'] '.match ($this->state) {
-            'failing' => $this->alert['subject'],
-            'reminder' => 'Still failing: '.$this->alert['subject'],
-            'resolved' => $this->alert['resolved'],
+        return '['.config('app.name').'] '.match ($this->kind) {
+            NotificationKind::Failing => $this->alert['subject'],
+            NotificationKind::Reminder => 'Still failing: '.$this->alert['subject'],
+            NotificationKind::Resolved => $this->alert['resolved'],
         };
     }
 
@@ -48,7 +47,7 @@ class AlertNotification extends Notification
      */
     public function lines(): array
     {
-        return $this->state === 'resolved' ? [] : $this->alert['lines'];
+        return $this->kind === NotificationKind::Resolved ? [] : $this->alert['lines'];
     }
 
     /**
@@ -70,7 +69,7 @@ class AlertNotification extends Notification
      */
     public function promptUrl(): ?string
     {
-        return $this->state === 'resolved' || $this->alert['prompt'] === null || ! Route::has('spyglass.index')
+        return $this->kind === NotificationKind::Resolved || $this->alert['prompt'] === null || ! Route::has('spyglass.index')
             ? null
             : rtrim(route('spyglass.index'), '/').'/api/'.$this->alert['prompt'];
     }
@@ -87,7 +86,7 @@ class AlertNotification extends Notification
             $mail->action('Open in Spyglass', $url);
         }
 
-        return $this->state === 'resolved' ? $mail->success() : $mail->error();
+        return $this->kind === NotificationKind::Resolved ? $mail->success() : $mail->error();
     }
 
     /**
@@ -117,6 +116,6 @@ class AlertNotification extends Notification
      */
     public function toArray(object $notifiable): array
     {
-        return ['subject' => $this->subject(), 'state' => $this->state, 'lines' => $this->lines(), 'url' => $this->url(), 'prompt_url' => $this->promptUrl()];
+        return ['subject' => $this->subject(), 'state' => $this->kind->value, 'lines' => $this->lines(), 'url' => $this->url(), 'prompt_url' => $this->promptUrl()];
     }
 }

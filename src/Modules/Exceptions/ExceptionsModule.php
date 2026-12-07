@@ -19,6 +19,7 @@ use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ExceptionsController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Support\Candidates;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
@@ -117,7 +118,7 @@ class ExceptionsModule extends Module
             try {
                 $fingerprint = ExceptionFingerprint::for($e);
                 [$file, $line] = ExceptionFingerprint::location($e);
-                $now = Date::now('UTC')->format('Y-m-d H:i:s.v');
+                $now = Spyglass::stamp(Date::now());
                 $message = $this->message($e);
                 $source = app(Sources::class)->current($e);
 
@@ -386,15 +387,12 @@ class ExceptionsModule extends Module
      */
     protected function newGroups(array $fingerprints, CarbonInterface $since, int $limit): array
     {
-        $results = array_fill_keys($fingerprints, false);
-
-        foreach (app(ExceptionQueries::class)->unresolved($since, $fingerprints, $limit) as $group) {
-            $fingerprint = (string) data_get($group, 'fingerprint');
+        return Candidates::alerts($fingerprints, app(ExceptionQueries::class)->unresolved($since, $fingerprints, $limit), 'fingerprint', function (object $group, string $fingerprint) {
             $class = (string) data_get($group, 'class');
             $file = data_get($group, 'file');
             $resolvedAt = data_get($group, 'resolved_at');
 
-            $results[$fingerprint] = new Alert(
+            return new Alert(
                 subject: ($resolvedAt === null ? 'New' : 'Reopened')." exception: {$class}",
                 resolved: "Exception resolved: {$class}",
                 lines: array_values(array_filter([
@@ -409,8 +407,6 @@ class ExceptionsModule extends Module
                 episode: $resolvedAt === null ? null : (string) $resolvedAt,
                 activeAt: Date::parse((string) data_get($group, 'last_seen_at'), 'UTC'),
             );
-        }
-
-        return $results;
+        });
     }
 }

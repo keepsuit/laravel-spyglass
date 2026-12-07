@@ -6,8 +6,8 @@ use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Spyglass;
 
 /**
- * Signals that something stopped without producing any event: the scheduler heartbeat, the last run of
- * `spyglass:monitor`, and the last evaluation of the alerts. The queue heartbeats are `QueueQueries::heartbeats()`.
+ * The scheduler heartbeat and the last evaluation of the alerts: something that stops produces no event. The queue
+ * heartbeats are `QueueQueries::heartbeats()`.
  *
  * @internal
  */
@@ -47,7 +47,7 @@ class Heartbeats
     protected function record(string $name): void
     {
         $this->spyglass->connection()->table(Sources::GROUPS)->upsert(
-            ['kind' => self::KIND, 'signature' => sha1($name), 'source_type' => '', 'source_hash' => '', 'last_seen_at' => Date::now('UTC')->format('Y-m-d H:i:s.v')],
+            ['kind' => self::KIND, 'signature' => sha1($name), 'source_type' => '', 'source_hash' => '', 'last_seen_at' => Spyglass::stamp(Date::now())],
             ['kind', 'signature', 'source_type', 'source_hash'],
             ['last_seen_at'],
         );

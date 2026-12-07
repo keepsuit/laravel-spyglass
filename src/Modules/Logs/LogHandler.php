@@ -116,7 +116,7 @@ class LogHandler extends AbstractHandler
                 'level' => $result['level'],
                 'message' => $result['message'],
                 'body' => $result['log_context'],
-                'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v'),
+                'recorded_at' => Spyglass::stamp(Date::now()),
                 ...Arr::except($result['source'], ['route', 'name']),
             ]);
         }

@@ -12,7 +12,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
- * The endpoints for external monitoring: a health check for uptime monitors and Prometheus metrics.
+ * The endpoints for external monitoring: the health endpoint for uptime monitors and the metrics endpoint for Prometheus.
  *
  * @internal
  */

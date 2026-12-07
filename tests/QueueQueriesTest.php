@@ -202,6 +202,8 @@ it('caches queue sizes for a few seconds', function () {
 });
 
 it('reads queue sizes and leaves them empty when the driver cannot report them', function () {
+    // The oldest pending age is in whole seconds: a second boundary between push and read makes it 1.
+    $this->freezeTime();
     config()->set('queue.connections.broken', ['driver' => 'missing']);
     queueAggregate(now()->toDateTimeString(), 'default', 'A');
     queueAggregate(now()->toDateTimeString(), 'default', 'B');

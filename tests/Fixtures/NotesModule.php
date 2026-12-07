@@ -34,7 +34,7 @@ class NotesModule extends Module
             Spyglass::insert('spyglass_entries', [
                 'kind' => 'notes',
                 'signature' => sha1($request->string('text')),
-                'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v'),
+                'recorded_at' => Spyglass::stamp(Date::now()),
                 'message' => $request->string('text'),
             ]);
 

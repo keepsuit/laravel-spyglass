@@ -22,6 +22,7 @@ use Keepsuit\Spyglass\Modules\Module;
  * @method static mixed ignore(\Closure $callback)
  * @method static bool isIgnoring()
  * @method static void report(string $message, \Throwable $e)
+ * @method static string stamp(\Carbon\CarbonInterface $time)
  *
  * @see \Keepsuit\Spyglass\Spyglass
  */

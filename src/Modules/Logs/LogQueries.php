@@ -51,8 +51,8 @@ class LogQueries
             ->where(array_intersect_key($filters, array_flip(['level', 'scope'])))
             ->when(isset($filters['levels']), fn (Builder $query) => $query->whereIn('level', $filters['levels'] ?? []))
             // Whole seconds at both ends: `to` takes in the milliseconds of its second.
-            ->when($filters['from'] ?? null, fn (Builder $query, CarbonInterface $from) => $query->where('recorded_at', '>=', $from->copy()->utc()->startOfSecond()->format('Y-m-d H:i:s.v')))
-            ->when($filters['to'] ?? null, fn (Builder $query, CarbonInterface $to) => $query->where('recorded_at', '<', $to->copy()->utc()->startOfSecond()->addSecond()->format('Y-m-d H:i:s.v')))
+            ->when($filters['from'] ?? null, fn (Builder $query, CarbonInterface $from) => $query->where('recorded_at', '>=', Spyglass::stamp($from->copy()->startOfSecond())))
+            ->when($filters['to'] ?? null, fn (Builder $query, CarbonInterface $to) => $query->where('recorded_at', '<', Spyglass::stamp($to->copy()->startOfSecond()->addSecond())))
             ->orderByDesc('recorded_at')
             ->orderByDesc('id')
             ->simplePaginate(max(1, min($perPage, 100)), page: $page);
@@ -69,16 +69,15 @@ class LogQueries
     public function messages(array $levels, CarbonInterface $since, array $fingerprints = [], int $limit = 100): array
     {
         return Candidates::of(
-            fn () => $this->spyglass->connection()->table(LogsModule::ENTRIES)
+            fn (?array $keys) => $this->spyglass->connection()->table(LogsModule::ENTRIES)
                 ->select('signature as fingerprint', 'level')
                 ->selectRaw('count(*) as count, max(id) as id, max(message) as message, max(recorded_at) as last_seen_at')
                 ->where('kind', 'log')
                 ->whereIn('level', $levels)
-                ->where('recorded_at', '>=', $since->copy()->utc()->format('Y-m-d H:i:s.v'))
+                ->where('recorded_at', '>=', Spyglass::stamp($since))
+                ->when($keys !== null, fn (Builder $query) => $query->whereIn('signature', $keys))
                 ->groupBy('signature', 'level'),
-            fn () => null,
             $fingerprints,
-            'signature',
             'fingerprint',
             'last_seen_at',
             max(1, min($limit, 100)),

@@ -50,7 +50,7 @@ class ExceptionQueries
             ->when(($filters['status'] ?? null) === 'unresolved', fn (Builder $query) => $this->whereUnresolved($query))
             ->when(($filters['status'] ?? null) === 'resolved', fn (Builder $query) => $this->whereResolved($query))
             ->when(isset($filters['class']), fn (Builder $query) => $query->where(ExceptionsModule::GROUPS.'.class', $filters['class'] ?? null))
-            ->when($filters['from'] ?? null, fn (Builder $query, CarbonInterface $from) => $query->where("{$table}.last_seen_at", '>=', $from->copy()->utc()->format('Y-m-d H:i:s.v')))
+            ->when($filters['from'] ?? null, fn (Builder $query, CarbonInterface $from) => $query->where("{$table}.last_seen_at", '>=', Spyglass::stamp($from)))
             ->when($sort, fn (Builder $query, array $sort) => $query->orderBy("{$table}.{$sort[0]}", $sort[1] ? 'desc' : 'asc'))
             ->orderByDesc("{$table}.last_seen_at")
             ->orderByDesc(ExceptionsModule::GROUPS.'.id')
@@ -108,22 +108,24 @@ class ExceptionQueries
     public function unresolved(CarbonInterface $since, array $fingerprints = [], int $limit = 100): array
     {
         $groups = ExceptionsModule::GROUPS;
-        $from = $since->copy()->utc()->format('Y-m-d H:i:s.v');
+        $from = Spyglass::stamp($since);
 
         return Candidates::of(
-            fn () => $this->whereUnresolved($this->groupsTable()),
-            fn (Builder $query) => $query->where("{$groups}.last_seen_at", '>=', $from)
-                ->where(fn (Builder $query) => $query->where("{$groups}.first_seen_at", '>=', $from)->orWhere(fn (Builder $query) => $query
-                    ->whereNotNull("{$groups}.resolved_at")
-                    // Reopened in the window: no occurrence stored between the resolution and the window. Occurrences
-                    // are throttled, so the first one after the resolution may be missing, never one before the window.
-                    ->whereNotExists(fn (Builder $query) => $query->from(ExceptionsModule::OCCURRENCES)
-                        ->where('kind', 'exception')
-                        ->whereColumn(ExceptionsModule::OCCURRENCES.'.signature', "{$groups}.signature")
-                        ->whereColumn(ExceptionsModule::OCCURRENCES.'.recorded_at', '>', "{$groups}.resolved_at")
-                        ->where(ExceptionsModule::OCCURRENCES.'.recorded_at', '<', $from)))),
+            fn (?array $keys) => $this->whereUnresolved($this->groupsTable())->when(
+                $keys !== null,
+                fn (Builder $query) => $query->whereIn("{$groups}.signature", $keys),
+                fn (Builder $query) => $query->where("{$groups}.last_seen_at", '>=', $from)
+                    ->where(fn (Builder $query) => $query->where("{$groups}.first_seen_at", '>=', $from)->orWhere(fn (Builder $query) => $query
+                        ->whereNotNull("{$groups}.resolved_at")
+                        // Reopened in the window: no occurrence stored between the resolution and the window. Occurrences
+                        // are throttled, so the first one after the resolution may be missing, never one before the window.
+                        ->whereNotExists(fn (Builder $query) => $query->from(ExceptionsModule::OCCURRENCES)
+                            ->where('kind', 'exception')
+                            ->whereColumn(ExceptionsModule::OCCURRENCES.'.signature', "{$groups}.signature")
+                            ->whereColumn(ExceptionsModule::OCCURRENCES.'.recorded_at', '>', "{$groups}.resolved_at")
+                            ->where(ExceptionsModule::OCCURRENCES.'.recorded_at', '<', $from)))),
+            ),
             $fingerprints,
-            "{$groups}.signature",
             'fingerprint',
             "{$groups}.last_seen_at",
             $this->clamp($limit),
@@ -204,7 +206,7 @@ class ExceptionQueries
     public function resolve(string $fingerprint): bool
     {
         return $this->whereUnresolved($this->groupsTable()->where('signature', $fingerprint))
-            ->update(['resolved_at' => Date::now('UTC')->format('Y-m-d H:i:s.v')]) > 0;
+            ->update(['resolved_at' => Spyglass::stamp(Date::now())]) > 0;
     }
 
     public function unresolve(string $fingerprint): bool

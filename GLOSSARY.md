@@ -117,7 +117,7 @@ The state of a **Task** that is no longer in the application's schedule, still l
 _Avoid_: Stale, deleted
 
 **Scheduler heartbeat**:
-The last run of `spyglass:monitor`, which the package schedules every minute: its age tells whether the scheduler still runs.
+The last run of `spyglass:monitor`, which the package schedules every minute unless told not to: its age tells whether the scheduler still runs.
 _Avoid_: Ping, scheduler check
 
 **Sub-minute task**:
@@ -167,11 +167,11 @@ The jobs on a queue waiting for their delay to pass before they become **Pending
 _Avoid_: Scheduled, deferred
 
 **Queue heartbeat**:
-The age of the oldest **Pending** job of a queue, read live from the queue backend, and whether the queue is **Stuck**. Unavailable when the driver cannot report it.
+The age of the oldest **Pending** job of a queue, read from the queue backend and shared for a few seconds, and whether the queue is **Stuck**. Unavailable when the driver cannot report it.
 _Avoid_: Queue lag, wait time
 
 **Stuck**:
-A queue whose oldest **Pending** job has waited longer than the queue's threshold, read from its **Queue heartbeat**. Workers are not checked: a stuck queue is the signal that no worker takes its jobs. On redis the age counts from the dispatch, delays and releases included, so a delayed or released job can read as stuck as soon as it becomes pending.
+A queue whose oldest **Pending** job has waited longer than the queue's threshold, read from its **Queue heartbeat**. Workers are not checked: a stuck queue is the signal that no worker takes its jobs. On redis the age counts from when the job was queued, delays and releases included, so a delayed or released job can read as stuck as soon as it becomes pending.
 _Avoid_: Stalled, blocked, late
 
 ### Health
@@ -183,21 +183,21 @@ _Avoid_: Test, monitor, probe
 ### Alerts
 
 **Alert condition**:
-One thing `spyglass:monitor` checks on every run, declared by a **Module** and named `{module}.{condition}`, such as a **Stuck** queue (`queue.stuck`) or a **Health check** in error (`health.error`), per key: a **Fingerprint**, a **Task**, a queue, a check, a job class. Each key is failing, ok or unknown; unknown keeps its last state.
+One thing `spyglass:monitor` checks on every run, declared by a **Module** and named `{module}.{condition}`, such as a **Stuck** queue (`queue.stuck`) or a **Health check** in error (`health.error`), per key: a **Fingerprint**, a **Task**, a queue, a check, a job class. Each run reads a key as failing, ok or unknown; unknown keeps its last state. A key is kept as pending (failing, not yet confirmed by the next run, only for a condition that asks for it), failing, or resolved (recovered, with a recovery still owed to a channel).
 _Avoid_: Rule, trigger, monitor
 
 **Alert**:
-What an **Alert condition** reports for a failing key: a subject, a few lines of detail and a link to the dashboard. The channels receive it as a notification when the key starts failing, as a reminder while it is still failing, and once when it recovers.
+What an **Alert condition** reports for a failing key: a subject, a few lines of detail and a link to the dashboard. The channels receive it as a notification when the key starts failing, as a reminder every `alerts.remind_after` hours while it is still failing, if set, and once when it recovers.
 _Avoid_: Incident, page
 
 ### Monitoring endpoints
 
 **Health endpoint**:
-The URL an uptime monitor calls with its token: ok, or failing with the late **Scheduler heartbeat** and the **Health checks** in error.
+The URL an uptime monitor calls, with its token if one is set: ok, or failing with a **Scheduler heartbeat** that is late, unknown or unreadable and the **Health checks** in error.
 _Avoid_: Health check, status page, ping
 
 **Metrics endpoint**:
-The URL Prometheus scrapes with its token, exposing the **Scheduler heartbeat** and the **Metric families** of the enabled modules as gauges.
+The URL Prometheus scrapes, with its token if one is set, exposing the **Scheduler heartbeat** and the **Metric families** of the enabled modules as gauges.
 _Avoid_: Exporter, stats
 
 **Metric family**:

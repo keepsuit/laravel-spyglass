@@ -93,7 +93,7 @@ final class Buckets
             ->selectRaw("{$bucket} as bucket, count(*) as total")
             ->when($by, fn (Builder $query, string $by) => $query->addSelect($by)->groupBy($by))
             ->where('kind', $kind)
-            ->where('recorded_at', '>=', $from->copy()->utc()->format('Y-m-d H:i:s.v'))
+            ->where('recorded_at', '>=', Spyglass::stamp($from))
             ->groupByRaw($bucket);
 
         if ($where !== null) {

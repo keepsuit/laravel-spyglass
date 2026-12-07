@@ -159,8 +159,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
         if (config('spyglass.schedule_monitor')) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
-                // The scheduler still runs in maintenance mode: its heartbeat must not go stale. In the background:
-                // its work must not delay the other tasks of the minute.
+                // The scheduler still runs in maintenance mode; in the background, not to delay the minute's other tasks.
                 $schedule->command(MonitorCommand::class)->everyMinute()->evenInMaintenanceMode()->runInBackground();
             });
         }
@@ -223,8 +222,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
             return;
         }
 
-        // Without the dashboard's domain, middleware and gate: an in-cluster scrape reaches the service by its own
-        // host name, and the endpoints check their token themselves, statelessly.
+        // Outside the dashboard's domain and middleware: an in-cluster scrape uses the pod's own host name.
         Route::prefix(trim((string) config('spyglass.path'), '/').'/monitoring')->name('spyglass.monitoring.')->group(function () {
             foreach (['metrics', 'health'] as $endpoint) {
                 if (MonitoringController::enabled($endpoint)) {

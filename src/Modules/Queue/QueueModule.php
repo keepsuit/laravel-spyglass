@@ -30,13 +30,13 @@ use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\QueueController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Support\Candidates;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\JobName;
+use Keepsuit\Spyglass\Support\QueueName;
 use Keepsuit\Spyglass\Support\Text;
 use Throwable;
 use WeakMap;
-
-use function Illuminate\Support\enum_value;
 
 /**
  * Sync jobs are left out: they are never queued and never reach the failer.
@@ -81,7 +81,7 @@ class QueueModule extends Module
 
             $this->count(
                 $event->connectionName,
-                $this->queueName($event->connectionName, $event->queue),
+                QueueName::of($event->connectionName, $event->queue),
                 JobName::from($payload),
                 'queued',
                 static::config('aggregate_by_scope') ? Spyglass::captureContext()['scope'] : null,
@@ -129,16 +129,6 @@ class QueueModule extends Module
     }
 
     /**
-     * The same queue name on dispatch and in the worker. SQS workers report the queue URL.
-     */
-    public function queueName(string $connection, mixed $queue): string
-    {
-        $queue = (string) (enum_value($queue) ?? config("queue.connections.{$connection}.queue") ?? 'default');
-
-        return filter_var($queue, FILTER_VALIDATE_URL) === false ? $queue : Str::afterLast(rtrim($queue, '/'), '/');
-    }
-
-    /**
      * Jobs report the queue the driver stores them in: an SQS URL with prefix and suffix, the target of a
      * queue forward. The worker pops its queues in order, so the first one stored where the job was is its own.
      */
@@ -152,12 +142,12 @@ class QueueModule extends Module
 
             foreach (explode(',', $this->workerQueues[1]) as $name) {
                 if ($name === $stored || (method_exists($queue, 'getQueue') && $queue->getQueue($name) === $stored)) {
-                    return $this->queueName($connection, $name);
+                    return QueueName::of($connection, $name);
                 }
             }
         }
 
-        return $this->queueName($connection, $stored);
+        return QueueName::of($connection, $stored);
     }
 
     /**
@@ -529,13 +519,13 @@ class QueueModule extends Module
                 ),
             );
         } catch (Throwable $e) {
-            Spyglass::report('Spyglass could not read the queue ages for the metrics', $e);
+            Spyglass::report('Spyglass could not read the queue ages for the metrics endpoint', $e);
         }
 
         try {
             $families[] = new Family('queue_failed_jobs', 'Failed jobs kept until retried, forgotten or pruned.', [[[], app(QueueQueries::class)->countFailedJobs()]]);
         } catch (Throwable $e) {
-            Spyglass::report('Spyglass could not read the failed jobs for the metrics', $e);
+            Spyglass::report('Spyglass could not read the failed jobs for the metrics endpoint', $e);
         }
 
         return $families;
@@ -588,24 +578,17 @@ class QueueModule extends Module
      */
     protected function failedJobs(array $jobs, CarbonInterface $since, int $limit): array
     {
-        $results = array_fill_keys($jobs, false);
-        $minutes = (int) round($since->diffInMinutes(Date::now()));
+        $minutes = Text::minutesSince($since);
 
-        foreach (app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit) as $row) {
-            $job = (string) data_get($row, 'job');
-
-            $results[$job] = new Alert(
-                subject: "Failed jobs: {$job}",
-                resolved: "No failed jobs for {$minutes} minutes: {$job}",
-                lines: [
-                    "Failed in the last {$minutes} minutes: ".data_get($row, 'count'),
-                    'Last failed: '.Text::datetime(data_get($row, 'last_failed_at')),
-                ],
-                path: 'queue?'.http_build_query(['job' => $job]),
-                prompt: 'queue/failed-jobs/'.rawurlencode((string) data_get($row, 'uuid')).'?format=agent-markdown',
-            );
-        }
-
-        return $results;
+        return Candidates::alerts($jobs, app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit), 'job', fn (object $row, string $job) => new Alert(
+            subject: "Failed jobs: {$job}",
+            resolved: "No failed jobs for {$minutes}: {$job}",
+            lines: [
+                "Failed in the last {$minutes}: ".data_get($row, 'count'),
+                'Last failed: '.Text::datetime(data_get($row, 'last_failed_at')),
+            ],
+            path: 'queue?'.http_build_query(['job' => $job]),
+            prompt: 'queue/failed-jobs/'.rawurlencode((string) data_get($row, 'uuid')).'?format=agent-markdown',
+        ));
     }
 }
