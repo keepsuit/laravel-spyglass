@@ -105,7 +105,8 @@ class HealthQueries
             $checks[] = $this->check('version', 'Application version', 'info', (string) $version);
         }
 
-        foreach (HealthModule::config('packages') ?? [] as $label => $package) {
+        // Two labels can name the same package: one check per package.
+        foreach (array_unique((array) (HealthModule::config('packages') ?? [])) as $label => $package) {
             if (InstalledVersions::isInstalled($package)) {
                 $version = (string) InstalledVersions::getPrettyVersion($package);
                 $reference = InstalledVersions::getReference($package);

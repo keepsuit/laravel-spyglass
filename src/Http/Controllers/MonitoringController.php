@@ -197,8 +197,7 @@ class MonitoringController
         }
 
         if (! is_array($checks)) {
-            // Two package labels can name the same package.
-            $checks = array_values(collect(app(HealthQueries::class)->checks())->unique('key')->all());
+            $checks = app(HealthQueries::class)->checks();
 
             try {
                 $this->spyglass->cache()->put($key, $checks, self::CHECKS_FOR);
