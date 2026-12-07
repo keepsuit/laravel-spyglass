@@ -22,8 +22,8 @@ trait WithMonitoringEndpoints
         $this->enableModule($app, HealthModule::class);
 
         $app['config']->set([
-            'spyglass.metrics.token' => 'metrics-secret',
-            'spyglass.health.token' => 'health-secret',
+            'spyglass.monitoring.metrics.token' => 'metrics-secret',
+            'spyglass.monitoring.health.token' => 'health-secret',
             // Only the checks a test breaks.
             'spyglass.modules.'.HealthModule::class.'.connections' => [],
             'spyglass.modules.'.HealthModule::class.'.cache_stores' => [],
