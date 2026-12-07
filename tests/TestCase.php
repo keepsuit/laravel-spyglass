@@ -75,6 +75,8 @@ class TestCase extends Orchestra
             'cache.default' => 'array',
             'queue.default' => 'database',
             'queue.failed.driver' => 'null',
+            // A task every minute would run in every test of the schedule.
+            'spyglass.schedule_monitor' => false,
             'spyglass.modules' => [TestModule::class => ['enabled' => true, 'retention' => ['entries' => 7]]],
             ...$this->bootConfig,
         ]);

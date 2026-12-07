@@ -32,12 +32,12 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | Module | Shows |
 |---|---|
 | **Schedule** | Every scheduled task with its last run, duration, outcome and output, the next run and missed tasks |
-| **Queue** | Queued, processed, failed, released and timed out jobs per queue and job class, pending, running and delayed sizes, failed jobs with retry and delete |
+| **Queue** | Queued, processed, failed, released and timed out jobs per queue and job class, pending, running and delayed sizes, the age of the oldest pending job and stuck queues, failed jobs with retry and delete |
 | **Exceptions** | Exceptions grouped by class and location, with their occurrences, sources and trace, first and last seen, whether they are ongoing and how often they occur, resolve, and reopen on a new occurrence |
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
 | **Health** | Database and cache latency, pending jobs per queue, debug mode in production, PHP, Laravel and package versions, the deployed version |
 
-Not available yet: scheduler and queue heartbeats, alerts and on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
+Not available yet: alerts, monitoring endpoints and on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
 
 ## Requirements
 
@@ -175,6 +175,20 @@ With stancl/tenancy, set `SPYGLASS_CACHE_STORE` to a store that its `CacheTenanc
 Schedule::command('spyglass:prune')->dailyAt('03:00');
 ```
 
+### Heartbeats
+
+A stopped scheduler or a stuck queue produces no event, so Spyglass reads them as heartbeats.
+
+- **Scheduler heartbeat.** `spyglass:monitor` is scheduled every minute, in the background and also in maintenance mode, and stores the time of its last run in `spyglass_groups` (kind `heartbeat`): a cache flush does not reset it. A stopped scheduler also stops `spyglass:monitor`, so this heartbeat is meant to be checked from outside the application. With `schedule_monitor` set to `false`, schedule `spyglass:monitor` yourself, every minute, or the heartbeat stays unknown.
+- **Queue heartbeats.** The age of the oldest pending job of each queue, read live from the queue backend with `creationTimeOfOldestPendingJob()`. A queue is stuck when it is older than its threshold in the queue module's `stuck_after` option, in seconds, keyed by `connection:queue`, with `*` for the others (default 600, 10 minutes). Behind a `failover` connection the queue is looked up as `<backend connection>:<queue>`, then `<failover connection>:<queue>` for each failover connection that reaches the backend, then `*`. Worker presence is not checked: zero workers can be normal with an autoscaler, which reacts to a pending job. `spyglass:status` shows every queue seen in the aggregates retention, plus the default queue of the default connection even before its first job (of every connection it reaches when it is a `failover`, as a job pushed during an outage of the first one stays on a later one; `sync`, `null`, `deferred` and `background` connections run the job in place and are skipped), and counts the stuck ones in its queue `count`. The queue page shows the first 20 queues seen in the last 24 hours. An age is unavailable when the driver cannot report it, or when the oldest pending job has no creation time, such as a raw redis payload.
+
+| Queue driver | Oldest pending job age |
+|---|---|
+| `database` | Supported, from the job's `available_at`: a released job counts from when it became available again |
+| `redis` | Supported, from the `createdAt` of the job at the head of the queue, set when the job is dispatched: a delayed or released job counts from its dispatch, so it can read as stuck as soon as it becomes pending |
+| `failover` | As the connection that stores the jobs, the first one while it works. If an existing connection is turned into a `failover` wrapper, its retained `<old connection>:<queue>` aggregates can count a stuck queue twice until they age out of `retention.aggregates` |
+| `sqs`, `beanstalkd`, `sync`, `null` and other drivers | Unavailable: Laravel does not report it, and Spyglass shows it as unavailable |
+
 ## Stored data
 
 Spyglass never stores job payloads, query bindings or the driver message of query errors: only their SQLSTATE, the driver error code and the SQL with placeholders. It masks query string values unless they are allowed by `query_allowlist`.
@@ -213,7 +227,7 @@ if (class_exists(\Keepsuit\Spyglass\Spyglass::class)) {
 
 The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key: a list or a scalar the application sets replaces the default whole, so `[]` empties a list. A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. Call it from `register()`, in any order with Spyglass's own provider: the defaults are in the config as soon as it returns. A deferred provider is not supported: loaded once Spyglass has booted, its module has no routes or listeners, and Spyglass, when enabled, logs a warning. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
 
-The module's static `name()` is its key in URLs and in the API, its menu label (`Str::headline()` of it), and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, or `exception` or `log`, the kinds the exceptions and logs modules still use.
+The module's static `name()` is its key in URLs and in the API, its menu label (`Str::headline()` of it), and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, or `exception`, `log` or `heartbeat`, the kinds the exceptions and logs modules and the heartbeats still use.
 
 ### Hooks
 
@@ -277,7 +291,7 @@ Spyglass gives a coding agent the same reports as the dashboard, from the consol
 
 | Command | Shows |
 |---|---|
-| `spyglass:status` | What needs attention in each enabled module: unresolved exceptions, failed jobs and warning+ logs in the last 24 hours, failing scheduled tasks and health checks |
+| `spyglass:status` | What needs attention in each enabled module: unresolved exceptions, failed jobs and warning+ logs in the last 24 hours, failing scheduled tasks and health checks, and the age of the oldest pending job of each queue, with the stuck ones counted in the queue summary |
 | `spyglass:exceptions` | Exception groups (`--since`, `--scope`, `--unresolved`, `--limit`) |
 | `spyglass:exception {fingerprint}` | An exception with the first frames of its trace, its application frames, sources and latest occurrences (`--scope`, `--limit`, default 5, `--full` for every stored frame) |
 | `spyglass:jobs --failed` | Failed jobs, or one with `spyglass:jobs {uuid}`, which includes the trace of its exception, shown as in `spyglass:exception` |

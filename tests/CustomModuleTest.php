@@ -90,6 +90,7 @@ it('rejects a module whose name cannot be its kind or is taken', function (strin
     'empty' => '',
     'reserved for exceptions' => 'exception',
     'reserved for logs' => 'log',
+    'reserved for the heartbeats' => 'heartbeat',
     'reserved for the overview' => 'overview',
     'reserved for the module list' => 'modules',
     'taken by a registered module' => 'notes',

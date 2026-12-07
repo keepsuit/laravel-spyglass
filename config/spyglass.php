@@ -44,6 +44,12 @@ return [
     'schedule_prune' => true,
 
     /*
+     * Register `spyglass:monitor` in the application schedule (every minute). Its last run is the scheduler
+     * heartbeat: without it, the heartbeat is unknown.
+     */
+    'schedule_monitor' => true,
+
+    /*
      * Modules, in dashboard order. A module left out is disabled. Retention values are in days.
      */
     'modules' => [
@@ -72,6 +78,11 @@ return [
             ],
             // Also keep aggregates per scope, next to the totals. Adds a row per active scope.
             'aggregate_by_scope' => false,
+            // Seconds the oldest pending job of a queue can wait before the queue is stuck, by `connection:queue`;
+            // `*` for the others. Behind a `failover` connection, the backend's key wins over the failover's.
+            'stuck_after' => [
+                '*' => 600,
+            ],
         ],
 
         Modules\Exceptions\ExceptionsModule::class => [

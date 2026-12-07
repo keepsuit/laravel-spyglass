@@ -32,6 +32,7 @@ use Keepsuit\Spyglass\Commands\ExceptionsCommand;
 use Keepsuit\Spyglass\Commands\ForgetCommand;
 use Keepsuit\Spyglass\Commands\JobsCommand;
 use Keepsuit\Spyglass\Commands\LogsCommand;
+use Keepsuit\Spyglass\Commands\MonitorCommand;
 use Keepsuit\Spyglass\Commands\PruneCommand;
 use Keepsuit\Spyglass\Commands\ResolveCommand;
 use Keepsuit\Spyglass\Commands\RetryCommand;
@@ -60,6 +61,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
             ->hasMigration('create_spyglass_tables')
             ->hasCommands([
                 PruneCommand::class,
+                MonitorCommand::class,
                 StatusCommand::class,
                 ExceptionsCommand::class,
                 ExceptionCommand::class,
@@ -153,6 +155,14 @@ class SpyglassServiceProvider extends PackageServiceProvider
                 ], CheckCsrfToken::class);
             }
         });
+
+        if (config('spyglass.schedule_monitor')) {
+            $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
+                // The scheduler still runs in maintenance mode: its heartbeat must not go stale. In the background:
+                // its work must not delay the other tasks of the minute.
+                $schedule->command(MonitorCommand::class)->everyMinute()->evenInMaintenanceMode()->runInBackground();
+            });
+        }
 
         if (config('spyglass.schedule_prune')) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {

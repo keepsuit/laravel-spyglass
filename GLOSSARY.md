@@ -116,6 +116,10 @@ _Avoid_: Ignored, cancelled
 The state of a **Task** that is no longer in the application's schedule, still listed with its past **Runs**.
 _Avoid_: Stale, deleted
 
+**Scheduler heartbeat**:
+The last run of `spyglass:monitor`, which the package schedules every minute: its age tells whether the scheduler still runs.
+_Avoid_: Ping, scheduler check
+
 **Sub-minute task**:
 A **Task** that runs more than once a minute.
 _Avoid_: Frequent task, seconds task
@@ -161,6 +165,14 @@ _Avoid_: Reserved, in progress
 **Delayed**:
 The jobs on a queue waiting for their delay to pass before they become **Pending**.
 _Avoid_: Scheduled, deferred
+
+**Queue heartbeat**:
+The age of the oldest **Pending** job of a queue, read live from the queue backend, and whether the queue is **Stuck**. Unavailable when the driver cannot report it.
+_Avoid_: Queue lag, wait time
+
+**Stuck**:
+A queue whose oldest **Pending** job has waited longer than the queue's threshold, read from its **Queue heartbeat**. Workers are not checked: a stuck queue is the signal that no worker takes its jobs. On redis the age counts from the dispatch, delays and releases included, so a delayed or released job can read as stuck as soon as it becomes pending.
+_Avoid_: Stalled, blocked, late
 
 ### Health
 
