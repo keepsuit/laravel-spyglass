@@ -3,8 +3,10 @@
 namespace Keepsuit\Spyglass\Tests;
 
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Application;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Facade;
 use Keepsuit\Spyglass\Http\Controllers\DashboardController;
@@ -13,10 +15,13 @@ use Keepsuit\Spyglass\SpyglassServiceProvider;
 use Keepsuit\Spyglass\Tests\Fixtures\TestModule;
 use Orchestra\Testbench\Concerns\WithLaravelMigrations;
 use Orchestra\Testbench\TestCase as Orchestra;
+use Throwable;
+
+use function Orchestra\Testbench\default_migration_path;
 
 /**
- * No `RefreshDatabase`: flushes must run at transaction level 0 as in production. Testbench migrates
- * before each test and rolls back after it.
+ * No `RefreshDatabase`: flushes must run at transaction level 0 as in production. On in-memory SQLite, Testbench
+ * migrates before each test and rolls back after it; a server database is emptied instead.
  */
 class TestCase extends Orchestra
 {
@@ -32,6 +37,11 @@ class TestCase extends Orchestra
 
     /** @var array<string, mixed> */
     protected array $bootConfig = [];
+
+    /** @var list<string>|null tables of a server database, migrated once per process */
+    protected static ?array $tables = null;
+
+    protected bool $emptied = false;
 
     protected function setUp(): void
     {
@@ -49,7 +59,14 @@ class TestCase extends Orchestra
     {
         $this->assertSame([], array_map(fn (MessageLogged $e) => $e->message, $this->spyglassErrors), 'Unexpected Spyglass errors were logged.');
 
+        $db = $this->app['db'];
+
         parent::tearDown();
+
+        // Now, not when the cycle collector frees the application: fast tests pile up connections past MySQL's limit.
+        foreach ($db->getConnections() as $connection) {
+            $connection->disconnect();
+        }
     }
 
     protected function getPackageProviders($app): array
@@ -85,6 +102,50 @@ class TestCase extends Orchestra
     protected function defineDatabaseMigrations(): void
     {
         $this->loadMigrationsFrom(__DIR__.'/database/migrations');
+    }
+
+    protected function loadMigrationsFrom(array|string $paths): void
+    {
+        $this->usesSqliteInMemoryDatabaseConnection() ? parent::loadMigrationsFrom($paths) : $this->emptyServerDatabase();
+    }
+
+    protected function loadLaravelMigrations(array|string $database = []): void
+    {
+        $this->usesSqliteInMemoryDatabaseConnection() ? parent::loadLaravelMigrations($database) : $this->emptyServerDatabase();
+    }
+
+    /**
+     * Every table migrated once per process, then emptied before each test: migrating and rolling back for each test took
+     * most of a MySQL run. A test may lack the tables of a module it does not enable on SQLite only.
+     */
+    protected function emptyServerDatabase(): void
+    {
+        if ($this->emptied) {
+            return;
+        }
+
+        $this->emptied = true;
+        $db = DB::connection();
+
+        if (static::$tables !== null) {
+            try {
+                $rows = (array) $db->query()->select(array_map(fn (string $table) => $db->table($table)->selectRaw('1')->limit(1), array_combine(static::$tables, static::$tables)))->first();
+
+                foreach (array_keys(array_filter($rows)) as $table) {
+                    $db->table($table)->truncate();
+                }
+
+                return;
+            } catch (Throwable) {
+                // A test dropped a table.
+            }
+        }
+
+        $this->app[Kernel::class]->call('migrate:fresh', [
+            '--path' => [default_migration_path(), __DIR__.'/database/migrations', __DIR__.'/../database/migrations'],
+            '--realpath' => true,
+        ]);
+        static::$tables = array_values(array_diff(array_column($db->getSchemaBuilder()->getTables(), 'name'), ['migrations']));
     }
 
     /**
