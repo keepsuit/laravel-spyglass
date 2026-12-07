@@ -12,6 +12,9 @@ use Keepsuit\Spyglass\Support\Text;
  */
 final class Markdown
 {
+    /** Null means the queue driver cannot report it, which a row would otherwise drop as empty. */
+    protected const UNAVAILABLE = ['oldest_pending_seconds', 'stuck'];
+
     protected const PLAIN = ['summary', 'label', 'description', 'detail', 'status', 'last_status', 'level', 'source_type', 'type', 'since', 'occurrences_sampling'];
 
     /**
@@ -54,7 +57,7 @@ final class Markdown
         }
 
         // Rows repeat per item, so empty fields are dropped; headers keep them, there "none" is the answer.
-        $fields = self::fields(array_filter($row, fn ($value) => $value !== null && $value !== []));
+        $fields = self::fields(array_filter($row, fn ($value, $key) => ($value !== null || in_array($key, self::UNAVAILABLE, true)) && $value !== [], ARRAY_FILTER_USE_BOTH));
 
         return implode(' · ', array_map(fn ($key, $value) => "{$key}: {$value}", array_keys($fields), $fields));
     }
@@ -89,6 +92,7 @@ final class Markdown
     protected static function value(mixed $value, string $key): string
     {
         return match (true) {
+            $value === null && in_array($key, self::UNAVAILABLE, true) => 'unavailable',
             $value === null => '-',
             $value === [] => 'none',
             is_bool($value) => $value ? 'yes' : 'no',

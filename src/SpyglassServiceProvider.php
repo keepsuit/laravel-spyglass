@@ -158,8 +158,9 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
         if (config('spyglass.schedule_monitor')) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
-                // The scheduler still runs in maintenance mode: its heartbeat must not go stale.
-                $schedule->command(MonitorCommand::class)->everyMinute()->evenInMaintenanceMode();
+                // The scheduler still runs in maintenance mode: its heartbeat must not go stale. In the background:
+                // its work must not delay the other tasks of the minute.
+                $schedule->command(MonitorCommand::class)->everyMinute()->evenInMaintenanceMode()->runInBackground();
             });
         }
 

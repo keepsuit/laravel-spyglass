@@ -177,10 +177,10 @@ Schedule::command('spyglass:prune')->dailyAt('03:00');
 
 ### Heartbeats
 
-A stopped scheduler or a stuck queue produces no event, so Spyglass reads them as heartbeats:
+A stopped scheduler or a stuck queue produces no event, so Spyglass reads them as heartbeats.
 
-- **Scheduler.** `spyglass:monitor` is scheduled every minute, also in maintenance mode, and stores the time of its last run in `spyglass_groups` (kind `heartbeat`): a cache flush does not reset it. A stopped scheduler also stops `spyglass:monitor`, so this heartbeat is meant to be checked from outside the application. With `schedule_monitor` set to `false`, schedule `spyglass:monitor` yourself, every minute, or the heartbeat stays unknown.
-- **Queues.** The age of the oldest pending job of each queue, read live from the queue backend with `creationTimeOfOldestPendingJob()`. A queue is stuck when it is older than its threshold in the queue module's `stuck_after` option, in seconds, keyed by `connection:queue`, with `*` for the others (default 600, 10 minutes). Worker presence is not checked: zero workers can be normal with an autoscaler, which reacts to a pending job. `spyglass:status` and the queue page show the age of the queues seen in the aggregates retention (the last 24 hours on the queue page).
+- **Scheduler heartbeat.** `spyglass:monitor` is scheduled every minute, in the background and also in maintenance mode, and stores the time of its last run in `spyglass_groups` (kind `heartbeat`): a cache flush does not reset it. A stopped scheduler also stops `spyglass:monitor`, so this heartbeat is meant to be checked from outside the application. With `schedule_monitor` set to `false`, schedule `spyglass:monitor` yourself, every minute, or the heartbeat stays unknown.
+- **Queue heartbeats.** The age of the oldest pending job of each queue, read live from the queue backend with `creationTimeOfOldestPendingJob()`. A queue is stuck when it is older than its threshold in the queue module's `stuck_after` option, in seconds, keyed by `connection:queue`, with `*` for the others (default 600, 10 minutes). Worker presence is not checked: zero workers can be normal with an autoscaler, which reacts to a pending job. `spyglass:status` shows every queue seen in the aggregates retention, plus the default queue of the default connection even before its first job, and counts the stuck ones in its queue `count`. The queue page shows the first 20 queues seen in the last 24 hours. An age is unavailable when the driver cannot report it, or when the oldest pending job has no creation time, such as a raw redis payload.
 
 | Queue driver | Oldest pending job age |
 |---|---|

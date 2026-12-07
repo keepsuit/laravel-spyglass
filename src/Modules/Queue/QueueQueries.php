@@ -14,7 +14,10 @@ use Keepsuit\Spyglass\Spyglass;
 use Throwable;
 
 /**
- * Read side of the queue module. Every query is bounded.
+ * Read side of the queue module. Every query is bounded, except the queue list of the heartbeats.
+ *
+ * @phpstan-type QueueSize array{connection: string, queue: string, pending: ?int, running: ?int, delayed: ?int, oldest_pending_seconds: ?int, stuck_after_seconds: int, stuck: ?bool}
+ * @phpstan-type QueueHeartbeat array{connection: string, queue: string, pending: ?int, oldest_pending_seconds: ?int, stuck_after_seconds: int, stuck: ?bool}
  *
  * @internal
  */
@@ -128,29 +131,35 @@ class QueueQueries
     }
 
     /**
-     * Current sizes of the queues seen since `$since`, with the age in seconds of the oldest pending job (0 without
-     * one) and whether it waited longer than `stuck_after`. A value is null when the driver cannot report it.
+     * Current sizes of the queues seen since `$since`, at most `$limit` of them (null: all), plus the `$include` ones,
+     * with the age in seconds of the oldest pending job (0 without one) and whether it waited longer than
+     * `stuck_after`. A value is null when the driver cannot report it.
      *
-     * @return Collection<int, array{connection: string, queue: string, pending: ?int, running: ?int, delayed: ?int, oldest_pending_seconds: ?int, stuck_after_seconds: int, stuck: ?bool}>
+     * @param  list<array{connection: string, queue: string}>  $include
+     * @return Collection<int, QueueSize>
      */
-    public function sizes(CarbonInterface $since): Collection
+    public function sizes(CarbonInterface $since, ?int $limit = self::MAX_QUEUES, array $include = []): Collection
     {
         // Each size is a call to the queue backend, repeated by every dashboard refresh.
         return collect($this->spyglass->cache()->remember(
-            'spyglass:queue:sizes:v2:'.intdiv($since->getTimestamp(), 300),
+            'spyglass:queue:sizes:v2:'.sha1(serialize([intdiv($since->getTimestamp(), 300), $limit, $include])),
             5,
-            fn () => $this->queues($since)
+            fn () => $this->queues($since, $limit)
+                ->concat($include)
+                ->unique(fn (array $queue) => $queue['connection']."\0".$queue['queue'])
+                ->sortBy([['connection', 'asc'], ['queue', 'asc']])
                 ->map(fn (array $queue) => $this->queueSizes($queue['connection'], $queue['queue']))
+                ->values()
                 ->all(),
         ));
     }
 
     /**
-     * Queues seen since `$since`.
+     * Queues seen since `$since`, at most `$limit` of them (null: all).
      *
      * @return Collection<int, array{connection: string, queue: string}>
      */
-    public function queues(CarbonInterface $since): Collection
+    public function queues(CarbonInterface $since, ?int $limit = self::MAX_QUEUES): Collection
     {
         return $this->spyglass->connection()->table(QueueModule::AGGREGATES)
             ->where('scope', '')
@@ -158,24 +167,25 @@ class QueueQueries
             ->distinct()
             ->orderBy('connection')
             ->orderBy('queue')
-            ->limit(self::MAX_QUEUES)
+            ->when($limit !== null, fn (Builder $query) => $query->limit((int) $limit))
             ->get(['connection', 'queue'])
             ->map(fn (object $row) => ['connection' => (string) $row->connection, 'queue' => (string) $row->queue]);
     }
 
     /**
-     * @return array{connection: string, queue: string, pending: ?int, running: ?int, delayed: ?int, oldest_pending_seconds: ?int, stuck_after_seconds: int, stuck: ?bool}
+     * @return QueueSize
      */
     protected function queueSizes(string $connection, string $queue): array
     {
         $thresholds = (array) QueueModule::config('stuck_after', []);
         $stuckAfter = (int) ($thresholds["{$connection}:{$queue}"] ?? $thresholds['*'] ?? 600);
-        $oldest = $this->oldestPending($connection, $queue);
+        $pending = $this->size(fn () => Queue::connection($connection)->pendingSize($queue));
+        $oldest = $this->oldestPending($connection, $queue, $pending);
 
         return [
             'connection' => $connection,
             'queue' => $queue,
-            'pending' => $this->size(fn () => Queue::connection($connection)->pendingSize($queue)),
+            'pending' => $pending,
             'running' => $this->size(fn () => Queue::connection($connection)->reservedSize($queue)),
             'delayed' => $this->size(fn () => Queue::connection($connection)->delayedSize($queue)),
             'oldest_pending_seconds' => $oldest,
@@ -185,10 +195,10 @@ class QueueQueries
     }
 
     /**
-     * Seconds since the oldest pending job was created, 0 without one. The other drivers return null whether or not
-     * a job is pending.
+     * Seconds since the oldest pending job was created, 0 when the queue has none. Null when the driver cannot report
+     * it, including a pending job without a creation time, such as a raw redis payload.
      */
-    protected function oldestPending(string $connection, string $queue): ?int
+    protected function oldestPending(string $connection, string $queue, ?int $pending): ?int
     {
         if (! $this->reportsOldestPending($connection)) {
             return null;
@@ -200,7 +210,11 @@ class QueueQueries
             return null;
         }
 
-        return is_numeric($created) ? max(0, now()->getTimestamp() - (int) $created) : 0;
+        if (is_numeric($created)) {
+            return max(0, now()->getTimestamp() - (int) $created);
+        }
+
+        return $pending === 0 ? 0 : null;
     }
 
     /**

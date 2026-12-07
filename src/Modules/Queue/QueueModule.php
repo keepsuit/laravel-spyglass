@@ -129,7 +129,7 @@ class QueueModule extends Module
     /**
      * The same queue name on dispatch and in the worker. SQS workers report the queue URL.
      */
-    protected function queueName(string $connection, mixed $queue): string
+    public function queueName(string $connection, mixed $queue): string
     {
         $queue = (string) (enum_value($queue) ?? config("queue.connections.{$connection}.queue") ?? 'default');
 
@@ -494,6 +494,7 @@ class QueueModule extends Module
         return [
             ...$status,
             'summary' => $status['summary'].($stuck > 0 ? ", {$stuck} stuck queues" : ''),
+            'count' => $status['count'] + $stuck,
             'queues' => $queues,
         ];
     }

@@ -9,7 +9,9 @@ use Keepsuit\Spyglass\Spyglass;
 
 /**
  * Signals that something stopped without producing any event: the scheduler heartbeat, the last run of
- * `spyglass:monitor`, and the age of the oldest pending job of each queue.
+ * `spyglass:monitor`, and the queue heartbeats, the age of the oldest pending job of each queue.
+ *
+ * @phpstan-import-type QueueHeartbeat from QueueQueries
  *
  * @internal
  */
@@ -43,12 +45,12 @@ class Heartbeats
     }
 
     /**
-     * The queues seen within the aggregates retention, with the age in seconds of their oldest pending job (0 without
-     * one) and whether it waited longer than their `stuck_after`. `oldest_pending_seconds` and `stuck` are null when the
-     * driver cannot report them. Empty when the queue module is disabled. On redis the age counts from the dispatch,
-     * delay and releases included.
+     * The queue heartbeats of every queue seen within the aggregates retention and of the default queue, with the age
+     * in seconds of their oldest pending job (0 without one) and whether it waited longer than their `stuck_after`.
+     * `oldest_pending_seconds` and `stuck` are null when the driver cannot report them. Empty when the queue module is
+     * disabled. On redis the age counts from the dispatch, delay and releases included.
      *
-     * @return list<array{connection: string, queue: string, pending: ?int, oldest_pending_seconds: ?int, stuck_after_seconds: int, stuck: ?bool}>
+     * @return list<QueueHeartbeat>
      */
     public function queues(): array
     {
@@ -60,7 +62,10 @@ class Heartbeats
         $days = QueueModule::config('retention.aggregates');
         $since = Date::now()->subDays(is_numeric($days) ? (int) $days : 7);
         $keys = array_flip(['connection', 'queue', 'pending', 'oldest_pending_seconds', 'stuck_after_seconds', 'stuck']);
+        // Even never dispatched to since Spyglass was installed.
+        $connection = (string) config('queue.default');
+        $default = ['connection' => $connection, 'queue' => app(QueueModule::class)->queueName($connection, null)];
 
-        return array_values(app(QueueQueries::class)->sizes($since)->map(fn (array $queue) => array_intersect_key($queue, $keys))->all());
+        return array_values(app(QueueQueries::class)->sizes($since, null, [$default])->map(fn (array $queue) => array_intersect_key($queue, $keys))->all());
     }
 }

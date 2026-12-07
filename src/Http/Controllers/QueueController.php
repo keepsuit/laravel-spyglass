@@ -81,8 +81,12 @@ class QueueController extends Controller
                 Widget::field('stuck', 'Status', 'status', tones: ['Stuck' => 'error']),
             ], $sizes->filter(fn (array $size) => ! isset($filters['queue']) || $size['queue'] === $filters['queue'])->map(fn (array $size) => [
                 ...$size,
-                'oldest_pending' => $size['oldest_pending_seconds'] === null ? 'Unavailable' : $size['oldest_pending_seconds'] * 1000,
-                'stuck' => $size['stuck'] ? 'Stuck' : null,
+                'oldest_pending' => $size['oldest_pending_seconds'] === null ? null : $size['oldest_pending_seconds'] * 1000,
+                'stuck' => match ($size['stuck']) {
+                    true => 'Stuck',
+                    null => 'Unavailable',
+                    false => null,
+                },
             ]), filters: ['queue']),
             Widget::table('jobs', 'Jobs', [
                 Widget::field('job', 'Job', 'link', sortable: true),
