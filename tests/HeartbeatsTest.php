@@ -146,6 +146,26 @@ it('always checks the default queue of the default connection, even never dispat
     ]);
 });
 
+it('checks the default queue of the first connection behind a default failover connection', function (bool $dispatched) {
+    $this->freezeSecond();
+    config()->set(['queue.default' => 'failover', 'queue.connections.failover' => ['driver' => 'failover', 'connections' => ['database', 'sync']]]);
+
+    if ($dispatched) {
+        heartbeatQueue('database', 'default');
+    }
+
+    Queue::connection('database')->push(new QueueJob);
+
+    $this->travel(11)->minutes();
+
+    Artisan::call('spyglass:status', ['--json' => true]);
+    $queue = json_decode(Artisan::output(), true)['modules']['queue'];
+
+    expect($queue['queues'])->toBe([
+        ['connection' => 'database', 'queue' => 'default', 'pending' => 1, 'oldest_pending_seconds' => 660, 'stuck_after_seconds' => 600, 'stuck' => true],
+    ])->and($queue['count'])->toBe(1);
+})->with(['never dispatched' => false, 'dispatch recorded' => true]);
+
 it('checks every queue, past the cap of the queue page', function () {
     foreach (range(1, 21) as $i) {
         heartbeatQueue('database', sprintf('q%02d', $i));

@@ -220,15 +220,28 @@ class QueueQueries
     /**
      * A failover connection reads its first connection.
      */
-    protected function reportsOldestPending(string $connection, int $depth = 0): bool
+    protected function reportsOldestPending(string $connection): bool
     {
-        $config = config("queue.connections.{$connection}");
+        return in_array(config('queue.connections.'.$this->backendConnection($connection).'.driver'), ['database', 'redis'], true);
+    }
 
-        return match ($config['driver'] ?? null) {
-            'database', 'redis' => true,
-            'failover' => $depth < 5 && is_string($first = $config['connections'][0] ?? null) && $this->reportsOldestPending($first, $depth + 1),
-            default => false,
-        };
+    /**
+     * The connection that stores the jobs: a failover connection pushes to its first connection while it works.
+     */
+    public function backendConnection(string $connection): string
+    {
+        // Bounded: failover connections can point at each other.
+        for ($depth = 0; $depth < 5 && config("queue.connections.{$connection}.driver") === 'failover'; $depth++) {
+            $first = config("queue.connections.{$connection}.connections.0");
+
+            if (! is_string($first)) {
+                break;
+            }
+
+            $connection = $first;
+        }
+
+        return $connection;
     }
 
     public function retry(string $uuid): Outcome
