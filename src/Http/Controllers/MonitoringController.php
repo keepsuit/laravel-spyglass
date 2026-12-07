@@ -21,14 +21,20 @@ class MonitoringController
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * The token of the endpoint, null when it is off: monitoring disabled, or anything but a non-blank string.
+     * Whether the endpoint is on: enabled, and its token unset or a string. Any other token keeps it off, never open.
      */
-    public static function token(string $endpoint): ?string
+    public static function enabled(string $endpoint): bool
     {
-        if (! config('spyglass.monitoring.enabled', true)) {
-            return null;
-        }
+        $token = config("spyglass.monitoring.{$endpoint}.token");
 
+        return (bool) config("spyglass.monitoring.{$endpoint}.enabled") && ($token === null || is_string($token));
+    }
+
+    /**
+     * The token the endpoint requires, null when it is open.
+     */
+    protected static function token(string $endpoint): ?string
+    {
         $token = config("spyglass.monitoring.{$endpoint}.token");
 
         return is_string($token) && trim($token) !== '' ? $token : null;
@@ -95,9 +101,9 @@ class MonitoringController
         $plain = fn (int $status, string $text, array $headers = []) => response($text, $status, ['Content-Type' => 'text/plain; charset=utf-8', ...$headers]);
 
         return match (true) {
-            // Cached routes outlive the removal of the token.
-            $token === null => $plain(404, 'Not Found'),
-            $given === null || ! hash_equals($token, $given) => $plain(401, 'Unauthorized', ['WWW-Authenticate' => 'Bearer']),
+            // Cached routes outlive the endpoint being turned off.
+            ! self::enabled($endpoint) => $plain(404, 'Not Found'),
+            $token !== null && ($given === null || ! hash_equals($token, $given)) => $plain(401, 'Unauthorized', ['WWW-Authenticate' => 'Bearer']),
             default => null,
         };
     }

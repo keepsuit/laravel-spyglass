@@ -6,7 +6,7 @@ use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 
 /**
- * Every shipped module, with both endpoint tokens set before the routes are registered.
+ * Every shipped module, with both endpoints enabled behind a token before the routes are registered.
  */
 trait WithMonitoringEndpoints
 {
@@ -22,7 +22,9 @@ trait WithMonitoringEndpoints
         $this->enableModule($app, HealthModule::class);
 
         $app['config']->set([
+            'spyglass.monitoring.metrics.enabled' => true,
             'spyglass.monitoring.metrics.token' => 'metrics-secret',
+            'spyglass.monitoring.health.enabled' => true,
             'spyglass.monitoring.health.token' => 'health-secret',
             // Only the checks a test breaks.
             'spyglass.modules.'.HealthModule::class.'.connections' => [],

@@ -237,10 +237,12 @@ Modules\Logs\LogsModule::class => [
 
 ### Monitoring endpoints
 
-Two endpoints let external monitoring check the application, including a stopped scheduler, which `spyglass:monitor` cannot report on its own. Each is registered only once its token is set, and neither while `monitoring.enabled` (`SPYGLASS_MONITORING_ENABLED`) is `false`: an endpoint that is off answers 404.
+Two endpoints let external monitoring check the application, including a stopped scheduler, which `spyglass:monitor` cannot report on its own. Each is off until enabled, and is registered only then. With a token it requires it, else it is open: keep an endpoint without a token behind `monitoring.middleware` or the network.
 
 ```dotenv
+SPYGLASS_METRICS_ENABLED=true
 SPYGLASS_METRICS_TOKEN=a-long-random-string
+SPYGLASS_HEALTH_ENABLED=true
 SPYGLASS_HEALTH_TOKEN=another-long-random-string
 ```
 
@@ -249,7 +251,7 @@ SPYGLASS_HEALTH_TOKEN=another-long-random-string
 | Health | `/spyglass/monitoring/health` | `Authorization: Bearer <token>`, or `?token=<token>` |
 | Prometheus metrics | `/spyglass/monitoring/metrics` | `Authorization: Bearer <token>` only |
 
-The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any host: an in-cluster scrape reaches the pod by its own address. They skip the dashboard's `middleware` and gate, with no session, cookie or CSRF check; the application's global middleware still runs. The tokens are compared in constant time, and a token that is not a non-blank string leaves its endpoint off. Laravel reads a bearer token up to its first comma: use one without commas, such as `openssl rand -hex 32`. In maintenance mode Laravel answers both with 503, while the scheduler heartbeat keeps running: to keep them up during a deploy, exclude them in `bootstrap/app.php` with `$middleware->preventRequestsDuringMaintenance(except: ['spyglass/monitoring/*'])`. With `route:cache`, set the tokens before caching the routes: a route cached without its token stays unregistered, and one whose token is removed answers 404.
+The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any host: an in-cluster scrape reaches the pod by its own address. They skip the dashboard's `middleware` and gate, with no session, cookie or CSRF check; the application's global middleware still runs. The tokens are compared in constant time. A blank token counts as none, and one that is not a string keeps its endpoint off. Laravel reads a bearer token up to its first comma: use one without commas, such as `openssl rand -hex 32`. In maintenance mode Laravel answers both with 503, while the scheduler heartbeat keeps running: to keep them up during a deploy, exclude them in `bootstrap/app.php` with `$middleware->preventRequestsDuringMaintenance(except: ['spyglass/monitoring/*'])`. With `route:cache`, enable the endpoints before caching the routes: a route cached while disabled stays unregistered, and one disabled afterwards answers 404. The tokens are read on each request.
 
 **Health** answers `200` with `{"status": "ok", "failing": []}` when everything is fine, and `503` with the failing checks otherwise, by key and status only, never their message: it is meant for uptime monitors on the internet.
 
@@ -306,7 +308,7 @@ spec:
           key: metrics-token
 ```
 
-The token comes from the Secret at runtime: with `route:cache` run while building the image, the route is cached without it and stays unregistered. Cache the routes when the container starts instead, with the environment in place.
+The token comes from the Secret at runtime, read on each request. `SPYGLASS_METRICS_ENABLED` must be set before `route:cache`: when the routes are cached while building the image, set it there too.
 
 A `PrometheusRule` then alerts on the scheduler heartbeat and the queue age, against each queue's own threshold. `absent()` covers a scheduler that never ran and missing queue metric families, and `max` the same value read from several pods. A queue whose age cannot be read, such as a backend that stops answering, has no age sample to compare, so the rule also fires when `spyglass_queue_oldest_pending_job_age_available` is 0. That includes the drivers that never report an age, such as `sqs` or `sync`: leave their connections out by `connection`, as below with a connection named `sqs`:
 

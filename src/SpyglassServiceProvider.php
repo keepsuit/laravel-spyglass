@@ -229,7 +229,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
             ->middleware(config('spyglass.monitoring.middleware', []))
             ->name('spyglass.monitoring.')->group(function () {
                 foreach (['metrics', 'health'] as $endpoint) {
-                    if (MonitoringController::token($endpoint) !== null) {
+                    if (MonitoringController::enabled($endpoint)) {
                         Route::get($endpoint, [MonitoringController::class, $endpoint])->name($endpoint);
                     }
                 }
