@@ -204,7 +204,7 @@ it('gives up on a redis cache that does not answer after the timeout', function 
         ->and(microtime(true) - $start)->toBeGreaterThan(1.5)->toBeLessThan(3);
 })->skip(! extension_loaded('redis'), 'phpredis is not installed.');
 
-it('skips the database cache and queue once a database check failed', function () {
+it('skips the database cache once a database check failed, not the module checks', function () {
     config([
         'database.connections.down' => ['driver' => 'sqlite', 'database' => '/nonexistent/spyglass.sqlite', 'prefix' => ''],
         'cache.stores.db' => ['driver' => 'database', 'table' => 'cache'],
@@ -314,6 +314,10 @@ describe('custom modules', function () {
 
         expect(healthChecks()['checked:payments'])->toMatchArray(['status' => 'error', 'message' => 'RuntimeException: Gateway down']);
 
+        CheckedModule::$checks = fn () => ['payments' => ['Payments', fn () => ['fail', null]]];
+
+        expect(healthChecks()['checked:payments'])->toMatchArray(['status' => 'error', 'message' => 'UnexpectedValueException: Unknown health check status.']);
+
         CheckedModule::$checks = fn () => throw new RuntimeException('No list');
 
         expect(healthChecks()['checked'])->toMatchArray(['label' => 'Checked', 'status' => 'error', 'message' => 'RuntimeException: No list']);
@@ -336,8 +340,8 @@ describe('custom modules', function () {
     });
 
     it('keeps the first of two checks with the same key', function () {
-        CheckedModule::$name = 'database';
-        CheckedModule::$checks = fn () => [config('database.default') => ['Not a database', fn () => ['error', null]]];
+        CheckedModule::$name = 'package';
+        CheckedModule::$checks = fn () => ['keepsuit/laravel-spyglass' => ['Not a package', fn () => ['error', null]]];
 
         try {
             $checks = app(HealthQueries::class)->checks();
@@ -345,8 +349,8 @@ describe('custom modules', function () {
             CheckedModule::$name = 'checked';
         }
 
-        expect(array_values(array_filter($checks, fn (array $check) => $check['key'] === 'database:'.config('database.default'))))->toHaveCount(1)
-            ->and(healthChecks()['database:'.config('database.default')]['status'])->toBe('ok');
+        expect(array_count_values(array_column($checks, 'key')))->each->toBe(1)
+            ->and(collect($checks)->firstWhere('key', 'package:keepsuit/laravel-spyglass')['status'])->toBe('info');
     });
 });
 

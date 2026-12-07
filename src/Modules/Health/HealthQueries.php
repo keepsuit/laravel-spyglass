@@ -14,6 +14,7 @@ use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Text;
 use PDO;
 use Throwable;
+use UnexpectedValueException;
 
 /**
  * Checks of the application's services, run on demand: nothing is stored or cached.
@@ -49,7 +50,7 @@ class HealthQueries
             $databaseFailed = false;
             $storageAnswers = false;
             $storageAvailable = $this->spyglass->storageAvailable();
-            $keys = [];
+            $keys = array_fill_keys(array_column($checks, 'key'), true);
 
             // Connect and read timeouts of phpredis and mysqlnd connections opened from here on.
             $ini = [];
@@ -246,15 +247,17 @@ class HealthQueries
     }
 
     /**
-     * @param  Closure(): array{0: Status, 1: mixed, 2?: ?string}  $check
+     * @param  Closure(): array{0: string, 1: mixed, 2?: ?string}  $check
      * @return Check
      */
     protected function run(string $key, string $label, Closure $check): array
     {
         try {
             $result = $check();
+            // A custom check returning another status must not read as healthy.
+            $status = in_array($result[0], ['ok', 'info', 'warning', 'error'], true) ? $result[0] : throw new UnexpectedValueException('Unknown health check status.');
 
-            return $this->check($key, $label, $result[0], $result[1], $result[2] ?? null);
+            return $this->check($key, $label, $status, $result[1], $result[2] ?? null);
         } catch (Throwable $e) {
             return $this->check($key, $label, 'error', message: Text::clip($e::class.': '.ExceptionsModule::safeMessage($e), 1024));
         }
