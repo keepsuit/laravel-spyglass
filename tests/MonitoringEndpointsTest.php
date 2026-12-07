@@ -418,6 +418,16 @@ describe('module metrics', function () {
         $this->spyglassErrors = [];
     });
 
+    it('keeps the scheduler heartbeat name from a module while the heartbeat cannot be read', function () {
+        DB::connection(app(Spyglass::class)->connectionName())->getSchemaBuilder()->drop(Sources::GROUPS);
+        MeteredModule::$families = fn () => [new Family('scheduler_heartbeat_age_seconds', 'Shadowing the heartbeat.', [[[], 0]])];
+
+        $body = $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()->getContent();
+
+        expect($body)->not->toContain('spyglass_scheduler_heartbeat_age_seconds');
+        $this->spyglassErrors = [];
+    });
+
     it('rejects a name, a label name or a value Prometheus would refuse, and the spyglass_ prefix', function (string $name, array $labels, mixed $value = 1) {
         expect(fn () => new Family($name, 'Help.', [[$labels, $value]]))->toThrow(InvalidArgumentException::class);
     })->with([

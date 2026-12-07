@@ -115,12 +115,15 @@ class MonitoringController
         // Labelled apart from the module names, which have no spaces: a module named `scheduler` is not the heartbeat.
         $sources = [];
         $failures = [];
+        $exposed = [];
 
         try {
             $age = app(Heartbeats::class)->schedulerAge();
             $sources[] = ['scheduler heartbeat', [new Family('scheduler_heartbeat_age_seconds', 'Seconds since the last run of spyglass:monitor. Absent when it never ran.', $age === null ? [] : [[[], $age]])]];
         } catch (Throwable $e) {
             $failures['scheduler heartbeat'] = $e;
+            // Its absence is the stopped-scheduler signal: no module value may take its place.
+            $exposed['spyglass_scheduler_heartbeat_age_seconds'] = 'scheduler heartbeat';
         }
 
         try {
@@ -136,7 +139,6 @@ class MonitoringController
         }
 
         $body = '';
-        $exposed = [];
 
         foreach ($sources as [$source, $families]) {
             foreach ($families as $family) {
@@ -194,7 +196,7 @@ class MonitoringController
     }
 
     /**
-     * One report for the request: they are throttled to one a minute, so a second one would be lost.
+     * One report for the failures seen here: reports are throttled to one a minute, so a second one would be lost.
      *
      * @param  array<string, Throwable>  $failures
      */
