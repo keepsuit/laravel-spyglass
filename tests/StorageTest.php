@@ -70,7 +70,10 @@ it('keeps the application working when the storage server is unreachable', funct
     DB::connection($name)->setPdo($pdo);
 });
 
-it('publishes the migrations, in order', function () {
+it('publishes the migrations in order, and each one once', function () {
+    $this->artisan('vendor:publish', ['--tag' => 'spyglass-migrations'])->assertSuccessful();
+    $this->travel(1)->minutes();
+    // As an upgrade that adds a migration does.
     $this->artisan('vendor:publish', ['--tag' => 'spyglass-migrations'])->assertSuccessful();
 
     $published = glob(database_path('migrations/*_create_spyglass_*.php'));

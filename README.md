@@ -60,7 +60,7 @@ php artisan vendor:publish --tag="spyglass-migrations"
 php artisan migrate
 ```
 
-When upgrading from 0.2, publish only the new migration, `create_spyglass_alerts_table`, which creates `spyglass_alerts`: copy it from `vendor/keepsuit/laravel-spyglass/database/migrations` into `database/migrations` with a timestamp prefix, as `vendor:publish` would, and run `php artisan migrate`. Publishing the tag again would also publish `create_spyglass_tables` a second time.
+When upgrading from 0.2, publish the tag again and run `php artisan migrate`: it adds `create_spyglass_alerts_table`, which creates `spyglass_alerts`, and leaves the migration already published as it is.
 
 The tables are created on the `SPYGLASS_DB_CONNECTION` connection, or on the default connection when it is not set. In a multi-tenant application, keep the migration with the central migrations (for example `database/migrations`, not a tenant migrations path): Spyglass stores the entries of every tenant in one place, filterable by scope.
 

@@ -97,7 +97,8 @@ class ExceptionQueries
     }
 
     /**
-     * Unresolved groups last seen since `$since`, at most `$limit`, last seen first, or among `$fingerprints`, all of them.
+     * Unresolved groups last seen since `$since`, at most `$limit` others than `$fingerprints`, last seen first, and those
+     * among `$fingerprints`.
      * `resolved_at` is kept: set, the group was reopened.
      *
      * @param  list<string>  $fingerprints
@@ -105,11 +106,15 @@ class ExceptionQueries
      */
     public function unresolved(CarbonInterface $since, array $fingerprints = [], int $limit = 100): array
     {
+        $known = array_flip($fingerprints);
         $groups = $this->whereUnresolved($this->groupsTable())
             ->where(ExceptionsModule::GROUPS.'.last_seen_at', '>=', $since->copy()->utc()->format('Y-m-d H:i:s.v'))
             ->orderByDesc(ExceptionsModule::GROUPS.'.last_seen_at')
-            ->limit($this->clamp($limit))
+            // Past those of `$fingerprints`: a new group must not wait behind them.
+            ->limit($this->clamp($limit) + count($fingerprints))
             ->get()
+            ->reject(fn (object $group) => isset($known[(string) data_get($group, 'fingerprint')]))
+            ->take($this->clamp($limit))
             ->all();
 
         // Chunked: SQLite binds at most 999 parameters in older builds.

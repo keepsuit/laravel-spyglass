@@ -238,6 +238,71 @@ it('reminds every remind_after hours while still failing', function () {
     expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException', '[Shop] Still failing: New exception: RuntimeException']);
 });
 
+it('alerts for a new exception group even behind 100 already alerted', function () {
+    foreach (range(1, 100) as $i) {
+        seedExceptionGroup(sha1((string) $i), ['last_seen_at' => '2026-03-01 11:59:00']);
+    }
+
+    monitor();
+    seedExceptionGroup(str_repeat('a', 40), ['class' => LogicException::class, 'last_seen_at' => '2026-03-01 11:58:00']);
+    monitor();
+
+    expect(sentAlerts())->toHaveCount(101)->toContain('[Shop] New exception: LogicException');
+});
+
+it('sends no reminder with remind_after at 0', function () {
+    config()->set('spyglass.alerts.remind_after', 0);
+    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 11:59:00']);
+
+    monitor();
+    $this->travel(1)->minutes();
+    monitor();
+
+    expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException']);
+});
+
+it('retries a recovery that could not be sent, and resolves silently a failure nobody was told of', function () {
+    $pager = new ArrayObject(['broken' => false, 'sent' => []]);
+    Notification::swap($manager = new ChannelManager(app()));
+    $manager->extend('pager', fn () => new class($pager)
+    {
+        public function __construct(public ArrayObject $pager) {}
+
+        public function send(object $notifiable, AlertNotification $notification): void
+        {
+            throw_if($this->pager['broken'], new RuntimeException('Pager down'));
+            $this->pager['sent'] = [...$this->pager['sent'], $notification->subject()];
+        }
+    });
+    config()->set('spyglass.alerts.channels', ['pager' => 'ops']);
+    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 11:59:00']);
+
+    monitor();
+    $pager['broken'] = true;
+    DB::table('spyglass_groups')->where('signature', str_repeat('a', 40))->update(['resolved_at' => '2026-03-01 12:00:00']);
+    monitor();
+
+    expect(DB::table('spyglass_alerts')->value('status'))->toBe('resolved');
+    $this->spyglassErrors = [];
+
+    $pager['broken'] = false;
+    monitor();
+
+    expect($pager['sent'])->toBe(['[Shop] New exception: RuntimeException', '[Shop] Exception resolved: RuntimeException'])
+        ->and(DB::table('spyglass_alerts')->count())->toBe(0);
+
+    $pager['broken'] = true;
+    seedExceptionGroup(str_repeat('b', 40), ['last_seen_at' => '2026-03-01 11:59:00']);
+    monitor();
+    DB::table('spyglass_groups')->where('signature', str_repeat('b', 40))->update(['resolved_at' => '2026-03-01 12:00:00']);
+    $pager['broken'] = false;
+    monitor();
+
+    expect($pager['sent'])->toHaveCount(2)
+        ->and(DB::table('spyglass_alerts')->count())->toBe(0);
+    $this->spyglassErrors = [];
+});
+
 it('evaluates nothing without a channel route, and still records the heartbeat', function () {
     config()->set('spyglass.alerts.channels', ['mail' => null, 'slack' => '']);
     seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 11:59:00']);

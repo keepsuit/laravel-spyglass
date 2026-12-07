@@ -151,7 +151,7 @@ class Monitor
 
             foreach ($channels as $channel => $route) {
                 $last = $notified[$channel] ?? null;
-                $due = $last === null || (is_numeric($remind) && Date::parse($last, 'UTC')->addHours((float) $remind)->lte($now));
+                $due = $last === null || (is_numeric($remind) && $remind > 0 && Date::parse($last, 'UTC')->addHours((float) $remind)->lte($now));
 
                 if ($due && $this->send($channel, $route, $alert, $last === null ? 'failing' : 'reminder')) {
                     $notified[$channel] = $now->format('Y-m-d H:i:s.v');
@@ -424,7 +424,12 @@ class Monitor
      */
     protected function recent(array $keys, callable $query, string $column, callable $alert): array
     {
-        $rows = $query()->orderByDesc('count')->limit(self::LIMIT)->get()->all();
+        // Past the known keys: a new one must not wait behind them.
+        $known = array_flip($keys);
+        $rows = $query()->orderByDesc('count')->limit(self::LIMIT + count($keys))->get()
+            ->reject(fn (stdClass $row) => isset($known[(string) $row->{$column}]))
+            ->take(self::LIMIT)
+            ->all();
 
         foreach (array_chunk($keys, 500) as $chunk) {
             array_push($rows, ...$query()->whereIn($column, $chunk)->get()->all());

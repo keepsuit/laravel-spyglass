@@ -45,7 +45,7 @@ return [
 
     /*
      * Register `spyglass:monitor` in the application schedule (every minute). Its last run is the scheduler
-     * heartbeat: without it, the heartbeat is unknown.
+     * heartbeat, and it sends the alerts: without it, the heartbeat is unknown and no alert is sent.
      */
     'schedule_monitor' => true,
 
