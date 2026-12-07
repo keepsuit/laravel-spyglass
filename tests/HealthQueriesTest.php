@@ -9,6 +9,7 @@ use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Spyglass;
+use Keepsuit\Spyglass\Tests\Fixtures\CheckedModule;
 use Keepsuit\Spyglass\Tests\Fixtures\WithQueueModule;
 
 uses(WithQueueModule::class);
@@ -216,7 +217,7 @@ it('skips the database cache and queue once a database check failed', function (
     expect($checks['database:down']['status'])->toBe('error')
         ->and($checks['cache:db'])->toMatchArray(['status' => 'warning', 'message' => 'Skipped: a database check failed.'])
         ->and($checks['cache:array']['status'])->toBe('ok')
-        ->and($checks['queue:database:default'])->toMatchArray(['status' => 'warning', 'message' => 'Skipped: a database check failed.']);
+        ->and($checks['queue:database:default']['status'])->toBe('ok');
 });
 
 it('checks the default cache store with a real round trip, without leaving the key behind', function () {
@@ -240,13 +241,113 @@ it('reports a cache error without the query bindings', function () {
         ->and($check['message'])->not->toContain('spyglass:health:');
 });
 
-it('reports the pending jobs of the default queue without the queue module', function () {
-    config([moduleKey('queue').'.enabled' => false]);
+it('reports the pending jobs of the default queue when the storage does not answer', function () {
+    config([moduleKey('health').'.connections' => []]);
     Queue::connection('database')->pushRaw('{}');
 
     expect(healthChecksOf('queue'))->toBe([
         'queue:database:default' => ['key' => 'queue:database:default', 'label' => 'Queue database / default', 'status' => 'ok', 'value' => 1, 'message' => null],
     ]);
+});
+
+it('checks no queue without the queue module', function () {
+    config([moduleKey('queue').'.enabled' => false]);
+
+    expect(healthChecksOf('queue'))->toBe([]);
+});
+
+it('reads the queue list from the storage only once its database check answered', function (?array $connections, ?string $storage, bool $reads) {
+    config([
+        'database.connections.down' => ['driver' => 'sqlite', 'database' => '/nonexistent/spyglass.sqlite', 'prefix' => ''],
+        moduleKey('health').'.connections' => $connections,
+    ]);
+    $queues = Mockery::mock(QueueQueries::class);
+    $queues->shouldReceive('queues')->times($reads ? 1 : 0)->andReturn(collect());
+    app()->instance(QueueQueries::class, $queues);
+
+    if ($storage !== null) {
+        app()->instance(Spyglass::class, new Spyglass(connection: $storage, cacheStore: 'array'));
+    }
+
+    expect(healthChecks())->toHaveKey('queue:database:default');
+})->with([
+    'answered' => [null, null, true],
+    'left out of the checked connections' => [[], null, false],
+    'failed' => [null, 'down', false],
+]);
+
+it('restores the storage state after the checks, so the buffer still stores', function () {
+    config([moduleKey('health').'.connections' => []]);
+
+    healthChecks();
+    $spyglass = app(Spyglass::class);
+    $available = $spyglass->storageAvailable();
+    $spyglass->upsert(QueueModule::AGGREGATES, ['bucket' => '2026-01-01 00:00:00', 'connection' => 'database', 'queue' => 'after', 'job' => 'A', 'scope' => ''], increment: ['queued' => 1]);
+    $spyglass->flush();
+
+    expect($available)->toBeTrue()
+        ->and(DB::table(QueueModule::AGGREGATES)->where('queue', 'after')->exists())->toBeTrue();
+});
+
+describe('custom modules', function () {
+    beforeEach(function () {
+        config(['spyglass.modules.'.CheckedModule::class => ['enabled' => true]]);
+        CheckedModule::$checks = fn () => [];
+    });
+
+    it('runs their checks after the built-in ones, keyed by module', function () {
+        CheckedModule::$checks = fn () => [
+            'payments' => ['Payments', fn () => ['error', 3, 'Gateway down.']],
+            'cache:array' => ['Not a cache', fn () => ['ok', null]],
+        ];
+
+        $checks = app(HealthQueries::class)->checks();
+        $keys = array_column($checks, 'key');
+
+        expect(array_slice($keys, -2))->toBe(['checked:payments', 'checked:cache:array'])
+            ->and(array_search('checked:payments', $keys, true))->toBeGreaterThan(array_search('queue:database:default', $keys, true))
+            ->and(healthChecks()['checked:payments'])->toBe(['key' => 'checked:payments', 'label' => 'Payments', 'status' => 'error', 'value' => 3, 'message' => 'Gateway down.']);
+    });
+
+    it('reports a check that throws as an error, and a module whose checks cannot be listed', function () {
+        CheckedModule::$checks = fn () => ['payments' => ['Payments', fn () => throw new RuntimeException('Gateway down')]];
+
+        expect(healthChecks()['checked:payments'])->toMatchArray(['status' => 'error', 'message' => 'RuntimeException: Gateway down']);
+
+        CheckedModule::$checks = fn () => throw new RuntimeException('No list');
+
+        expect(healthChecks()['checked'])->toMatchArray(['label' => 'Checked', 'status' => 'error', 'message' => 'RuntimeException: No list']);
+    });
+
+    it('skips their checks once the time budget is exhausted', function () {
+        $ran = false;
+        CheckedModule::$checks = fn () => ['payments' => ['Payments', function () use (&$ran) {
+            $ran = true;
+
+            return ['ok', null];
+        }]];
+        $health = new class(app(Spyglass::class)) extends HealthQueries
+        {
+            protected const int BUDGET = 0;
+        };
+
+        expect(healthChecks($health)['checked:payments'])->toMatchArray(['status' => 'warning', 'message' => 'Skipped: time budget exhausted.'])
+            ->and($ran)->toBeFalse();
+    });
+
+    it('keeps the first of two checks with the same key', function () {
+        CheckedModule::$name = 'database';
+        CheckedModule::$checks = fn () => [config('database.default') => ['Not a database', fn () => ['error', null]]];
+
+        try {
+            $checks = app(HealthQueries::class)->checks();
+        } finally {
+            CheckedModule::$name = 'checked';
+        }
+
+        expect(array_values(array_filter($checks, fn (array $check) => $check['key'] === 'database:'.config('database.default'))))->toHaveCount(1)
+            ->and(healthChecks()['database:'.config('database.default')]['status'])->toBe('ok');
+    });
 });
 
 it('reports the queues seen by the queue module', function () {
@@ -276,7 +377,7 @@ it('does not count a queue or a cache that stores nothing, and reports a backend
 });
 
 it('skips the checks left when the time budget is exhausted, never the environment', function () {
-    $health = new class(app(Spyglass::class), app(QueueQueries::class)) extends HealthQueries
+    $health = new class(app(Spyglass::class)) extends HealthQueries
     {
         protected const int BUDGET = 0;
     };

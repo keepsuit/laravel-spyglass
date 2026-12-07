@@ -14,6 +14,7 @@ use Keepsuit\Spyglass\Modules\Module;
  * @method static array{scope: ?string, context: ?string} captureContext(?array<string, mixed> $context = null)
  * @method static \Illuminate\Database\Connection connection()
  * @method static string connectionName()
+ * @method static bool storageAvailable()
  * @method static \Illuminate\Contracts\Cache\Repository cache()
  * @method static void insert(string $table, array<string, mixed> $row)
  * @method static void upsert(string $table, array<string, mixed> $key, array<string, mixed> $values = [], array<string, int|float> $increment = [], array<string, mixed> $max = [], array<string, mixed> $min = [])

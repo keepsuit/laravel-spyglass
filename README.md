@@ -35,7 +35,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | **Queue** | Queued, processed, failed, released and timed out jobs per queue and job class, pending, running and delayed sizes, the age of the oldest pending job and stuck queues, failed jobs with retry and delete |
 | **Exceptions** | Exceptions grouped by class and location, with their occurrences, sources and trace, first and last seen, whether they are ongoing and how often they occur, resolve, and reopen on a new occurrence |
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
-| **Health** | Database and cache latency, pending jobs per queue, debug mode in production, PHP, Laravel and package versions, the deployed version |
+| **Health** | Database and cache latency, pending jobs per queue (with the Queue module), debug mode in production, PHP, Laravel and package versions, the deployed version, and the checks of custom modules |
 
 Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. [Monitoring endpoints](#monitoring-endpoints) give uptime monitors a health endpoint and Prometheus a metrics endpoint to scrape. Not available yet: on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
 
@@ -260,7 +260,7 @@ The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any hos
 ```
 
 - `scheduler` is `late` when the [scheduler heartbeat](#heartbeats) is older than `health.scheduler_late_after` seconds (default 300), `unknown` when `spyglass:monitor` never ran, and `unavailable` when it cannot be read. Unknown fails: a scheduler that never started is not fine.
-- Each health check in `error` fails, with the health module enabled. A warning, such as a check skipped for the time budget, does not. The keys name the application's connections, stores and queues, such as `database:mysql` or `queue:redis:emails`, as the configuration does.
+- Each health check in `error` fails, with the health module enabled. A warning, such as a check skipped for the time budget, does not. The keys name the application's connections, stores and queues, such as `database:mysql` or `queue:redis:emails`, as the configuration does. The queue checks come from the Queue module: with it disabled there are none. A [custom module](#health-checks)'s checks are keyed `{module}:{key}`.
 - Stuck queues do not fail it: on redis a delayed job reaching the head of the queue reads stuck for a moment, and the endpoint has no state to confirm it over two reads as the alerts do. Watch the queue age with the metrics endpoint or the `queue.stuck` alert.
 
 The query form suits uptime monitors that cannot set headers, but the token then ends up in access logs, proxies' included: prefer the header where you can, and keep this token apart from the metrics one.
@@ -377,9 +377,9 @@ It does store exception messages, the authenticated user id of an occurrence, lo
 ## Custom modules
 
 > [!WARNING]
-> Experimental. The API in this section (`Module`, `Widget`, `Condition`, `Alert`, `Family`, `Spyglass::module()`, the shared tables) can change in any `0.x` or `1.x` release until a later `1.x` marks it stable.
+> Experimental. The API in this section (`Module`, `Widget`, `Condition`, `Alert`, `Family`, `Spyglass::module()`, `Spyglass::storageAvailable()`, the shared tables) can change in any `0.x` or `1.x` release until a later `1.x` marks it stable.
 
-An application or a package can add a module of its own: it records its entries through the Spyglass buffer, describes its pages with the same widgets as the shipped modules, without a frontend build, and appears in the overview, in `spyglass:status`, in `spyglass:prune`, in the alerts and in the metrics endpoint.
+An application or a package can add a module of its own: it records its entries through the Spyglass buffer, describes its pages with the same widgets as the shipped modules, without a frontend build, and appears in the overview, in `spyglass:status`, in `spyglass:prune`, in the alerts, in the health checks and in the metrics endpoint.
 
 ### Registering a module
 
@@ -419,6 +419,7 @@ The module's static `name()` is its key in URLs and in the API, its menu label (
 | `status(CarbonInterface $since): ?array` | Its section of `spyglass:status`, for what needs attention since `$since`: `summary` (a line such as `3 failed deploys`), `count`, `has_more`, `items` (at most 5 flat arrays), and optionally `next`, the console command that lists the rest. In the Markdown output keys ending in `_at` and prose keys such as `summary` and `status` print as text, other strings as code: give datetimes as ISO 8601 UTC strings (`toIso8601ZuluString()`). `null` leaves it out |
 | `alerts(): array` | Its alert conditions, a list of `Condition` (see [Alert conditions](#alert-conditions)) |
 | `metrics(): array` | Its metric families on the metrics endpoint, a list of `Family` (see [Metric families](#metric-families)) |
+| `healthChecks(): array` | Its health checks, `[key => [label, closure]]` (see [Health checks](#health-checks)) |
 | `prunable(): array` | Tables pruned by `spyglass:prune`: `[table => ['column' => ..., 'retention' => key, 'kind' => ...]]` deletes the rows whose datetime column (in UTC) is older than `retention.{key}` days, only those of `kind` when it is set |
 | `prune(): array` | Cleanup that a retention cannot express, run by `spyglass:prune`. Returns the outcome by table: a count of deleted rows, or a text |
 | `static config(string $key, mixed $default = null)` | Reads an option from the module's entry in `spyglass.modules` |
@@ -521,6 +522,35 @@ public function metrics(): array
 - **`new Family(string $name, string $help, array $samples = [])`.** It is exposed as `spyglass_{name}`, with `# HELP` and `# TYPE … gauge`. The name has ASCII letters, digits and `_`, does not start with a digit, and leaves out the `spyglass_` prefix, which Spyglass adds. Start it with a name of your own, ideally the module name, such as `deploys_failed`, so it does not collide with another module's: this is not enforced. An invalid name throws.
 - **`$samples`.** A list of `[labels, value]`: the labels as `array<string, string>` (`[]` for none), named like a metric family but not starting with `__`, and an `int` or `float` value (`NAN`, `INF` and `-INF` included). Anything else throws: cast a `null` from an empty table. Label values are escaped and replaced with valid UTF-8. Take them from a small bounded set, such as apps or queues, never ids, URLs or user input: Prometheus keeps every set of label values apart. Two samples of a family cannot have the same labels. A family without samples is exposed with its `# HELP` and `# TYPE` lines only.
 - **Failures.** When `metrics()` throws, an invalid `Family` included, it is reported and the module's metric families are left out, while the other modules are still served. Something that is not a `Family`, or a name already exposed, by the scheduler heartbeat or by a module earlier in `spyglass.modules`, is reported and left out.
+
+### Health checks
+
+`healthChecks()` returns the module's health checks, keyed by a key unique in the module, each a label and a closure. The closure returns the status (`ok`, `info`, `warning` or `error`), a value shown on the Health page, and optionally a message:
+
+```php
+use Illuminate\Support\Facades\Http;
+use Keepsuit\Spyglass\Facades\Spyglass;
+
+public function healthChecks(): array
+{
+    return [
+        'gateway' => ['Payment gateway', function () {
+            $start = hrtime(true);
+            $ok = Http::timeout(2)->get(config('services.gateway.health_url'))->successful();
+            $ms = round((hrtime(true) - $start) / 1_000_000, 1);
+
+            return $ok ? ['ok', $ms] : ['error', $ms, 'The gateway did not answer 2xx.'];
+        }],
+        // Reads the Spyglass tables: only while the storage answers.
+        ...Spyglass::storageAvailable() ? ['backlog' => ['Deploy backlog', fn () => ['ok', Deploy::pending()->count()]]] : [],
+    ];
+}
+```
+
+- **Where.** The checks appear wherever the shipped ones do while the module is enabled: on the Health page, on the [health endpoint](#monitoring-endpoints) and in the `spyglass_health_check_status` metric family, by key and status only, and in the `health.error` alert condition, with the first line of the message. Each is keyed `{module}:{key}`, such as `deploys:gateway`, so it cannot collide with another module's or a shipped one. The Queue module's checks, `queue:{connection}:{queue}`, come from this hook too.
+- **When.** `healthChecks()` is called on every run of the checks, after the database and cache checks; the closures then run one by one. They share the 8 second time budget of the shipped checks: once it is spent, the checks left are a warning, "Skipped: time budget exhausted.", without running. While they run, new phpredis and mysqlnd connections get 2 second connect and read timeouts; any other client, such as an HTTP call, needs a timeout of its own. A connection opened before, such as the application's default database connection, keeps its own timeouts.
+- **Storage.** `Spyglass::storageAvailable()` is false during the run unless the database check of the Spyglass connection just answered ok, within the budget and with no database check failed. The Spyglass connection has none of the timeouts above, so check it in `healthChecks()` and in the closures before reading the Spyglass tables, as the Queue module does for its list of queues: without it, it checks only the default queue.
+- **Failures.** A closure that throws gives an `error` check with the exception class and message, shown on the Health page only. When `healthChecks()` itself throws, the module gets one `error` check keyed by its name. A key already taken by an earlier check is left out.
 
 ### Testing a module
 
