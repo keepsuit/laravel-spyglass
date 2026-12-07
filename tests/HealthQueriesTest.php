@@ -4,6 +4,7 @@ use Composer\InstalledVersions;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
@@ -246,7 +247,7 @@ it('reports the pending jobs of the default queue when the storage does not answ
     Queue::connection('database')->pushRaw('{}');
 
     expect(healthChecksOf('queue'))->toBe([
-        'queue:database:default' => ['key' => 'queue:database:default', 'label' => 'Queue database / default', 'status' => 'ok', 'value' => 1, 'message' => null],
+        'queue:database:default' => ['key' => 'queue:database:default', 'label' => 'Queue database / default', 'status' => 'ok', 'value' => 1, 'message' => null, 'unit' => 'pending'],
     ]);
 });
 
@@ -297,8 +298,8 @@ describe('custom modules', function () {
 
     it('runs their checks after the built-in ones, keyed by module', function () {
         CheckedModule::$checks = fn () => [
-            'payments' => ['Payments', fn () => ['error', 3, 'Gateway down.']],
-            'cache:array' => ['Not a cache', fn () => ['ok', null]],
+            new Check('payments', 'Payments', fn () => ['error', 3, 'Gateway down.'], 'retries'),
+            new Check('cache:array', 'Not a cache', fn () => ['ok', null]),
         ];
 
         $checks = app(HealthQueries::class)->checks();
@@ -306,15 +307,15 @@ describe('custom modules', function () {
 
         expect(array_slice($keys, -2))->toBe(['checked:payments', 'checked:cache:array'])
             ->and(array_search('checked:payments', $keys, true))->toBeGreaterThan(array_search('queue:database:default', $keys, true))
-            ->and(healthChecks()['checked:payments'])->toBe(['key' => 'checked:payments', 'label' => 'Payments', 'status' => 'error', 'value' => 3, 'message' => 'Gateway down.']);
+            ->and(healthChecks()['checked:payments'])->toBe(['key' => 'checked:payments', 'label' => 'Payments', 'status' => 'error', 'value' => 3, 'message' => 'Gateway down.', 'unit' => 'retries']);
     });
 
     it('reports a check that throws as an error, and a module whose checks cannot be listed', function () {
-        CheckedModule::$checks = fn () => ['payments' => ['Payments', fn () => throw new RuntimeException('Gateway down')]];
+        CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => throw new RuntimeException('Gateway down'))];
 
         expect(healthChecks()['checked:payments'])->toMatchArray(['status' => 'error', 'message' => 'RuntimeException: Gateway down']);
 
-        CheckedModule::$checks = fn () => ['payments' => ['Payments', fn () => ['fail', null]]];
+        CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => ['fail', null])];
 
         expect(healthChecks()['checked:payments'])->toMatchArray(['status' => 'error', 'message' => 'UnexpectedValueException: Unknown health check status.']);
 
@@ -325,11 +326,11 @@ describe('custom modules', function () {
 
     it('skips their checks once the time budget is exhausted', function () {
         $ran = false;
-        CheckedModule::$checks = fn () => ['payments' => ['Payments', function () use (&$ran) {
+        CheckedModule::$checks = fn () => [new Check('payments', 'Payments', function () use (&$ran) {
             $ran = true;
 
             return ['ok', null];
-        }]];
+        })];
         $health = new class(app(Spyglass::class)) extends HealthQueries
         {
             protected const int BUDGET = 0;
@@ -341,7 +342,7 @@ describe('custom modules', function () {
 
     it('keeps the first of two checks with the same key', function () {
         CheckedModule::$name = 'package';
-        CheckedModule::$checks = fn () => ['keepsuit/laravel-spyglass' => ['Not a package', fn () => ['error', null]]];
+        CheckedModule::$checks = fn () => [new Check('keepsuit/laravel-spyglass', 'Not a package', fn () => ['error', null])];
 
         try {
             $checks = app(HealthQueries::class)->checks();

@@ -9,6 +9,7 @@ use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Http\Controllers\HealthController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\Text;
 
 /**
@@ -29,16 +30,11 @@ class HealthModule extends Module
         Route::get('/', [HealthController::class, 'index']);
     }
 
-    public function status(CarbonInterface $since): array
+    public function status(CarbonInterface $since): Summary
     {
         $checks = array_values(array_filter(app(HealthQueries::class)->checks(), fn (array $check) => in_array($check['status'], ['warning', 'error'], true)));
 
-        return [
-            'summary' => count($checks).' failing checks',
-            'count' => count($checks),
-            'has_more' => false,
-            'items' => array_map(fn (array $check) => array_intersect_key($check, array_flip(['key', 'label', 'status', 'value', 'message'])), $checks),
-        ];
+        return Summary::of('failing checks', count($checks), array_map(fn (array $check) => array_intersect_key($check, array_flip(['key', 'label', 'status', 'value', 'message'])), $checks));
     }
 
     public function metrics(): array

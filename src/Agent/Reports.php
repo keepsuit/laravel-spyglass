@@ -13,6 +13,7 @@ use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
+use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\Text;
 use Throwable;
@@ -40,7 +41,7 @@ class Reports
     protected const int THROW_SITE_FRAMES = 5;
 
     /** Items listed per module by `status()`. */
-    public const int LISTED = 5;
+    public const int LISTED = Summary::LISTED;
 
     /** Runs searched for the last failed one of a task. */
     protected const int RUNS = 100;
@@ -81,8 +82,8 @@ class Reports
     {
         $report = ['since' => $this->datetime($since), 'modules' => []];
 
-        [$statuses, $failures] = app(Modules::class)->status($since);
-        $report['modules'] = $statuses;
+        [$summaries, $failures] = app(Modules::class)->status($since);
+        $report['modules'] = array_map(fn (Summary $summary) => $summary->toArray(), $summaries);
 
         // Listed, not left out: a missing module would read as nothing needing attention.
         foreach ($failures as $name => $e) {
@@ -304,21 +305,17 @@ class Reports
     }
 
     /**
-     * @param  array<string, mixed>  $list
-     * @return array<string, mixed>
+     * The status summary of a list read here.
+     *
+     * @param  array<string, mixed>  $list  `items`, and `total` or `has_more`
      */
-    public function summary(string $label, array $list, string $command): array
+    public function summary(string $label, array $list, string $command): Summary
     {
-        $count = $list['total'] ?? count($list['items']);
+        /** @var list<array<string, mixed>> $items */
+        $items = $list['items'];
         $more = ! isset($list['total']) && $list['has_more'];
 
-        return [
-            'summary' => Text::count($count, $more)." {$label}",
-            'count' => $count,
-            'has_more' => $more,
-            'items' => array_slice($list['items'], 0, self::LISTED),
-            'next' => $command,
-        ];
+        return Summary::of($label, isset($list['total']) ? (int) $list['total'] : count($items), $items, (bool) $more, $command);
     }
 
     /**

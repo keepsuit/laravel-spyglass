@@ -7,7 +7,7 @@ use Keepsuit\Spyglass\Spyglass;
 /**
  * The health checks shared by the monitoring endpoints of one host for a few seconds: each run can take seconds.
  *
- * @phpstan-import-type Check from HealthQueries
+ * @phpstan-import-type CheckResult from HealthQueries
  *
  * @internal
  */
@@ -18,7 +18,7 @@ class SharedChecks
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * @return list<Check>
+     * @return list<CheckResult>
      */
     public function checks(): array
     {

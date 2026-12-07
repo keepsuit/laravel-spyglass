@@ -2,6 +2,7 @@
 
 namespace Keepsuit\Spyglass\Alerts;
 
+use Closure;
 use DateTimeInterface;
 
 /**
@@ -31,4 +32,28 @@ final readonly class Alert
         public ?string $episode = null,
         public ?DateTimeInterface $activeAt = null,
     ) {}
+
+    /**
+     * The results of a condition reading `$rows`, the keys failing now: each of `$keys`, such as those failing so far,
+     * ok, unless one of `$rows` reads it failing.
+     *
+     * @template TRow of object
+     *
+     * @param  list<string>  $keys
+     * @param  iterable<TRow>  $rows
+     * @param  string  $property  of the key, in the rows
+     * @param  Closure(TRow $row, string $key): self  $alert
+     * @return array<string, self|false>
+     */
+    public static function forKeys(array $keys, iterable $rows, string $property, Closure $alert): array
+    {
+        $results = array_fill_keys($keys, false);
+
+        foreach ($rows as $row) {
+            $key = (string) data_get($row, $property);
+            $results[$key] = $alert($row, $key);
+        }
+
+        return $results;
+    }
 }

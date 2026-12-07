@@ -4,6 +4,7 @@ namespace Keepsuit\Spyglass\Tests\Fixtures;
 
 use Carbon\CarbonInterface;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Status\Summary;
 use RuntimeException;
 
 class BrokenModule extends Module
@@ -36,7 +37,7 @@ class BrokenModule extends Module
         throw new RuntimeException('Broken overview');
     }
 
-    public function status(CarbonInterface $since): ?array
+    public function status(CarbonInterface $since): ?Summary
     {
         throw new RuntimeException('Broken status');
     }

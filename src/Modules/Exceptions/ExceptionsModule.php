@@ -19,7 +19,7 @@ use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ExceptionsController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
-use Keepsuit\Spyglass\Support\Candidates;
+use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
@@ -362,7 +362,7 @@ class ExceptionsModule extends Module
         return app(ExceptionsController::class)->overview();
     }
 
-    public function status(CarbonInterface $since): array
+    public function status(CarbonInterface $since): Summary
     {
         $reports = app(Reports::class);
 
@@ -387,7 +387,7 @@ class ExceptionsModule extends Module
      */
     protected function newGroups(array $fingerprints, CarbonInterface $since, int $limit): array
     {
-        return Candidates::alerts($fingerprints, app(ExceptionQueries::class)->unresolved($since, $fingerprints, $limit), 'fingerprint', function (object $group, string $fingerprint) {
+        return Alert::forKeys($fingerprints, app(ExceptionQueries::class)->unresolved($since, $fingerprints, $limit), 'fingerprint', function (object $group, string $fingerprint) {
             $class = (string) data_get($group, 'class');
             $file = data_get($group, 'file');
             $resolvedAt = data_get($group, 'resolved_at');

@@ -32,6 +32,7 @@ use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ScheduleController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
@@ -772,7 +773,7 @@ class ScheduleModule extends Module
         return app(ScheduleController::class)->overview();
     }
 
-    public function status(CarbonInterface $since): array
+    public function status(CarbonInterface $since): Summary
     {
         $reports = app(Reports::class);
 

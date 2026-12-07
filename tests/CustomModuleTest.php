@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Gate;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Tests\Fixtures\DeferredModuleServiceProvider;
 use Keepsuit\Spyglass\Tests\Fixtures\NamedModule;
 use Keepsuit\Spyglass\Tests\Fixtures\NotesModule;
@@ -122,7 +123,7 @@ function storeNote(string $message, string $recordedAt, string $kind = 'notes'):
 
 arch('the notes module uses the public API only')
     ->expect([NotesModule::class, NotesServiceProvider::class])
-    ->toOnlyUse(['Carbon', 'Illuminate\Database', 'Illuminate\Foundation\Http\Middleware', 'Illuminate\Http\Request', 'Illuminate\Support', Module::class, Widget::class, Spyglass::class, NotesModule::class]);
+    ->toOnlyUse(['Carbon', 'Illuminate\Database', 'Illuminate\Foundation\Http\Middleware', 'Illuminate\Http\Request', 'Illuminate\Support', Module::class, Widget::class, Summary::class, Spyglass::class, NotesModule::class]);
 
 it('records its entries through the buffer, from an action that checks the CSRF token', function () {
     // CSRF is not verified while running unit tests.

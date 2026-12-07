@@ -8,10 +8,12 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Http\Middleware\CheckCsrfToken;
 use Keepsuit\Spyglass\Http\Middleware\EnsureModuleEnabled;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Spyglass;
+use Keepsuit\Spyglass\Status\Summary;
 use Throwable;
 
 /**
@@ -169,13 +171,17 @@ class Modules
     /**
      * The status summary of each enabled module that has one, by name.
      *
-     * @return array{array<string, array<string, mixed>>, array<string, Throwable>}
+     * @return array{array<string, Summary>, array<string, Throwable>}
      */
     public function status(CarbonInterface $since): array
     {
-        [$statuses, $failures] = $this->each(fn (Module $module) => $module->status($since));
+        [$summaries, $failures] = $this->each(function (Module $module, string $name) use ($since) {
+            $summary = $module->status($since);
 
-        return [array_filter($statuses, fn (?array $status) => $status !== null), $failures];
+            return $summary === null ? null : $this->expect($summary, Summary::class, 'status summaries', $name);
+        });
+
+        return [array_filter($summaries), $failures];
     }
 
     /**
@@ -234,7 +240,7 @@ class Modules
                 $key = $name;
 
                 try {
-                    $family = $this->family($family, $name);
+                    $family = $this->expect($family, Family::class, 'metric families', $name);
                     $exposedName = 'spyglass_'.$family->name;
                     $key = "{$name} {$exposedName}";
 
@@ -254,32 +260,30 @@ class Modules
     }
 
     /**
-     * Checked at runtime: a custom module's docblock does not stop it returning anything.
-     */
-    protected function family(mixed $family, string $module): Family
-    {
-        return $family instanceof Family
-            ? $family
-            : throw new InvalidArgumentException("Spyglass metric families of [{$module}] must be instances of ".Family::class.'.');
-    }
-
-    /**
      * The health checks of the enabled modules, by `{module}:{key}`.
      *
-     * @return array{array<string, array{string, Closure(): array{0: 'ok'|'info'|'warning'|'error', 1: mixed, 2?: ?string}}>, array<string, Throwable>}
+     * @return array{array<string, Check>, array<string, Throwable>}
      */
     public function healthChecks(): array
     {
-        [$byModule, $failures] = $this->each(fn (Module $module) => $module->healthChecks());
-        $checks = [];
+        [$byModule, $failures] = $this->each(function (Module $module, string $name) {
+            $checks = [];
 
-        foreach ($byModule as $name => $list) {
-            foreach ($list as $key => $check) {
-                $checks["{$name}:{$key}"] = $check;
+            foreach ($module->healthChecks() as $check) {
+                $check = $this->expect($check, Check::class, 'health checks', $name);
+                $key = "{$name}:{$check->key}";
+
+                if (isset($checks[$key])) {
+                    throw new InvalidArgumentException("Spyglass health check [{$key}] is declared twice.");
+                }
+
+                $checks[$key] = $check;
             }
-        }
 
-        return [$checks, $failures];
+            return $checks;
+        });
+
+        return [array_merge(...array_values($byModule)), $failures];
     }
 
     /**
@@ -304,6 +308,21 @@ class Modules
                 $outcome($table, is_int($result) ? "{$result} deleted" : $result);
             }
         })[1];
+    }
+
+    /**
+     * Checked at runtime: a custom module's docblock does not stop it returning anything.
+     *
+     * @template TObject of object
+     *
+     * @param  class-string<TObject>  $class
+     * @return TObject
+     */
+    protected function expect(mixed $value, string $class, string $what, string $module): object
+    {
+        return $value instanceof $class
+            ? $value
+            : throw new InvalidArgumentException("Spyglass {$what} of [{$module}] must be instances of {$class}.");
     }
 
     /**

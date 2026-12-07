@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Http\Controllers\ExceptionsController;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Logs\LogsModule;
@@ -572,11 +573,11 @@ it('describes health checks, with the unit of each measure', function () {
 
 it('lists the health checks of a custom module after the built-in ones', function () {
     config()->set('spyglass.modules.'.CheckedModule::class, ['enabled' => true]);
-    CheckedModule::$checks = fn () => ['payments' => ['Payments', fn () => ['warning', 3, 'Slow gateway.']]];
+    CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => ['warning', 3, 'Slow gateway.'], 'ms')];
 
     $rows = apiWidget($this->getJson('/spyglass/api/health')->assertOk()->json(), 'checks')['rows'];
 
-    expect(end($rows))->toMatchArray(['label' => 'Payments', 'status' => 'warning', 'value' => 3, 'message' => 'Slow gateway.']);
+    expect(end($rows))->toMatchArray(['label' => 'Payments', 'status' => 'warning', 'value' => '3 ms', 'message' => 'Slow gateway.']);
 });
 
 it('suggests known values for the free text filters', function () {

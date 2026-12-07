@@ -14,7 +14,7 @@ use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Http\Controllers\LogsController;
 use Keepsuit\Spyglass\Modules\Module;
-use Keepsuit\Spyglass\Support\Candidates;
+use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
 use Monolog\Logger;
@@ -74,7 +74,7 @@ class LogsModule extends Module
         return app(LogsController::class)->overview();
     }
 
-    public function status(CarbonInterface $since): array
+    public function status(CarbonInterface $since): Summary
     {
         $reports = app(Reports::class);
 
@@ -96,7 +96,7 @@ class LogsModule extends Module
     {
         $minutes = Text::minutesSince($since);
 
-        return Candidates::alerts($fingerprints, app(LogQueries::class)->messages(['critical', 'alert', 'emergency'], $since, $fingerprints, $limit), 'fingerprint', function (object $row) use ($minutes) {
+        return Alert::forKeys($fingerprints, app(LogQueries::class)->messages(['critical', 'alert', 'emergency'], $since, $fingerprints, $limit), 'fingerprint', function (object $row) use ($minutes) {
             $level = ucfirst((string) data_get($row, 'level'));
             $message = Text::firstLine(data_get($row, 'message'), 100);
 
