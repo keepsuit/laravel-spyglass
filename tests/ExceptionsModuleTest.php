@@ -22,6 +22,7 @@ use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
+use Keepsuit\Spyglass\Support\SafeMessage;
 use Keepsuit\Spyglass\Tests\Fixtures\ConcurrentException;
 use Keepsuit\Spyglass\Tests\Fixtures\ForwardingExceptionHandler;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
@@ -662,11 +663,11 @@ it('adds the driver error code to the SQLSTATE, still without the driver message
     [$driver, $query] = $error(['HY000', 1146, "Table 'shop.secret_orders' doesn't exist"]);
     [$plainDriver, $plainQuery] = $error(null);
 
-    expect(ExceptionsModule::safeMessage($query))->toBe('SQLSTATE[HY000] 1146: select * from orders where id = ?')
-        ->and(ExceptionsModule::safeMessage($driver))->toBe('SQLSTATE[HY000] 1146')
-        ->and(ExceptionsModule::safeMessage(new RuntimeException('Import failed: '.$query->getMessage(), previous: $query)))->toBe('Import failed: SQLSTATE[HY000] 1146: select * from orders where id = ?')
-        ->and(ExceptionsModule::safeMessage($plainQuery))->toBe('SQLSTATE[HY000]: select * from orders where id = ?')
-        ->and(ExceptionsModule::safeMessage($plainDriver))->toBe('SQLSTATE[HY000]')
+    expect(SafeMessage::of($query))->toBe('SQLSTATE[HY000] 1146: select * from orders where id = ?')
+        ->and(SafeMessage::of($driver))->toBe('SQLSTATE[HY000] 1146')
+        ->and(SafeMessage::of(new RuntimeException('Import failed: '.$query->getMessage(), previous: $query)))->toBe('Import failed: SQLSTATE[HY000] 1146: select * from orders where id = ?')
+        ->and(SafeMessage::of($plainQuery))->toBe('SQLSTATE[HY000]: select * from orders where id = ?')
+        ->and(SafeMessage::of($plainDriver))->toBe('SQLSTATE[HY000]')
         ->and(ExceptionFingerprint::for($query))->toBe(ExceptionFingerprint::for($plainQuery));
 });
 

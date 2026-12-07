@@ -2,15 +2,14 @@
 
 namespace Keepsuit\Spyglass\Http\Controllers;
 
-use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
+use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Buckets;
-use Keepsuit\Spyglass\Support\Text;
 
 /**
  * @internal
@@ -20,8 +19,6 @@ class ExceptionsController extends Controller
     public const array TONES = ['unresolved' => 'error', 'resolved' => 'ok'];
 
     public const array ONGOING = ['ongoing' => 'error'];
-
-    public const string NOTE = 'Recorded occurrences: at most one a minute per exception and scope.';
 
     public const string SCOPED_NOTE = 'Count, last seen and message come from the occurrences kept in this scope, at most one a minute per exception and only within retention: the count is approximate. Status, resolve and reopen apply to every scope.';
 
@@ -52,7 +49,7 @@ class ExceptionsController extends Controller
         ], fn ($value) => $value !== null), page: $this->page($request), sort: $this->sort($request, 'groups', ['count', 'last_seen_at']));
 
         return Widget::page('Exceptions', [
-            self::chart($this->queries->hourly($from = Buckets::start(self::HOURS[$range], self::HOUR), array_intersect_key($filters, array_flip(['class', 'scope']))), $from),
+            ExceptionsModule::chart($this->queries->hourly($from = Buckets::start(self::HOURS[$range], Buckets::HOUR), array_intersect_key($filters, array_flip(['class', 'scope']))), $from),
             Widget::table('groups', 'Exceptions', [
                 Widget::field('class', 'Class'),
                 Widget::field('message', 'Message'),
@@ -61,7 +58,7 @@ class ExceptionsController extends Controller
                 Widget::field('last_seen_at', 'Last seen at', 'datetime', sortable: true),
                 Widget::field('status', 'Status', 'status', self::TONES),
                 Widget::field('ongoing', 'Ongoing', 'status', self::ONGOING),
-            ], array_map(self::group(...), $this->rows($groups->items())), $groups, link: 'exceptions/{fingerprint}'.self::scopeQuery($filters['scope'] ?? null),
+            ], array_map(ExceptionsModule::row(...), $this->rows($groups->items())), $groups, link: 'exceptions/{fingerprint}'.self::scopeQuery($filters['scope'] ?? null),
                 filters: ['status', 'class', 'scope'], note: isset($filters['scope']) ? self::SCOPED_NOTE : null),
         ], [
             $this->rangeFilter($range),
@@ -69,18 +66,6 @@ class ExceptionsController extends Controller
             Widget::filter('class', 'Class', $filters['class'] ?? null, suggestions: $this->suggestions($this->queries->classes())),
             Widget::filter('scope', 'Scope', $filters['scope'] ?? null, suggestions: $this->suggestions($this->queries->scopes(), scopes: true)),
         ]);
-    }
-
-    /**
-     * Recorded occurrences as bars.
-     *
-     * @param  list<array<string, mixed>>  $rows  as `ExceptionQueries::hourly()`
-     * @return array<string, mixed>
-     */
-    public static function chart(array $rows, CarbonInterface $from, string $label = 'Recorded exceptions'): array
-    {
-        return Widget::series('recorded', $label, 'bucket', [['key' => 'count', 'label' => 'Exceptions', 'tone' => 'error']],
-            Buckets::fill($rows, $from, self::HOUR, ['count']), ['range', 'class', 'scope'], style: 'bars', note: self::NOTE, step: self::HOUR);
     }
 
     /**
@@ -99,7 +84,7 @@ class ExceptionsController extends Controller
         abort_if($group === null, 404);
 
         $group = [
-            ...self::group((array) $group),
+            ...ExceptionsModule::row((array) $group),
             'ongoing' => (bool) data_get($group, 'ongoing'),
             'active_minutes' => $this->queries->activeMinutes([$fingerprint], $scope)[$fingerprint].'/60',
         ];
@@ -169,45 +154,5 @@ class ExceptionsController extends Controller
         $resolved ? $this->queries->resolve($fingerprint) : $this->queries->unresolve($fingerprint);
 
         return response()->noContent();
-    }
-
-    /**
-     * @param  array<string, mixed>  $group
-     * @return array<string, mixed>
-     */
-    public static function group(array $group): array
-    {
-        return [
-            ...$group,
-            'location' => $group['file'] === null ? null : "{$group['file']}:{$group['line']}",
-            'status' => $group['resolved_at'] === null ? 'unresolved' : 'resolved',
-            'ongoing' => $group['ongoing'] ? 'ongoing' : null,
-            'interval' => $group['interval'] === null ? null : Text::interval($group['interval']),
-        ];
-    }
-
-    /**
-     * The metrics and the group of this module on the overview.
-     *
-     * @return array{metrics: list<array<string, mixed>>, group: array<string, mixed>}
-     */
-    public function overview(): array
-    {
-        $unresolved = $this->queries->groups(['status' => 'unresolved'], perPage: self::COUNTED);
-        $count = count($unresolved->items());
-
-        return [
-            'metrics' => [Widget::metric('unresolved_exceptions', 'Unresolved exceptions', Text::count($count, $unresolved->hasMorePages()), link: 'exceptions?status=unresolved', tone: $count > 0 ? 'error' : 'ok')],
-            'group' => Widget::group('exceptions', 'Exceptions', [
-                self::chart($this->queries->hourly($from = Buckets::start(24, self::HOUR)), $from, 'Recorded in 24h'),
-                Widget::table('unresolved', 'Unresolved', [
-                    Widget::field('class', 'Class'),
-                    Widget::field('message', 'Message'),
-                    Widget::field('count', 'Count', 'number'),
-                    Widget::field('last_seen_at', 'Last seen at', 'datetime'),
-                ], array_map(self::group(...), $this->rows(array_slice($unresolved->items(), 0, self::LISTED))),
-                    link: 'exceptions/{fingerprint}', empty: 'No unresolved exceptions.'),
-            ], more: 'exceptions?status=unresolved', width: 'half'),
-        ];
     }
 }

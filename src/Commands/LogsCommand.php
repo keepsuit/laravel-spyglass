@@ -4,6 +4,7 @@ namespace Keepsuit\Spyglass\Commands;
 
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Agent\Reports;
+use Keepsuit\Spyglass\Modules\Logs\LogsModule;
 
 class LogsCommand extends ReportCommand
 {
@@ -19,8 +20,8 @@ class LogsCommand extends ReportCommand
     {
         $level = $this->option('level');
 
-        if (! in_array($level, Reports::LEVELS, true)) {
-            throw new InvalidArgumentException('Invalid --level: use one of '.implode(', ', Reports::LEVELS).'.');
+        if (! in_array($level, LogsModule::LEVELS, true)) {
+            throw new InvalidArgumentException('Invalid --level: use one of '.implode(', ', LogsModule::LEVELS).'.');
         }
 
         return $reports->logs($this->since($this->option('since')), $level, $this->scope($this->option('scope')), $this->limit($this->option('limit')));

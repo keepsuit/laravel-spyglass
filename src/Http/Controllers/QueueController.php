@@ -2,7 +2,6 @@
 
 namespace Keepsuit\Spyglass\Http\Controllers;
 
-use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -13,6 +12,7 @@ use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Buckets;
+use Keepsuit\Spyglass\Support\JobName;
 
 /**
  * @internal
@@ -23,8 +23,6 @@ class QueueController extends Controller
 
     /** Chart buckets by range, in seconds: whole stored 5-minute buckets, a few hundred points at most. */
     protected const array STEPS = ['1h' => 300, '24h' => 300, '7d' => 1800];
-
-    public const array COUNTERS = ['queued' => 'Queued', 'processed' => 'Processed', 'failed' => 'Failed', 'released' => 'Released', 'timed_out' => 'Timed out'];
 
     public function __construct(Spyglass $spyglass, protected QueueQueries $queries)
     {
@@ -55,7 +53,7 @@ class QueueController extends Controller
         $failedBy = array_intersect_key($filters, array_flip(['queue', 'job', 'scope']));
         $failed = $this->queries->failedJobs($failedBy, page: $page);
 
-        $counters = array_map(fn ($key, $label) => ['key' => $key, 'label' => $label], array_keys(self::COUNTERS), self::COUNTERS);
+        $counters = array_map(fn ($key, $label) => ['key' => $key, 'label' => $label], array_keys(QueueModule::COUNTERS), QueueModule::COUNTERS);
         $metrics = array_map(fn (array $counter) => Widget::metric($counter['key'], $counter['label'], $totals[$counter['key']] ?? 0, $aggregateFilters), $counters);
         $sizes = $this->queries->sizes(now()->subDay());
         $pending = $sizes->pluck('pending')->filter(fn (?int $size) => $size !== null);
@@ -70,7 +68,7 @@ class QueueController extends Controller
             Widget::metric('retried', 'Retried', ($totals['released'] ?? 0) + ($totals['timed_out'] ?? 0), $aggregateFilters, detail: ['label' => 'Timed out', 'value' => $totals['timed_out'] ?? 0]),
             Widget::metric('duration', 'Average duration', self::averageDuration($totals), $aggregateFilters, format: 'duration', detail: ['label' => 'Max', 'value' => self::maxDuration($totals)]),
             // Queued last: series colors go by position and must match the overview chart.
-            self::chart($this->queries->series($from, $to, [], $aggregateBy), $from, self::STEPS[$range], ['processed', 'failed', 'released', 'timed_out', 'queued'], $aggregateFilters),
+            QueueModule::chart($this->queries->series($from, $to, [], $aggregateBy), $from, self::STEPS[$range], ['processed', 'failed', 'released', 'timed_out', 'queued'], $aggregateFilters),
             Widget::table('sizes', 'Queues', [
                 Widget::field('connection', 'Connection'),
                 Widget::field('queue', 'Queue'),
@@ -95,7 +93,7 @@ class QueueController extends Controller
                 ...array_map(fn (array $counter) => Widget::field($counter['key'], $counter['label'], 'number', sortable: true), $counters),
                 Widget::field('duration_max', 'Max duration', 'duration', sortable: true),
             ], $this->queries->totals($from, $to, ['queue', 'job'], $aggregateBy)->map(
-                fn (array $row) => [...$row, 'job' => $this->jobLink($row['job'], 'queue?'.http_build_query([...$filters, 'job' => $row['job']]))],
+                fn (array $row) => [...$row, 'job' => JobName::link($row['job'], 'queue?'.http_build_query([...$filters, 'job' => $row['job']]))],
             ), filters: $aggregateFilters),
             Widget::table('failed_jobs', 'Failed jobs', [
                 Widget::field('failed_at', 'Failed at', 'datetime'),
@@ -106,30 +104,15 @@ class QueueController extends Controller
                 Widget::field('attempts', 'Attempts', 'number'),
                 Widget::field('scope_label', 'Scope'),
             ], array_map(
-                fn (array $row) => [...$row, 'job' => $this->jobLink($row['job']), 'exception' => $this->exceptionLink($row['exception_class'], $row['fingerprint'])],
+                fn (array $row) => [...$row, 'job' => JobName::link($row['job']), 'exception' => $this->exceptionLink($row['exception_class'], $row['fingerprint'])],
                 $this->rows($failed->items()),
             ), $failed, link: 'queue/failed-jobs/{uuid}', actions: $this->actions('{uuid}'), filters: ['queue', 'job', 'scope']),
         ], [
             Widget::filter('range', 'Range', $range, ['1h' => 'Last hour', '24h' => 'Last 24 hours', '7d' => 'Last 7 days']),
             Widget::filter('queue', 'Queue', $filters['queue'] ?? null, suggestions: $this->suggestions($this->queries->queues($from)->pluck('queue'))),
-            Widget::filter('job', 'Job', $filters['job'] ?? null, suggestions: array_map(fn (string $job) => $this->jobLink($job)['label'] ?? $job, $this->suggestions($this->queries->totals($from, $to, ['job'])->pluck('job')))),
+            Widget::filter('job', 'Job', $filters['job'] ?? null, suggestions: array_map(fn (string $job) => JobName::link($job)['label'] ?? $job, $this->suggestions($this->queries->totals($from, $to, ['job'])->pluck('job')))),
             Widget::filter('scope', 'Scope', $filters['scope'] ?? null, suggestions: $this->suggestions($this->queries->scopes(), scopes: true)),
         ]);
-    }
-
-    /**
-     * Counters over time, in buckets of `$step` seconds.
-     *
-     * @param  iterable<array<string, mixed>>  $rows  as `QueueQueries::series()`
-     * @param  list<string>  $keys
-     * @param  list<string>  $filters
-     * @return array<string, mixed>
-     */
-    public static function chart(iterable $rows, CarbonInterface $from, int $step, array $keys, array $filters = [], string $label = 'Throughput'): array
-    {
-        $lines = array_map(fn (string $key) => ['key' => $key, 'label' => self::COUNTERS[$key]], $keys);
-
-        return Widget::series('throughput', $label, 'bucket', $lines, Buckets::fill($rows, $from, $step, $keys), $filters, step: $step);
     }
 
     /**
@@ -216,33 +199,5 @@ class QueueController extends Controller
         };
 
         return response()->json(['outcome' => $outcome->value, 'message' => $outcome->message()], $status);
-    }
-
-    /**
-     * The metrics and the group of this module on the overview.
-     *
-     * @return array{metrics: list<array<string, mixed>>, group: array<string, mixed>}
-     */
-    public function overview(): array
-    {
-        $from = Buckets::start(24, 300);
-        $totals = $this->queries->totals($from, now(), [])->first() ?? [];
-        $failed = $this->queries->failedJobs(perPage: self::LISTED);
-
-        return [
-            'metrics' => [
-                Widget::metric('failed_jobs_total', 'Failed jobs', $failed->total(), link: 'queue', tone: $failed->total() > 0 ? 'error' : 'ok'),
-                Widget::metric('processed_jobs', 'Jobs processed in 24h', $totals['processed'] ?? 0, link: 'queue'),
-            ],
-            'group' => Widget::group('queue', 'Queue', [
-                self::chart($this->queries->series($from, now()), $from, 300, ['processed', 'failed'], label: 'Throughput in 24h'),
-                Widget::table('failed_jobs', 'Latest failed jobs', [
-                    Widget::field('job', 'Job', 'link'),
-                    Widget::field('queue', 'Queue'),
-                    Widget::field('exception_class', 'Exception'),
-                    Widget::field('failed_at', 'Failed at', 'datetime'),
-                ], array_map(fn (array $row) => [...$row, 'job' => $this->jobLink($row['job'])], $this->rows($failed->items())), link: 'queue/failed-jobs/{uuid}', empty: 'No failed jobs.'),
-            ], more: 'queue'),
-        ];
     }
 }

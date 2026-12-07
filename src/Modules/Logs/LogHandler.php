@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use Keepsuit\Spyglass\Modules\Exceptions\Throttle;
+use Keepsuit\Spyglass\Support\SafeMessage;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
 use Monolog\Handler\AbstractHandler;
@@ -76,7 +77,7 @@ class LogHandler extends AbstractHandler
 
                 // A message can embed the exception's, as Laravel's log of a reported exception does: a query error's carries the bindings.
                 $message = Text::clip($exception !== null && $exception->getMessage() !== ''
-                    ? str_replace($exception->getMessage(), ExceptionsModule::safeMessage($exception), $record->message)
+                    ? str_replace($exception->getMessage(), SafeMessage::of($exception), $record->message)
                     : $record->message);
                 $level = $record->level->toPsrLogLevel();
                 $key = implode('|', [$level, $message, $source['scope'], $source['source_type'], $source['name']]);
@@ -130,7 +131,7 @@ class LogHandler extends AbstractHandler
     protected function encode(array $context): string
     {
         $context = array_map(fn (mixed $value) => $value instanceof Throwable
-            ? $value::class.': '.ExceptionsModule::safeMessage($value).' at '.$value->getFile().':'.$value->getLine()
+            ? $value::class.': '.SafeMessage::of($value).' at '.$value->getFile().':'.$value->getLine()
             : $value, $context);
 
         return (string) json_encode($context, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);

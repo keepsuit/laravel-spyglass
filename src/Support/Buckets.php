@@ -17,6 +17,8 @@ use RuntimeException;
  */
 final class Buckets
 {
+    public const int HOUR = 3600;
+
     /**
      * The start of the `$step`-second bucket holding the moment `$hours` ago, so a range never cuts its oldest bucket.
      */
