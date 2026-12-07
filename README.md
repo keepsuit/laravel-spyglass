@@ -249,7 +249,7 @@ SPYGLASS_HEALTH_TOKEN=another-long-random-string
 | Health | `/spyglass/monitoring/health` | `Authorization: Bearer <token>`, or `?token=<token>` |
 | Prometheus metrics | `/spyglass/monitoring/metrics` | `Authorization: Bearer <token>` only |
 
-The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any host: an in-cluster scrape reaches the pod by its own address. They skip the dashboard's `middleware` and gate, with no session, cookie or CSRF check; the application's global middleware still runs. The tokens are compared in constant time. With `route:cache`, set the tokens before caching the routes: a route cached without its token stays unregistered, and one whose token is removed answers 404.
+The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any host: an in-cluster scrape reaches the pod by its own address. They skip the dashboard's `middleware` and gate, with no session, cookie or CSRF check; the application's global middleware still runs. The tokens are compared in constant time. In maintenance mode Laravel answers both with 503, while the scheduler heartbeat keeps running: to keep them up during a deploy, exclude them in `bootstrap/app.php` with `$middleware->preventRequestsDuringMaintenance(except: ['spyglass/monitoring/*'])`. With `route:cache`, set the tokens before caching the routes: a route cached without its token stays unregistered, and one whose token is removed answers 404.
 
 **Health** answers `200` with `{"status": "ok", "failing": []}` when everything is fine, and `503` with the failing checks otherwise, by key and status only, never their message: it is meant for uptime monitors on the internet.
 

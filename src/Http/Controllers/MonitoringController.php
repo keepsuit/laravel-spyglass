@@ -58,10 +58,16 @@ class MonitoringController
         }
 
         if ($this->spyglass->enabled('health')) {
-            foreach (app(HealthQueries::class)->checks() as $check) {
-                if ($check['status'] === 'error') {
-                    $failing[] = ['key' => $check['key'], 'status' => 'error'];
+            try {
+                foreach (app(HealthQueries::class)->checks() as $check) {
+                    if ($check['status'] === 'error') {
+                        $failing[] = ['key' => $check['key'], 'status' => 'error'];
+                    }
                 }
+            } catch (Throwable $e) {
+                // Not a 500: with debug mode on, its page would show the exception on a public URL.
+                $this->spyglass->report('Spyglass could not run the health checks', $e);
+                $failing[] = ['key' => 'health', 'status' => 'unavailable'];
             }
         }
 
@@ -75,12 +81,12 @@ class MonitoringController
     protected function render(): string
     {
         $metrics = [
-            'scheduler' => function () {
+            'scheduler' => [null, function () {
                 $age = app(Heartbeats::class)->schedulerAge();
 
                 return $this->family('spyglass_scheduler_heartbeat_age_seconds', 'Seconds since the last run of spyglass:monitor. Absent when it never ran.', $age === null ? [] : [[[], $age]]);
-            },
-            'queue' => function () {
+            }],
+            'queue heartbeats' => ['queue', function () {
                 $queues = app(QueueQueries::class)->heartbeats();
                 $labels = fn (array $queue) => ['connection' => $queue['connection'], 'queue' => $queue['queue']];
 
@@ -92,32 +98,29 @@ class MonitoringController
                     'spyglass_queue_oldest_pending_job_age_available',
                     'Whether the driver reports the age of the oldest pending job of the queue.',
                     array_map(fn (array $queue) => [$labels($queue), $queue['oldest_pending_seconds'] === null ? 0 : 1], $queues),
-                ).$this->family(
-                    'spyglass_queue_failed_jobs',
-                    'Failed jobs kept until retried, forgotten or pruned.',
-                    [[[], app(QueueQueries::class)->failedJobs(perPage: 1)->total()]],
                 );
-            },
-            'exceptions' => fn () => $this->family('spyglass_exception_groups_unresolved', 'Unresolved exception groups.', [[[], app(ExceptionQueries::class)->countUnresolved()]]),
-            'schedule' => fn () => $this->family('spyglass_schedule_failing_tasks', 'Scheduled tasks whose last run failed or was interrupted, or with a missed run.', [[[], app(Reports::class)->schedule(failed: true)['total']]]),
-            'health' => fn () => $this->family(
+            }],
+            'failed jobs' => ['queue', fn () => $this->family('spyglass_queue_failed_jobs', 'Failed jobs kept until retried, forgotten or pruned.', [[[], app(QueueQueries::class)->failedJobs(perPage: 1)->total()]])],
+            'exceptions' => ['exceptions', fn () => $this->family('spyglass_exception_groups_unresolved', 'Unresolved exception groups.', [[[], app(ExceptionQueries::class)->countUnresolved()]])],
+            'schedule' => ['schedule', fn () => $this->family('spyglass_schedule_failing_tasks', 'Scheduled tasks whose last run failed or was interrupted, or with a missed run.', [[[], app(Reports::class)->schedule(failed: true)['total']]])],
+            'health' => ['health', fn () => $this->family(
                 'spyglass_health_check_status',
                 'Status of each health check, 1 for the current one. Checks that only inform, such as versions, are left out.',
                 array_merge(...array_map(
                     fn (array $check) => array_map(fn (string $status) => [['check' => $check['key'], 'status' => $status], $check['status'] === $status ? 1 : 0], ['ok', 'warning', 'error']),
                     array_values(array_filter(app(HealthQueries::class)->checks(), fn (array $check) => $check['status'] !== 'info')),
                 )),
-            ),
+            )],
         ];
 
         $body = '';
 
-        foreach ($metrics as $module => $metric) {
-            if ($module === 'scheduler' || $this->spyglass->enabled($module)) {
+        foreach ($metrics as $name => [$module, $metric]) {
+            if ($module === null || $this->spyglass->enabled($module)) {
                 try {
                     $body .= $metric();
                 } catch (Throwable $e) {
-                    $this->spyglass->report("Spyglass could not read the {$module} metrics", $e);
+                    $this->spyglass->report("Spyglass could not read the {$name} metrics", $e);
                 }
             }
         }

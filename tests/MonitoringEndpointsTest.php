@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Spyglass;
@@ -107,6 +108,18 @@ describe('health', function () {
 
         $response->assertStatus(503)->assertJsonPath('failing.0', ['key' => 'scheduler', 'status' => 'unavailable']);
         expect($this->spyglassErrors)->toHaveCount(1);
+        $this->spyglassErrors = [];
+    });
+
+    it('fails without detail when the health checks throw', function () {
+        $this->artisan('spyglass:monitor')->assertSuccessful();
+        app()->instance(HealthQueries::class, Mockery::mock(HealthQueries::class)->shouldReceive('checks')->andThrow(new RuntimeException('secret detail'))->getMock());
+        config()->set('app.debug', true);
+
+        $response = $this->getJson('/spyglass/monitoring/health?token=health-secret');
+
+        $response->assertStatus(503)->assertExactJson(['status' => 'failing', 'failing' => [['key' => 'health', 'status' => 'unavailable']]]);
+        expect($response->getContent())->not->toContain('secret detail');
         $this->spyglassErrors = [];
     });
 });
