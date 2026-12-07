@@ -422,7 +422,7 @@ class ScheduleModule extends Module
     {
         $this->guard('Spyglass failed to publish the schedule', function () use ($tick) {
             $tasks = array_values(app(Schedule::class)->events());
-            $seen = $this->stamp($tick);
+            $seen = Spyglass::stamp($tick);
 
             // Laravel leaves due tasks out silently while the application is down.
             if (app()->isDownForMaintenance()) {
@@ -758,12 +758,7 @@ class ScheduleModule extends Module
 
     protected function now(): string
     {
-        return $this->stamp(Date::now());
-    }
-
-    protected function stamp(CarbonInterface $time): string
-    {
-        return $time->copy()->utc()->format('Y-m-d H:i:s.v');
+        return Spyglass::stamp(Date::now());
     }
 
     public function routes(): void
@@ -786,7 +781,7 @@ class ScheduleModule extends Module
 
     public function metrics(): array
     {
-        return [new Family('schedule_failing_tasks', 'Scheduled tasks whose last run failed or was interrupted, or with a missed run.', [[[], app(Reports::class)->schedule(failed: true)['total']]])];
+        return [new Family('schedule_failing_tasks', 'Scheduled tasks whose last run failed or was interrupted, or missed.', [[[], app(Reports::class)->schedule(failed: true)['total']]])];
     }
 
     public function alerts(): array
@@ -795,7 +790,7 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Tasks whose last run failed or was interrupted, or with a missed run. A task no longer listed is ok; one whose
+     * Tasks whose last run failed or was interrupted, or missed. A task no longer listed is ok; one whose
      * last run is still running is unknown.
      *
      * @param  list<string>  $tasks  failing so far
@@ -839,9 +834,8 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Its description, else a name without the command line, whose arguments, or environment for a shell command, can
-     * hold secrets: an Artisan command's name alone, which stops at the first character a name cannot hold, such as a
-     * redirection.
+     * Its description, else never the command line, which can hold secrets: an Artisan command's name up to the first
+     * character a name cannot hold, such as a redirection.
      *
      * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
      */

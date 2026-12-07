@@ -439,6 +439,8 @@ it('records due tasks left out while the application is down for maintenance', f
     $down = app(Schedule::class)->exec('true')->everyMinute();
     $notDue = app(Schedule::class)->exec('false')->dailyAt('03:00');
     $evenInMaintenance = app(Schedule::class)->exec('printf ok')->everyMinute()->evenInMaintenanceMode();
+    // The file driver would put the parallel test processes, which share the storage directory, down too.
+    config(['app.maintenance.driver' => 'cache', 'app.maintenance.store' => 'array']);
     $this->app->maintenanceMode()->activate([]);
 
     try {

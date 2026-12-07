@@ -3,7 +3,6 @@
 namespace Keepsuit\Spyglass\Modules\Health;
 
 use Keepsuit\Spyglass\Spyglass;
-use Throwable;
 
 /**
  * The health checks shared by the monitoring endpoints of one host for a few seconds: each run can take seconds.
@@ -19,8 +18,6 @@ class SharedChecks
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * The health checks, once per key, run live when the cache is down or the host is unknown.
-     *
      * @return list<Check>
      */
     public function checks(): array
@@ -32,25 +29,7 @@ class SharedChecks
             return app(HealthQueries::class)->checks();
         }
 
-        $key = 'spyglass:monitoring:health-checks:'.sha1($host);
-
-        try {
-            $checks = $this->spyglass->cache()->get($key);
-        } catch (Throwable) {
-            $checks = null;
-        }
-
-        if (! is_array($checks)) {
-            $checks = app(HealthQueries::class)->checks();
-
-            try {
-                $this->spyglass->cache()->put($key, $checks, self::SHARED_FOR);
-            } catch (Throwable) {
-            }
-        }
-
-        /** @var list<Check> $checks */
-        return $checks;
+        return $this->spyglass->remember('spyglass:monitoring:health-checks:'.sha1($host), self::SHARED_FOR, fn () => app(HealthQueries::class)->checks());
     }
 
     protected function host(): ?string

@@ -14,6 +14,7 @@ use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\AlertNotification;
 use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Alerts\Monitor;
+use Keepsuit\Spyglass\Alerts\NotificationKind;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
@@ -163,6 +164,24 @@ function alertFailedJob(string $uuid, string $job, ?string $at = null): void
     ]);
 }
 
+it('still sends the alerts and fails when the scheduler heartbeat cannot be recorded', function () {
+    app()->instance(Heartbeats::class, new class(app(Spyglass::class)) extends Heartbeats
+    {
+        public function recordScheduler(): void
+        {
+            throw new RuntimeException('Database down');
+        }
+    });
+    newExceptionGroup(str_repeat('a', 40));
+
+    test()->artisan('spyglass:monitor')->assertFailed();
+
+    expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException'])
+        ->and(array_column($this->spyglassErrors, 'message'))->toBe(['Spyglass could not record the scheduler heartbeat: Database down']);
+
+    $this->spyglassErrors = [];
+});
+
 describe('exceptions', function () {
     it('alerts once for a new exception group and again when it is reopened after being resolved', function () {
         newExceptionGroup(str_repeat('a', 40));
@@ -183,7 +202,7 @@ describe('exceptions', function () {
         expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException', '[Shop] Exception resolved: RuntimeException', '[Shop] Reopened exception: RuntimeException']);
     });
 
-    it('alerts only for exception groups seen within the last hour, so the first run does not send the whole backlog', function () {
+    it('alerts only for exception groups seen within the last hour, so the first run does not alert every past failure', function () {
         seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 10:59:59']);
 
         monitor();
@@ -926,7 +945,7 @@ describe('state', function () {
         $this->spyglassErrors = [];
     });
 
-    it('keeps evaluating the conditions when the expired keys cannot be pruned', function () {
+    it('keeps evaluating the conditions when the keys past their retention cannot be forgotten', function () {
         DB::table('spyglass_alerts')->insert(['condition' => 'logs.critical', 'key_hash' => sha1('x'), 'key' => 'x', 'status' => 'failing', 'alert' => '{}', 'notified' => '{}', 'evaluated_at' => '2026-02-01 00:00:00.000']);
         failAlertDeletes();
         newExceptionGroup(str_repeat('a', 40));
@@ -1001,7 +1020,7 @@ it('keeps evaluating the other conditions when one fails', function () {
 });
 
 describe('content', function () {
-    function exceptionAlert(string $state = 'failing'): AlertNotification
+    function exceptionAlert(NotificationKind $kind = NotificationKind::Failing): AlertNotification
     {
         return new AlertNotification([
             'subject' => 'New exception: RuntimeException',
@@ -1009,7 +1028,7 @@ describe('content', function () {
             'lines' => ['Boom', 'Location: app/Foo.php:1'],
             'path' => 'exceptions/'.str_repeat('a', 40),
             'prompt' => 'exceptions/'.str_repeat('a', 40).'?format=agent-markdown',
-        ], $state);
+        ], $kind);
     }
 
     it('links the mail to the dashboard page and its report for a coding agent', function () {
@@ -1022,7 +1041,7 @@ describe('content', function () {
     });
 
     it('drops the details and the report from a recovery', function () {
-        $mail = exceptionAlert('resolved')->toMail(new AnonymousNotifiable);
+        $mail = exceptionAlert(NotificationKind::Resolved)->toMail(new AnonymousNotifiable);
 
         expect($mail->subject)->toBe('[Shop] Exception resolved: RuntimeException')
             ->and($mail->level)->toBe('success')

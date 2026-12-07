@@ -6,7 +6,6 @@ use Carbon\CarbonInterface;
 use Illuminate\Console\Events\ScheduledTaskStarting;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Jobs\SyncJob;
-use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
@@ -15,6 +14,7 @@ use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Http\Controllers\LogsController;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Support\Candidates;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
 use Monolog\Logger;
@@ -94,22 +94,19 @@ class LogsModule extends Module
      */
     protected function criticalMessages(array $fingerprints, CarbonInterface $since, int $limit): array
     {
-        $results = array_fill_keys($fingerprints, false);
-        $minutes = (int) round($since->diffInMinutes(Date::now()));
+        $minutes = Text::minutesSince($since);
 
-        foreach (app(LogQueries::class)->messages(['critical', 'alert', 'emergency'], $since, $fingerprints, $limit) as $row) {
+        return Candidates::alerts($fingerprints, app(LogQueries::class)->messages(['critical', 'alert', 'emergency'], $since, $fingerprints, $limit), 'fingerprint', function (object $row) use ($minutes) {
             $level = ucfirst((string) data_get($row, 'level'));
             $message = Text::firstLine(data_get($row, 'message'), 100);
 
-            $results[(string) data_get($row, 'fingerprint')] = new Alert(
+            return new Alert(
                 subject: "{$level} log: {$message}",
-                resolved: "{$level} log quiet for {$minutes} minutes: {$message}",
+                resolved: "{$level} log quiet for {$minutes}: {$message}",
                 // Entries are throttled to one a minute per message, scope and source.
-                lines: ["Entries in the last {$minutes} minutes: at least ".data_get($row, 'count')],
+                lines: ["Entries in the last {$minutes}: at least ".data_get($row, 'count')],
                 path: 'logs/'.data_get($row, 'id'),
             );
-        }
-
-        return $results;
+        });
     }
 }

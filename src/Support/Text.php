@@ -2,6 +2,7 @@
 
 namespace Keepsuit\Spyglass\Support;
 
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Date;
 
 /**
@@ -50,6 +51,14 @@ final class Text
         $line = trim((preg_split('/\R/u', mb_scrub((string) $value, 'UTF-8'), 2) ?: [''])[0]);
 
         return $line === '' ? null : (mb_strlen($line, 'UTF-8') > $length ? self::clip($line, $length).'…' : $line);
+    }
+
+    /**
+     * The whole minutes from `$since` to now, as `60 minutes`.
+     */
+    public static function minutesSince(CarbonInterface $since): string
+    {
+        return (int) round($since->diffInMinutes(Date::now())).' minutes';
     }
 
     /**

@@ -74,6 +74,39 @@ class Spyglass
     }
 
     /**
+     * `$callback`'s result, shared through the cache for `$seconds`, run live while the cache is down.
+     *
+     * @internal
+     *
+     * @template T of array
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     */
+    public function remember(string $key, int $seconds, Closure $callback): array
+    {
+        try {
+            $value = $this->cache()->get($key);
+        } catch (Throwable) {
+            $value = null;
+        }
+
+        if (is_array($value)) {
+            /** @var T $value */
+            return $value;
+        }
+
+        $value = $callback();
+
+        try {
+            $this->cache()->put($key, $value, $seconds);
+        } catch (Throwable) {
+        }
+
+        return $value;
+    }
+
+    /**
      * The database connection of the Spyglass tables.
      */
     public function connectionName(): string
@@ -432,6 +465,14 @@ class Spyglass
     public static function utc(CarbonInterface $time): string
     {
         return $time->copy()->utc()->toDateTimeString();
+    }
+
+    /**
+     * A datetime as stored in the columns with milliseconds: UTC, as `Y-m-d H:i:s.v`.
+     */
+    public static function stamp(CarbonInterface $time): string
+    {
+        return $time->copy()->utc()->format('Y-m-d H:i:s.v');
     }
 
     /**
