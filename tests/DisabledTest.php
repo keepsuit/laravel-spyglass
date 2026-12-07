@@ -2,6 +2,7 @@
 
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Support\Facades\DB;
+use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Tests\Fixtures\TestModule;
 
@@ -42,7 +43,7 @@ it('refuses two modules with the same name', function () {
         SameNameModule::class => ['enabled' => true],
     ]);
 
-    expect(fn () => app(Spyglass::class)->modules())->toThrow(InvalidArgumentException::class, 'share the name [test]');
+    expect(fn () => app(Modules::class)->enabled())->toThrow(InvalidArgumentException::class, 'share the name [test]');
 });
 
 it('declares the spyglass log channel unless the application does', function () {

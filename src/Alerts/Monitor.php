@@ -10,8 +10,7 @@ use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
-use InvalidArgumentException;
-use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
 use Keepsuit\Spyglass\Support\Text;
@@ -117,16 +116,11 @@ class Monitor
      */
     protected function evaluate(array $channels): void
     {
-        $conditions = [];
-        $failed = [];
+        [$conditions, $failures] = app(Modules::class)->conditions();
+        $failed = array_map(fn (string $module) => "{$module}.", array_keys($failures));
 
-        foreach ($this->spyglass->modules() as $module => $instance) {
-            try {
-                $conditions += $this->conditions($module, $instance);
-            } catch (Throwable $e) {
-                $failed[] = "{$module}.";
-                $this->spyglass->report("Spyglass could not read the alert conditions of the {$module} module", $e);
-            }
+        foreach ($failures as $module => $e) {
+            $this->spyglass->report("Spyglass could not read the alert conditions of the {$module} module", $e);
         }
 
         $heartbeats = app(Heartbeats::class);
@@ -168,35 +162,6 @@ class Monitor
         if ($pruned) {
             $heartbeats->recordAlerts();
         }
-    }
-
-    /**
-     * The conditions of a module turned on, by `{module}.{name}`.
-     *
-     * @return array<string, Condition>
-     */
-    protected function conditions(string $module, Module $instance): array
-    {
-        $options = $instance::config('alerts');
-        $conditions = [];
-
-        if ($options === false) {
-            return [];
-        }
-
-        foreach ($instance->alerts() as $condition) {
-            $id = "{$module}.{$condition->name}";
-
-            if (array_key_exists($id, $conditions)) {
-                throw new InvalidArgumentException("Spyglass alert condition [{$id}] is declared twice.");
-            }
-
-            if (is_array($options) ? ($options[$condition->name] ?? $condition->enabledByDefault) : $condition->enabledByDefault) {
-                $conditions[$id] = $condition;
-            }
-        }
-
-        return $conditions;
     }
 
     /**

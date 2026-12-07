@@ -424,6 +424,8 @@ The module's static `name()` is its key in URLs and in the API, its menu label (
 | `prune(): array` | Cleanup that a retention cannot express, run by `spyglass:prune`. Returns the outcome by table: a count of deleted rows, or a text |
 | `static config(string $key, mixed $default = null)` | Reads an option from the module's entry in `spyglass.modules` |
 
+Spyglass builds one instance of each module per process, shared by its listeners and its hooks. Every hook but `routes()` runs isolated: when it throws, or the module cannot be built, the failure is logged and the other modules carry on. The module shows as `Unavailable` in the overview's metric row and as `could not be read` in `spyglass:status`, and a failing `boot()` leaves it without listeners. `routes()` is not isolated: a failing declaration fails every request and `route:cache`, so it shows before a deploy rather than leaving the module without pages.
+
 ### Recording entries
 
 Write entries through the Spyglass buffer, never straight to the database: it stores them in batches at the end of the request, job, command or scheduled task, and whenever more than 1,000 are waiting. A storage failure never reaches the application. A row the database rejects, such as a value longer than its column on a strict database, is lost and logged, without the other rows of its batch: clip strings to their column.

@@ -4,8 +4,10 @@ namespace Keepsuit\Spyglass\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
+use Keepsuit\Spyglass\Modules\Modules;
 
 /**
  * The home page: what needs attention in each enabled module.
@@ -26,13 +28,20 @@ class OverviewController extends Controller
         $metrics = [];
         $groups = [];
 
-        foreach ($this->spyglass->modules() as $module) {
-            $overview = $module->overview();
+        [$overviews, $failures] = app(Modules::class)->overview();
+
+        foreach ($overviews as $overview) {
             array_push($metrics, ...$overview['metrics'] ?? []);
 
             if (isset($overview['group'])) {
                 $groups[] = $overview['group'];
             }
+        }
+
+        // Shown, not left out: a missing card would read as nothing needing attention.
+        foreach ($failures as $name => $e) {
+            $this->spyglass->report("Spyglass could not read the overview of the {$name} module", $e);
+            $metrics[] = Widget::metric("{$name}_unavailable", Str::headline($name), 'Unavailable', tone: 'error');
         }
 
         return Widget::page('Overview', [...$metrics, ...$groups]);

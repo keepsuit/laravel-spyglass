@@ -44,8 +44,7 @@ use Keepsuit\Spyglass\Http\Controllers\OverviewController;
 use Keepsuit\Spyglass\Http\Middleware\AcceptJson;
 use Keepsuit\Spyglass\Http\Middleware\Authorize;
 use Keepsuit\Spyglass\Http\Middleware\CheckCsrfToken;
-use Keepsuit\Spyglass\Http\Middleware\EnsureModuleEnabled;
-use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Support\Sources;
 use Monolog\Handler\NoopHandler;
 use Monolog\Logger;
@@ -78,6 +77,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
     public function packageRegistered(): void
     {
         $this->app->singleton(Sources::class);
+        $this->app->singleton(Modules::class);
 
         // At register time: a provider booting earlier can log, which resolves the stack.
         if (! config()->has('logging.channels.spyglass')) {
@@ -131,9 +131,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
         $this->app->instance(Spyglass::BOOTED, true);
 
         // Modules first, so their listeners on lifecycle-ending events run before the flush.
-        foreach ($spyglass->modules() as $module) {
-            $module->boot();
-        }
+        $this->app->make(Modules::class)->boot();
 
         $this->registerLifecycle($spyglass);
         $this->registerAuthorization();
@@ -243,42 +241,14 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
                 Route::prefix('api')->middleware(AcceptJson::class)->name('api.')->group(function () {
                     // The overview leads the list: the dashboard opens on its first entry.
-                    Route::get('/', fn (Spyglass $spyglass) => ['modules' => [
+                    Route::get('/', fn (Modules $modules) => ['modules' => [
                         ['key' => 'overview', 'label' => 'Overview'],
-                        ...array_map(fn (string $module) => ['key' => $module, 'label' => Str::headline($module)], array_keys($spyglass->modules())),
+                        ...array_map(fn (string $module) => ['key' => $module, 'label' => Str::headline($module)], array_keys($modules->enabled())),
                     ]])->name('modules');
 
                     Route::get('overview', [OverviewController::class, 'index'])->name('overview');
 
-                    // Disabled and shipped modules too: routes are registered once, and may be cached, while the
-                    // middleware reads the config at request time.
-                    foreach (Spyglass::allModuleClasses() as $class) {
-                        $name = $class::name();
-                        $group = "spyglass.api.{$name}.";
-                        $root = trim(Route::getLastGroupPrefix(), '/')."/{$name}";
-
-                        Route::prefix($name)
-                            ->name("{$name}.")
-                            ->middleware([EnsureModuleEnabled::class.':'.$name, CheckCsrfToken::class])
-                            ->group(fn () => app($class)->routes());
-
-                        // A route without a name of its own takes the group's, trailing dot included: only the first
-                        // read at the module root keeps one, so no two routes share it.
-                        $named = false;
-
-                        foreach (Route::getRoutes()->getRoutes() as $route) {
-                            if ($route->getName() === $group) {
-                                $action = $route->getAction();
-                                unset($action['as']);
-                                $isRoot = ! $named && $route->uri() === $root && in_array('GET', $route->methods(), true);
-                                $route->setAction($isRoot ? ['as' => "spyglass.api.{$name}"] + $action : $action);
-                                $named = $named || $isRoot;
-                            }
-                        }
-                    }
-
-                    // Names were indexed as each route was added, before the renames above.
-                    Route::getRoutes()->refreshNameLookups();
+                    app(Modules::class)->routes();
                 });
 
                 // Client-side routes. Unknown API paths stay JSON 404s.
