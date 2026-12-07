@@ -475,7 +475,7 @@ class Monitor
     {
         $results = [];
 
-        foreach (app(Heartbeats::class)->queues() as $queue) {
+        foreach (app(QueueQueries::class)->heartbeats() as $queue) {
             if ($queue['stuck'] === null) {
                 continue;
             }

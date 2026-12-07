@@ -28,7 +28,6 @@ use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\QueueController;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
-use Keepsuit\Spyglass\Support\Heartbeats;
 use Keepsuit\Spyglass\Support\JobName;
 use Keepsuit\Spyglass\Support\Text;
 use Throwable;
@@ -488,7 +487,7 @@ class QueueModule extends Module
         $reports = app(Reports::class);
         $status = $reports->summary('failed jobs', $reports->failedJobs($since, limit: Reports::LISTED), 'spyglass:jobs --failed');
         // Every queue, not only the stuck ones: a stuck queue fails no job, and its age is the only signal.
-        $queues = app(Heartbeats::class)->queues();
+        $queues = app(QueueQueries::class)->heartbeats();
         $stuck = count(array_filter($queues, fn (array $queue) => $queue['stuck'] === true));
 
         return [

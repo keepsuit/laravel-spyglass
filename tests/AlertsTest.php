@@ -14,6 +14,7 @@ use Keepsuit\Spyglass\Alerts\AlertNotification;
 use Keepsuit\Spyglass\Alerts\Monitor;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
+use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
@@ -119,13 +120,13 @@ function recordingChannels(): ArrayObject
  */
 function fakeQueueHeartbeat(ArrayObject $stuck): void
 {
-    $heartbeats = Mockery::mock(Heartbeats::class, [app(Spyglass::class)])->makePartial();
-    $heartbeats->shouldReceive('queues')->andReturnUsing(function () use ($stuck) {
+    $queries = Mockery::mock(QueueQueries::class, [app(Spyglass::class)])->makePartial();
+    $queries->shouldReceive('heartbeats')->andReturnUsing(function () use ($stuck) {
         throw_if($stuck['value'] === 'throw', new RuntimeException('Redis down'));
 
         return $stuck['value'] === 'gone' ? [] : [['connection' => 'database', 'queue' => 'default', 'pending' => 1, 'oldest_pending_seconds' => $stuck['value'] ? 120 : null, 'stuck_after_seconds' => 60, 'stuck' => $stuck['value']]];
     });
-    app()->instance(Heartbeats::class, $heartbeats);
+    app()->instance(QueueQueries::class, $queries);
 }
 
 function alertTask(string $label, string $type = 'command', ?string $description = null): void

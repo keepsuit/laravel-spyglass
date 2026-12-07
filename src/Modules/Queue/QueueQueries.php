@@ -115,6 +115,34 @@ class QueueQueries
     }
 
     /**
+     * The queue heartbeats of every queue seen within the aggregates retention and of the default queue, with the age
+     * in seconds of their oldest pending job (0 without one) and whether it waited longer than their `stuck_after`.
+     * `oldest_pending_seconds` and `stuck` are null when the driver cannot report them. Empty when the queue module is
+     * disabled. On redis the age counts from the dispatch, delay and releases included.
+     *
+     * @return list<QueueHeartbeat>
+     */
+    public function heartbeats(): array
+    {
+        if (! $this->spyglass->enabled(QueueModule::name())) {
+            return [];
+        }
+
+        // Longer than the dashboard's day: a queue stuck for days may see no new dispatch.
+        $days = QueueModule::config('retention.aggregates');
+        $since = Date::now()->subDays(is_numeric($days) ? (int) $days : 7);
+        $keys = array_flip(['connection', 'queue', 'pending', 'oldest_pending_seconds', 'stuck_after_seconds', 'stuck']);
+        // Even never dispatched to since Spyglass was installed. Where the jobs are stored, as the dispatches record it.
+        $defaults = array_values(collect($this->backendConnections((string) config('queue.default')))
+            // They run the job in the dispatching process: nothing ever waits in them.
+            ->reject(fn (string $connection) => in_array(config("queue.connections.{$connection}.driver"), ['sync', 'null', 'deferred', 'background'], true))
+            ->map(fn (string $connection) => ['connection' => $connection, 'queue' => app(QueueModule::class)->queueName($connection, null)])
+            ->all());
+
+        return array_values($this->sizes($since, null, $defaults)->map(fn (array $queue) => array_intersect_key($queue, $keys))->all());
+    }
+
+    /**
      * Scopes of the failed jobs, for filter suggestions.
      *
      * @return list<string>
