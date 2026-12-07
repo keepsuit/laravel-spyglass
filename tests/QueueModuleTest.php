@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Facades\Spyglass as SpyglassFacade;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Spyglass;
+use Keepsuit\Spyglass\Storage\Buffer;
 use Keepsuit\Spyglass\Tests\Fixtures\QueuedListener;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
 use Keepsuit\Spyglass\Tests\Fixtures\WithQueueModule;
@@ -211,14 +212,14 @@ it('never breaks the application or the failer when recording fails', function (
     QueueJob::dispatch('throw');
     SpyglassFacade::flush();
 
-    $broken = new class(SpyglassFacade::connection()->getName(), 'array') extends Spyglass
+    $broken = new class(SpyglassFacade::connection()->getName()) extends Buffer
     {
         public function upsert(string $table, array $key, array $values = [], array $increment = [], array $max = [], array $min = []): void
         {
             throw new RuntimeException('Broken buffer');
         }
     };
-    app()->instance(Spyglass::class, $broken);
+    app()->instance(Spyglass::class, new Spyglass(SpyglassFacade::connection()->getName(), 'array', buffer: $broken));
     SpyglassFacade::clearResolvedInstance(Spyglass::class);
 
     QueueJob::dispatch();
@@ -343,8 +344,8 @@ it('adds up increments buffered by separate workers on the same bucket row', fun
     $workers = [];
 
     foreach ([1, 2] as $i) {
-        $workers[$i] = new Spyglass(SpyglassFacade::connection()->getName(), 'array');
-        app()->instance(Spyglass::class, $workers[$i]);
+        $workers[$i] = new Buffer(SpyglassFacade::connection()->getName());
+        app()->instance(Spyglass::class, new Spyglass(SpyglassFacade::connection()->getName(), 'array', buffer: $workers[$i]));
         SpyglassFacade::clearResolvedInstance(Spyglass::class);
 
         queueWork();

@@ -34,6 +34,7 @@ use Keepsuit\Spyglass\Http\Controllers\QueueController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Status\Summary;
+use Keepsuit\Spyglass\Storage\Buffer;
 use Keepsuit\Spyglass\Support\Buckets;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\JobName;
@@ -256,7 +257,7 @@ class QueueModule extends Module
             }
 
             // Ignoring duplicates: a worker may have indexed the same job meanwhile.
-            foreach ($rows === [] ? [] : array_chunk($rows, Spyglass::chunkSize($rows[0])) as $insert) {
+            foreach ($rows === [] ? [] : array_chunk($rows, Buffer::chunkSize($rows[0])) as $insert) {
                 $added += $db->table(self::FAILED_JOBS)->insertOrIgnore($insert);
             }
         }
