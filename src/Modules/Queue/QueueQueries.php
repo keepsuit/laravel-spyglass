@@ -178,7 +178,10 @@ class QueueQueries
     protected function queueSizes(string $connection, string $queue): array
     {
         $thresholds = (array) QueueModule::config('stuck_after', []);
-        $stuckAfter = (int) ($thresholds["{$connection}:{$queue}"] ?? $thresholds['*'] ?? 600);
+        $stuckAfter = (int) $this->failoverAliases($connection)
+            ->prepend($connection)
+            ->map(fn (string $name) => $thresholds["{$name}:{$queue}"] ?? null)
+            ->first(fn ($value) => $value !== null, $thresholds['*'] ?? 600);
         $pending = $this->size(fn () => Queue::connection($connection)->pendingSize($queue));
         $oldest = $this->oldestPending($connection, $queue, $pending);
 
@@ -242,6 +245,39 @@ class QueueQueries
         }
 
         return $connection;
+    }
+
+    /**
+     * Every connection that can store the jobs of a failover connection: the dispatch moves to a later one when the first fails.
+     *
+     * @return list<string>
+     */
+    public function backendConnections(string $connection, int $depth = 0): array
+    {
+        // Bounded: failover connections can point at each other.
+        if ($depth >= 5 || config("queue.connections.{$connection}.driver") !== 'failover') {
+            return [$connection];
+        }
+
+        return array_values(collect((array) config("queue.connections.{$connection}.connections"))
+            ->filter(fn ($listed) => is_string($listed))
+            ->flatMap(fn (string $listed) => $this->backendConnections($listed, $depth + 1))
+            ->unique()
+            ->all());
+    }
+
+    /**
+     * The failover connections that list `$connection`, whose `stuck_after` keys apply to it too.
+     *
+     * @return Collection<int, string>
+     */
+    protected function failoverAliases(string $connection): Collection
+    {
+        return collect((array) config('queue.connections'))
+            ->filter(fn ($config) => data_get($config, 'driver') === 'failover' && in_array($connection, (array) data_get($config, 'connections'), true))
+            ->keys()
+            ->map(strval(...))
+            ->values();
     }
 
     public function retry(string $uuid): Outcome

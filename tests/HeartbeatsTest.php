@@ -146,7 +146,7 @@ it('always checks the default queue of the default connection, even never dispat
     ]);
 });
 
-it('checks the default queue of the first connection behind a default failover connection', function (bool $dispatched) {
+it('checks the default queue of the connections behind a default failover connection', function (bool $dispatched) {
     $this->freezeSecond();
     config()->set(['queue.default' => 'failover', 'queue.connections.failover' => ['driver' => 'failover', 'connections' => ['database', 'sync']]]);
 
@@ -163,8 +163,31 @@ it('checks the default queue of the first connection behind a default failover c
 
     expect($queue['queues'])->toBe([
         ['connection' => 'database', 'queue' => 'default', 'pending' => 1, 'oldest_pending_seconds' => 660, 'stuck_after_seconds' => 600, 'stuck' => true],
+        ['connection' => 'sync', 'queue' => 'default', 'pending' => 0, 'oldest_pending_seconds' => null, 'stuck_after_seconds' => 600, 'stuck' => null],
     ])->and($queue['count'])->toBe(1);
 })->with(['never dispatched' => false, 'dispatch recorded' => true]);
+
+it('checks the default queue of every connection behind a default failover connection', function () {
+    $this->freezeSecond();
+    config()->set(['queue.default' => 'failover', 'queue.connections.failover' => ['driver' => 'failover', 'connections' => ['sync', 'database']]]);
+    Queue::connection('database')->push(new QueueJob);
+
+    $this->travel(11)->minutes();
+
+    expect(collect(heartbeats()->queues())->firstWhere('connection', 'database'))->toMatchArray(['oldest_pending_seconds' => 660, 'stuck' => true]);
+});
+
+it('reads the threshold of a queue behind a failover connection by backend, then failover alias, then wildcard', function (array $thresholds, int $expected) {
+    $this->freezeSecond();
+    config()->set(['queue.default' => 'failover', 'queue.connections.failover' => ['driver' => 'failover', 'connections' => ['database', 'sync']]]);
+    config()->set(moduleKey('queue').'.stuck_after', $thresholds);
+
+    expect(collect(heartbeats()->queues())->firstWhere('connection', 'database')['stuck_after_seconds'])->toBe($expected);
+})->with([
+    'backend' => [['*' => 300, 'failover:default' => 120, 'database:default' => 60], 60],
+    'failover alias' => [['*' => 300, 'failover:default' => 120], 120],
+    'wildcard' => [['*' => 300], 300],
+]);
 
 it('checks every queue, past the cap of the queue page', function () {
     foreach (range(1, 21) as $i) {

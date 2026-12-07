@@ -64,9 +64,11 @@ class Heartbeats
         $keys = array_flip(['connection', 'queue', 'pending', 'oldest_pending_seconds', 'stuck_after_seconds', 'stuck']);
         // Even never dispatched to since Spyglass was installed. Where the jobs are stored, as the dispatches record it.
         $queries = app(QueueQueries::class);
-        $connection = $queries->backendConnection((string) config('queue.default'));
-        $default = ['connection' => $connection, 'queue' => app(QueueModule::class)->queueName($connection, null)];
+        $defaults = array_map(
+            fn (string $connection) => ['connection' => $connection, 'queue' => app(QueueModule::class)->queueName($connection, null)],
+            $queries->backendConnections((string) config('queue.default')),
+        );
 
-        return array_values($queries->sizes($since, null, [$default])->map(fn (array $queue) => array_intersect_key($queue, $keys))->all());
+        return array_values($queries->sizes($since, null, $defaults)->map(fn (array $queue) => array_intersect_key($queue, $keys))->all());
     }
 }

@@ -79,7 +79,7 @@ return [
             // Also keep aggregates per scope, next to the totals. Adds a row per active scope.
             'aggregate_by_scope' => false,
             // Seconds the oldest pending job of a queue can wait before the queue is stuck, by `connection:queue`;
-            // `*` for the others.
+            // `*` for the others. Behind a `failover` connection, the backend's key wins over the failover's.
             'stuck_after' => [
                 '*' => 600,
             ],
