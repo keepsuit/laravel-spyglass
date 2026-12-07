@@ -272,6 +272,9 @@ describe('schedule', function () {
     })->with([
         'artisan, arguments after a space' => ['backup:run --token=demo', 'command', null, 'backup:run'],
         'artisan, arguments after a tab' => ["backup:run\t--token=demo", 'command', null, 'backup:run'],
+        'artisan, redirection without a space' => ['backup:run>/tmp/out', 'command', null, 'backup:run'],
+        'artisan, pipe without a space' => ['backup:run|tee out', 'command', null, 'backup:run'],
+        'artisan, nothing recognisable' => ['>/tmp/out', 'command', null, 'artisan command'],
         'exec with an environment prefix' => ['TOKEN=demo billing-sync', 'exec', null, 'shell command'],
         'with a description' => ['backup:run --token=demo', 'command', 'Nightly backup', 'Nightly backup'],
     ]);
@@ -706,6 +709,29 @@ describe('channels', function () {
         expect($channels['chat'])->toHaveCount(2);
     });
 
+    it('holds the lock for longer than a send started at the cutoff can last', function () {
+        $ttls = new ArrayObject;
+        Cache::extend('array', fn () => Cache::repository(new class($ttls) extends ArrayStore
+        {
+            public function __construct(public ArrayObject $ttls)
+            {
+                parent::__construct();
+            }
+
+            public function lock($name, $seconds = 0, $owner = null)
+            {
+                $this->ttls[] = $seconds;
+
+                return parent::lock($name, $seconds, $owner);
+            }
+        }));
+        Cache::forgetDriver('array');
+
+        monitor();
+
+        expect($ttls->getArrayCopy())->toBe([600]);
+    });
+
     it('parses a comma-separated list of mail addresses', function () {
         $_ENV['SPYGLASS_ALERTS_MAIL'] = 'ops@example.com, dev@example.com';
 
@@ -750,12 +776,69 @@ describe('state', function () {
         monitor();
 
         $stuck['value'] = 'gone';
-        $this->travel(25)->hours();
+        $this->travel(20)->hours();
+        monitor();
+        $this->travel(5)->hours();
         $stuck['value'] = true;
         monitor();
 
         expect(sentAlerts())->toBe(['[Shop] Queue stuck: database / default'])
             ->and(DB::table('spyglass_alerts')->value('status'))->toBe('pending');
+    });
+
+    it('sends the recoveries owed after a scheduler outage longer than the expiry', function () {
+        newExceptionGroup(str_repeat('a', 40));
+        monitor();
+
+        $this->travel(25)->hours();
+        updateExceptionGroup(str_repeat('a', 40), ['resolved_at' => Date::now('UTC')->toDateTimeString()]);
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException', '[Shop] Exception resolved: RuntimeException'])
+            ->and(DB::table('spyglass_alerts')->count())->toBe(0);
+    });
+
+    it('resumes forgetting expired keys on the run after the outage', function () {
+        fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
+        monitor();
+        monitor();
+
+        $stuck['value'] = 'gone';
+        $this->travel(25)->hours();
+        monitor();
+
+        expect(DB::table('spyglass_alerts')->count())->toBe(1);
+
+        $this->travel(1)->minutes();
+        monitor();
+
+        expect(DB::table('spyglass_alerts')->count())->toBe(0);
+    });
+
+    it('keeps expired keys while the previous scheduler run is unknown', function () {
+        fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
+        monitor();
+        monitor();
+
+        $stuck['value'] = 'gone';
+        $this->travel(25)->hours();
+        DB::table('spyglass_groups')->where('kind', 'heartbeat')->delete();
+        monitor();
+
+        expect(DB::table('spyglass_alerts')->count())->toBe(1);
+    });
+
+    it('keeps evaluating the conditions when the expired keys cannot be pruned', function () {
+        DB::table('spyglass_alerts')->insert(['condition' => 'logs', 'key_hash' => sha1('x'), 'key' => 'x', 'status' => 'failing', 'alert' => '{}', 'notified' => '{}', 'evaluated_at' => '2026-02-01 00:00:00.000']);
+        DB::unprepared("CREATE TRIGGER no_delete BEFORE DELETE ON spyglass_alerts BEGIN SELECT RAISE(ABORT, 'Lock timeout'); END");
+        app(Heartbeats::class)->recordScheduler();
+        newExceptionGroup(str_repeat('a', 40));
+
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException'])
+            ->and($this->spyglassErrors)->toHaveCount(1);
+        $this->spyglassErrors = [];
     });
 
     it('forgets silently the alerts of a condition turned off', function () {

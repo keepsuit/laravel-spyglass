@@ -48,8 +48,8 @@ class Monitor
     /** Alerts a condition starts at most per run: the first run after an outage must not flood the channels. */
     protected const int LIMIT = 100;
 
-    /** Seconds the run lock lasts, and the seconds a run sends for, well within it. */
-    protected const int LOCK = 300;
+    /** Seconds the run lock lasts, and the seconds a run sends for: a send started at the cutoff can still last minutes. */
+    protected const int LOCK = 600;
 
     protected const int SEND_FOR = 240;
 
@@ -63,7 +63,10 @@ class Monitor
 
     public function __construct(protected Spyglass $spyglass) {}
 
-    public function run(): void
+    /**
+     * @param  ?int  $schedulerAge  seconds since the previous run of `spyglass:monitor`, null when it never ran
+     */
+    public function run(?int $schedulerAge): void
     {
         $channels = $this->channels();
 
@@ -80,7 +83,7 @@ class Monitor
 
         try {
             // Its own failures must not feed the exceptions and logs conditions.
-            $this->spyglass->ignore(fn () => $this->evaluate($channels));
+            $this->spyglass->ignore(fn () => $this->evaluate($channels, $schedulerAge));
         } catch (Throwable $e) {
             $this->spyglass->report('Spyglass could not evaluate the alerts', $e);
         } finally {
@@ -140,7 +143,7 @@ class Monitor
     /**
      * @param  array<string, mixed>  $channels
      */
-    protected function evaluate(array $channels): void
+    protected function evaluate(array $channels, ?int $schedulerAge): void
     {
         $conditions = array_filter(
             $this->conditions(),
@@ -148,13 +151,14 @@ class Monitor
             ARRAY_FILTER_USE_BOTH,
         );
 
-        // Before the evaluation, so a key back on this run is a new failure: without an evaluation there is no recovery
-        // to tell.
-        $this->table()
-            ->where(fn (Builder $query) => $query
-                ->whereNotIn('condition', array_keys($conditions))
-                ->orWhere('evaluated_at', '<', $this->stamp(Date::now()->subHours(self::FORGET_AFTER))))
-            ->delete();
+        // After an outage longer than the expiry, the keys are evaluated first: they owe recoveries.
+        if ($schedulerAge !== null && $schedulerAge <= self::FORGET_AFTER * 3600) {
+            try {
+                $this->prune(array_keys($conditions));
+            } catch (Throwable $e) {
+                $this->spyglass->report('Spyglass could not forget the expired alerts', $e);
+            }
+        }
 
         foreach ($conditions as $condition => $definition) {
             try {
@@ -169,6 +173,21 @@ class Monitor
                 $this->spyglass->report("Spyglass could not evaluate the {$condition} alerts", $e);
             }
         }
+    }
+
+    /**
+     * Before the evaluation, so a key back on this run is a new failure: without an evaluation there is no recovery to
+     * tell.
+     *
+     * @param  list<string>  $conditions  enabled
+     */
+    protected function prune(array $conditions): void
+    {
+        $this->table()
+            ->where(fn (Builder $query) => $query
+                ->whereNotIn('condition', $conditions)
+                ->orWhere('evaluated_at', '<', $this->stamp(Date::now()->subHours(self::FORGET_AFTER))))
+            ->delete();
     }
 
     /**
@@ -407,7 +426,8 @@ class Monitor
 
     /**
      * Its description, else a name without the command line, whose arguments, or environment for a shell command, can
-     * hold secrets: an Artisan command's name alone.
+     * hold secrets: an Artisan command's name alone, which stops at the first character a name cannot hold, such as a
+     * redirection.
      *
      * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
      */
@@ -415,7 +435,7 @@ class Monitor
     {
         return match (true) {
             filled($task['description']) => (string) $task['description'],
-            $task['type'] === 'command' => (preg_split('/\s+/u', trim(mb_scrub((string) $task['label'], 'UTF-8'))) ?: [''])[0],
+            $task['type'] === 'command' => preg_match('/^[\w:.-]+/u', trim((string) $task['label']), $name) === 1 ? $name[0] : 'artisan command',
             $task['type'] === 'exec' => 'shell command',
             default => (string) $task['label'],
         };
