@@ -233,18 +233,7 @@ class QueueQueries
      */
     public function backendConnection(string $connection): string
     {
-        // Bounded: failover connections can point at each other.
-        for ($depth = 0; $depth < 5 && config("queue.connections.{$connection}.driver") === 'failover'; $depth++) {
-            $first = config("queue.connections.{$connection}.connections.0");
-
-            if (! is_string($first)) {
-                break;
-            }
-
-            $connection = $first;
-        }
-
-        return $connection;
+        return $this->backendConnections($connection)[0] ?? $connection;
     }
 
     /**
@@ -267,16 +256,17 @@ class QueueQueries
     }
 
     /**
-     * The failover connections that list `$connection`, whose `stuck_after` keys apply to it too.
+     * The failover connections that reach `$connection`, whose `stuck_after` keys apply to it too.
      *
      * @return Collection<int, string>
      */
     protected function failoverAliases(string $connection): Collection
     {
         return collect((array) config('queue.connections'))
-            ->filter(fn ($config) => data_get($config, 'driver') === 'failover' && in_array($connection, (array) data_get($config, 'connections'), true))
+            ->filter(fn ($config) => data_get($config, 'driver') === 'failover')
             ->keys()
             ->map(strval(...))
+            ->filter(fn (string $alias) => in_array($connection, $this->backendConnections($alias), true))
             ->values();
     }
 
