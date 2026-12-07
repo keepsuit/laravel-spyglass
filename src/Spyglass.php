@@ -5,36 +5,21 @@ namespace Keepsuit\Spyglass;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
-use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
 use Illuminate\Database\Connection;
-use Illuminate\Database\DetectsConcurrencyErrors;
-use Illuminate\Database\DetectsLostConnections;
-use Illuminate\Database\Query\Expression;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Modules\Modules;
+use Keepsuit\Spyglass\Storage\Buffer;
 use Keepsuit\Spyglass\Support\Text;
-use RuntimeException;
 use Throwable;
 
 class Spyglass
 {
-    use DetectsConcurrencyErrors, DetectsLostConnections;
-
-    /** @var array<string, list<array<string, mixed>>> */
-    protected array $inserts = [];
-
-    /** @var array<string, array<string, array{key: non-empty-array<non-empty-string, mixed>, values: array<string, mixed>, increment: array<string, int|float>, max: array<string, mixed>, min: array<string, mixed>}>> */
-    protected array $upserts = [];
-
-    protected int $buffered = 0;
-
     /**
      * Container key bound once Spyglass has booted its modules and registered their routes.
      *
@@ -42,12 +27,7 @@ class Spyglass
      */
     public const string BOOTED = 'spyglass.booted';
 
-    protected bool $ignoring = false;
-
-    /** Set when the storage stops answering, so the rest of the flush does not wait on it statement by statement. */
-    protected bool $unavailable = false;
-
-    protected ?int $reportedAt = null;
+    protected Buffer $buffer;
 
     /** @var (Closure(Request): bool)|null */
     protected ?Closure $authUsing = null;
@@ -61,8 +41,11 @@ class Spyglass
     public function __construct(
         protected string $connection,
         protected string $cacheStore,
-        protected bool $enabled = true,
-    ) {}
+        bool $enabled = true,
+        ?Buffer $buffer = null,
+    ) {
+        $this->buffer = $buffer ?? new Buffer($connection, $enabled);
+    }
 
     public function connection(): Connection
     {
@@ -129,7 +112,7 @@ class Spyglass
      */
     public function storageAvailable(): bool
     {
-        return ! $this->unavailable;
+        return $this->buffer->storageAvailable();
     }
 
     /**
@@ -137,7 +120,7 @@ class Spyglass
      */
     public function setStorageAvailable(bool $available): void
     {
-        $this->unavailable = ! $available;
+        $this->buffer->setStorageAvailable($available);
     }
 
     /**
@@ -248,16 +231,11 @@ class Spyglass
      */
     public function insert(string $table, array $row): void
     {
-        if (! $this->enabled || $this->ignoring) {
-            return;
-        }
-
-        if (! array_key_exists('scope', $row)) {
+        if ($this->buffer->accepting() && ! array_key_exists('scope', $row)) {
             $row += $this->captureContext();
         }
 
-        $this->inserts[$table][] = $row;
-        $this->trackBufferSize();
+        $this->buffer->insert($table, $row);
     }
 
     /**
@@ -273,38 +251,7 @@ class Spyglass
      */
     public function upsert(string $table, array $key, array $values = [], array $increment = [], array $max = [], array $min = []): void
     {
-        if (! $this->enabled || $this->ignoring) {
-            return;
-        }
-
-        ksort($key);
-        // 1, '1' and true are the same row in the database, and one batch must not touch a row twice.
-        $id = serialize(array_map(fn ($value) => is_scalar($value) ? (string) (is_bool($value) ? (int) $value : $value) : $value, $key));
-
-        if (! isset($this->upserts[$table][$id])) {
-            $this->upserts[$table][$id] = ['key' => $key, 'values' => $values, 'increment' => $increment, 'max' => $max, 'min' => $min];
-            $this->trackBufferSize();
-
-            return;
-        }
-
-        $pending = &$this->upserts[$table][$id];
-        $pending['values'] = $values + $pending['values'];
-
-        foreach ($increment as $column => $amount) {
-            $pending['increment'][$column] = ($pending['increment'][$column] ?? 0) + $amount;
-        }
-
-        // A NULL never replaces a value: PHP's min() would pick it.
-        foreach ($max as $column => $value) {
-            $current = $pending['max'][$column] ?? null;
-            $pending['max'][$column] = $current === null || $value === null ? $value ?? $current : max($current, $value);
-        }
-
-        foreach ($min as $column => $value) {
-            $current = $pending['min'][$column] ?? null;
-            $pending['min'][$column] = $current === null || $value === null ? $value ?? $current : min($current, $value);
-        }
+        $this->buffer->upsert($table, $key, $values, $increment, $max, $min);
     }
 
     /**
@@ -312,35 +259,7 @@ class Spyglass
      */
     public function flush(): void
     {
-        if ($this->inserts === [] && $this->upserts === []) {
-            return;
-        }
-
-        [$inserts, $upserts] = [$this->inserts, $this->upserts];
-        $this->inserts = $this->upserts = [];
-        $this->buffered = 0;
-
-        $this->unavailable = false;
-
-        $this->ignore(function () use ($inserts, $upserts) {
-            try {
-                $db = $this->connection();
-                // Connect once, so an unreachable server costs one timeout per flush instead of one per table.
-                $db->getPdo();
-            } catch (Throwable $e) {
-                $this->report('Spyglass failed to store entries', $e);
-
-                return;
-            }
-
-            foreach ($inserts as $table => $rows) {
-                $this->storeInserts($db, $table, $rows);
-            }
-
-            foreach ($upserts as $table => $pending) {
-                $this->storeUpserts($db, $table, $pending);
-            }
-        });
+        $this->buffer->flush();
     }
 
     /**
@@ -353,14 +272,7 @@ class Spyglass
      */
     public function ignore(Closure $callback): mixed
     {
-        $previous = $this->ignoring;
-        $this->ignoring = true;
-
-        try {
-            return $callback();
-        } finally {
-            $this->ignoring = $previous;
-        }
+        return $this->buffer->ignore($callback);
     }
 
     /**
@@ -368,7 +280,7 @@ class Spyglass
      */
     public function isIgnoring(): bool
     {
-        return $this->ignoring;
+        return $this->buffer->isIgnoring();
     }
 
     /**
@@ -415,16 +327,6 @@ class Spyglass
     }
 
     /**
-     * Bounds memory in long-running processes that never end a lifecycle, such as `schedule:work` or daemons.
-     */
-    protected function trackBufferSize(): void
-    {
-        if (++$this->buffered > 1000) {
-            $this->flush();
-        }
-    }
-
-    /**
      * Log an internal failure at most once a minute per process, so a storage outage does not flood the log.
      * The timestamp stays in memory because the cache may be down too.
      *
@@ -432,182 +334,6 @@ class Spyglass
      */
     public function report(string $message, Throwable $e): void
     {
-        $now = now()->getTimestamp();
-
-        if ($this->reportedAt !== null && $now - $this->reportedAt < 60) {
-            return;
-        }
-
-        $this->reportedAt = $now;
-
-        $this->ignore(function () use ($message, $e) {
-            try {
-                Log::error($message.': '.$e->getMessage(), ['exception' => $e]);
-            } catch (Throwable) {
-            }
-        });
-    }
-
-    /**
-     * @param  list<array<string, mixed>>  $rows
-     */
-    protected function storeInserts(Connection $db, string $table, array $rows): void
-    {
-        foreach ($this->groupByColumns($rows) as $group) {
-            foreach (array_chunk($group, $this->chunkSize($group[0])) as $chunk) {
-                $this->storeRows($table, $chunk, fn (array $rows) => $db->table($table)->insert($rows));
-            }
-        }
-    }
-
-    /**
-     * @param  array<string, array{key: non-empty-array<non-empty-string, mixed>, values: array<string, mixed>, increment: array<string, int|float>, max: array<string, mixed>, min: array<string, mixed>}>  $pending
-     */
-    protected function storeUpserts(Connection $db, string $table, array $pending): void
-    {
-        // The same order in every process, so concurrent batches lock rows in the same sequence.
-        ksort($pending, SORT_STRING);
-
-        $groups = [];
-
-        foreach ($pending as $entry) {
-            $signature = array_map(function (array $columns) {
-                ksort($columns);
-
-                return array_keys($columns);
-            }, $entry);
-
-            $groups[serialize($signature)][] = $entry;
-        }
-
-        foreach ($groups as $group) {
-            $this->storeChunk($table, fn () => $this->storeUpsertGroup($db, $table, $group));
-        }
-    }
-
-    /**
-     * @param  non-empty-list<array{key: non-empty-array<non-empty-string, mixed>, values: array<string, mixed>, increment: array<string, int|float>, max: array<string, mixed>, min: array<string, mixed>}>  $group
-     */
-    protected function storeUpsertGroup(Connection $db, string $table, array $group): void
-    {
-        $first = $group[0];
-        $update = array_keys($first['values']);
-
-        foreach (array_keys($first['increment']) as $column) {
-            $update[$column] = $this->upsertExpression($db, $table, $column, 'increment');
-        }
-
-        foreach (array_keys($first['max']) as $column) {
-            $update[$column] = $this->upsertExpression($db, $table, $column, 'max');
-        }
-
-        foreach (array_keys($first['min']) as $column) {
-            $update[$column] = $this->upsertExpression($db, $table, $column, 'min');
-        }
-
-        $rows = array_map(fn (array $entry) => $entry['key'] + $entry['values'] + $entry['increment'] + $entry['max'] + $entry['min'], $group);
-
-        foreach (array_chunk($rows, $this->chunkSize($rows[0])) as $chunk) {
-            $this->storeRows($table, $chunk, fn (array $rows) => $db->table($table)->upsert($rows, array_keys($first['key']), $update));
-        }
-    }
-
-    /**
-     * A rejected row, such as a value too long for its column, fails its whole statement: retried one by one,
-     * it loses only itself.
-     *
-     * @param  list<array<string, mixed>>  $rows
-     * @param  Closure(list<array<string, mixed>>): mixed  $store
-     */
-    protected function storeRows(string $table, array $rows, Closure $store): void
-    {
-        if ($this->storeChunk($table, fn () => $store($rows)) || $this->unavailable || count($rows) === 1) {
-            return;
-        }
-
-        foreach ($rows as $row) {
-            $this->storeChunk($table, fn () => $store([$row]));
-        }
-    }
-
-    /**
-     * One failed statement must not stop the others, of this table or another one.
-     */
-    protected function storeChunk(string $table, Closure $store): bool
-    {
-        if ($this->unavailable) {
-            return false;
-        }
-
-        try {
-            $store();
-
-            return true;
-        } catch (Throwable $e) {
-            $this->unavailable = $this->causedByLostConnection($e) || $this->causedByConcurrencyError($e);
-            $this->report("Spyglass failed to store entries in [{$table}]", $e);
-
-            return false;
-        }
-    }
-
-    /**
-     * SQLite before 3.32 allows at most 999 bound parameters per statement.
-     *
-     * @internal
-     *
-     * @param  array<string, mixed>  $row
-     * @return positive-int
-     */
-    public function chunkSize(array $row): int
-    {
-        return max(1, intdiv(999, count($row)));
-    }
-
-    /**
-     * Batch statements need identical columns on every row.
-     *
-     * @param  array<array-key, array<string, mixed>>  $rows
-     * @return list<list<array<string, mixed>>>
-     */
-    protected function groupByColumns(array $rows): array
-    {
-        $groups = [];
-
-        foreach ($rows as $row) {
-            ksort($row);
-            $groups[implode(',', array_keys($row))][] = $row;
-        }
-
-        return array_values($groups);
-    }
-
-    /**
-     * @param  'increment'|'max'|'min'  $operation
-     */
-    protected function upsertExpression(Connection $db, string $table, string $column, string $operation): ExpressionContract
-    {
-        $grammar = $db->getQueryGrammar();
-        $current = $grammar->wrap($column);
-
-        $existing = $grammar->wrapTable($table).'.'.$current;
-        $incoming = match ($db->getDriverName()) {
-            'mysql', 'mariadb' => $db->getConfig('use_upsert_alias')
-                ? $grammar->wrap('laravel_upsert_alias').'.'.$current
-                : "values({$current})",
-            'pgsql', 'sqlite' => 'excluded.'.$current,
-            default => throw new RuntimeException("Spyglass does not support the [{$db->getDriverName()}] database driver."),
-        };
-
-        // Either side can be NULL: the existing value when the row was created by an upsert that did not set this
-        // column, the incoming one when the caller had none. MySQL and SQLite return NULL if any argument is NULL.
-        $either = "coalesce({$existing}, {$incoming}), coalesce({$incoming}, {$existing})";
-
-        // @phpstan-ignore argument.type (built from wrapped column names declared by modules, never from input)
-        return new Expression(match ($operation) {
-            'increment' => "coalesce({$existing}, 0) + {$incoming}",
-            'max' => ($db->getDriverName() === 'sqlite' ? 'max' : 'greatest')."({$either})",
-            'min' => ($db->getDriverName() === 'sqlite' ? 'min' : 'least')."({$either})",
-        });
+        $this->buffer->report($message, $e);
     }
 }
