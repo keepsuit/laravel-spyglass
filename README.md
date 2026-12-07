@@ -377,7 +377,7 @@ It does store exception messages, the authenticated user id of an occurrence, lo
 ## Custom modules
 
 > [!WARNING]
-> Experimental. The API in this section (`Module`, `Widget`, `Condition`, `Alert`, `Family`, `Spyglass::module()`, `Spyglass::storageAvailable()`, the shared tables) can change in any `0.x` or `1.x` release until a later `1.x` marks it stable.
+> Experimental. The API in this section can change in any `0.x` or `1.x` release until a later `1.x` marks it stable: `Module`, `Widget`, `Summary`, `Condition`, `Alert`, `Family`, `Check`, the shared tables, and on the `Spyglass` facade `module()`, `enabled()`, `insert()`, `upsert()`, `flush()`, `captureContext()`, `ignore()`, `connection()`, `connectionName()`, `storageAvailable()`, `stamp()` and `utc()`. Anything else in the package is internal.
 
 An application or a package can add a module of its own: it records its entries through the Spyglass buffer, describes its pages with the same widgets as the shipped modules, without a frontend build, and appears in the overview, in `spyglass:status`, in `spyglass:prune`, in the alerts, in the health checks and in the metrics endpoint.
 
@@ -416,10 +416,10 @@ The module's static `name()` is its key in URLs and in the API, its menu label (
 | `boot(): void` | Registers event listeners. Called at boot, only while the module is enabled |
 | `routes(): void` | Registers the API routes of its pages (see [Pages](#pages)) |
 | `overview(): array` | `metrics`, a list of one or two `Widget::metric()` with a link to the module's page, joins the overview's metric row. `group`, a `Widget::group()` with a chart or a short table, `width: 'half'` and `more: '{name}'`, joins its cards. Both are optional |
-| `status(CarbonInterface $since): ?array` | Its section of `spyglass:status`, for what needs attention since `$since`: `summary` (a line such as `3 failed deploys`), `count`, `has_more`, `items` (at most 5 flat arrays), and optionally `next`, the console command that lists the rest. In the Markdown output keys ending in `_at` and prose keys such as `summary` and `status` print as text, other strings as code: give datetimes as ISO 8601 UTC strings (`toIso8601ZuluString()`). `null` leaves it out |
+| `status(CarbonInterface $since): ?Summary` | Its section of `spyglass:status`, for what needs attention since `$since` (see [Status summary](#status-summary)). `null` leaves it out |
 | `alerts(): array` | Its alert conditions, a list of `Condition` (see [Alert conditions](#alert-conditions)) |
 | `metrics(): array` | Its metric families on the metrics endpoint, a list of `Family` (see [Metric families](#metric-families)) |
-| `healthChecks(): array` | Its health checks, `[key => [label, closure]]` (see [Health checks](#health-checks)) |
+| `healthChecks(): array` | Its health checks, a list of `Check` (see [Health checks](#health-checks)) |
 | `prunable(): array` | Tables pruned by `spyglass:prune`: `[table => ['column' => ..., 'retention' => key, 'kind' => ...]]` deletes the rows whose datetime column (in UTC) is older than `retention.{key}` days, only those of `kind` when it is set |
 | `prune(): array` | Cleanup that a retention cannot express, run by `spyglass:prune`. Returns the outcome by table: a count of deleted rows, or a text |
 | `static config(string $key, mixed $default = null)` | Reads an option from the module's entry in `spyglass.modules` |
@@ -433,7 +433,10 @@ Write entries through the Spyglass buffer, never straight to the database: it st
 - `Spyglass::insert(string $table, array $row)` buffers a row and adds the `scope` and `context` columns captured now, unless the row already has a `scope`.
 - `Spyglass::upsert(string $table, array $key, array $values = [], array $increment = [], array $max = [], array $min = [])` buffers an upsert on the unique `$key` columns. Calls with the same key are merged in memory: the last `$values` win, `$increment` is summed, `$max` keeps the greatest and `$min` the smallest. It captures no context: merge `Spyglass::captureContext()` into `$values` when needed.
 - `Spyglass::captureContext(?array $context = null)` returns the `scope` and `context` columns for the configured Context keys, or for the given values.
-- `Spyglass::connectionName()` is the database connection of the Spyglass tables, to read them back.
+- `Spyglass::connectionName()` is the database connection of the Spyglass tables, to read them back, and `Spyglass::connection()` the connection itself.
+- `Spyglass::ignore(Closure $callback)` runs the callback without recording, so the queries and logs of your own reads never feed back into Spyglass.
+- `Spyglass::enabled(string $module)` tells whether the module with that name is enabled, such as `exceptions` before linking to its page.
+- `Spyglass::utc(CarbonInterface $time)` is a datetime as stored to the second, `Spyglass::stamp(CarbonInterface $time)` with milliseconds.
 
 ### Storage
 
@@ -463,6 +466,31 @@ public function routes(): void
 
 Prefer controller actions to closures: `route:cache` cannot serialize two closures declared on the same line. The module itself can be the controller (`[self::class, 'index']`).
 
+### Status summary
+
+`status()` returns a `Keepsuit\Spyglass\Status\Summary`, the module's section of `spyglass:status`:
+
+```php
+use Carbon\CarbonInterface;
+use Keepsuit\Spyglass\Status\Summary;
+
+public function status(CarbonInterface $since): ?Summary
+{
+    $failed = Deploy::failedSince($since);
+
+    return Summary::of(
+        'failed deploys',
+        $failed->count(),
+        $failed->latest()->limit(Summary::LISTED)->get()->map(fn (Deploy $deploy) => ['app' => $deploy->app, 'failed_at' => $deploy->failed_at->toIso8601ZuluString()])->all(),
+        next: 'deploys:failed',
+    );
+}
+```
+
+- **`Summary::of(string $label, int $count, array $items = [], bool $hasMore = false, ?string $next = null)`.** Its line reads `{count} {label}`, or `{count}+ {label}` with `$hasMore`, when the count is only a lower bound. `$next` is the console command that lists the rest.
+- **`new Summary(string $summary, int $count, bool $hasMore = false, array $items = [], ?string $next = null, array $details = [])`.** A line of your own. `$details` are other fields of the section, after the items.
+- **Items.** Flat arrays, at most 5 (`Summary::LISTED`): the others are dropped. In the Markdown output keys ending in `_at` and prose keys such as `summary` and `status` print as text, other strings as code: give datetimes as ISO 8601 UTC strings (`toIso8601ZuluString()`).
+
 ### Alert conditions
 
 `alerts()` returns the module's alert conditions. `spyglass:monitor` evaluates them on every run while the module is enabled, with the same state, channels, reminders and failure handling as the shipped ones (see [Alerts](#alerts)):
@@ -484,18 +512,12 @@ public function alerts(): array
 protected function failedDeploys(array $failing, CarbonInterface $since, int $limit): array
 {
     // Ok unless they failed again since `$since`.
-    $results = array_fill_keys($failing, false);
-
-    foreach (Deploy::failedSince($since)->latest()->limit($limit)->get() as $deploy) {
-        $results[$deploy->app] = new Alert(
-            subject: "Deploy failed: {$deploy->app}",
-            resolved: "Deploy recovered: {$deploy->app}",
-            lines: ["Release: {$deploy->release}"],
-            path: "deploys/{$deploy->id}",
-        );
-    }
-
-    return $results;
+    return Alert::forKeys($failing, Deploy::failedSince($since)->latest()->limit($limit)->get(), 'app', fn (Deploy $deploy) => new Alert(
+        subject: "Deploy failed: {$deploy->app}",
+        resolved: "Deploy recovered: {$deploy->app}",
+        lines: ["Release: {$deploy->release}"],
+        path: "deploys/{$deploy->id}",
+    ));
 }
 ```
 
@@ -527,24 +549,25 @@ public function metrics(): array
 
 ### Health checks
 
-`healthChecks()` returns the module's health checks, keyed by a key unique in the module, each a label and a closure. The closure returns the status (`ok`, `info`, `warning` or `error`), a value shown on the Health page, and optionally a message:
+`healthChecks()` returns the module's health checks, a list of `Keepsuit\Spyglass\Health\Check`, each with a key unique in the module, a label, a closure and optionally a unit. The closure returns the status (`ok`, `info`, `warning` or `error`), a value shown on the Health page, followed by the unit when it is a number, and optionally a message:
 
 ```php
 use Illuminate\Support\Facades\Http;
 use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Health\Check;
 
 public function healthChecks(): array
 {
     return [
-        'gateway' => ['Payment gateway', function () {
+        new Check('gateway', 'Payment gateway', function () {
             $start = hrtime(true);
             $ok = Http::timeout(2)->get(config('services.gateway.health_url'))->successful();
             $ms = round((hrtime(true) - $start) / 1_000_000, 1);
 
             return $ok ? ['ok', $ms] : ['error', $ms, 'The gateway did not answer 2xx.'];
-        }],
+        }, unit: 'ms'),
         // Reads the Spyglass tables: only while the storage answers.
-        ...Spyglass::storageAvailable() ? ['backlog' => ['Deploy backlog', fn () => ['ok', Deploy::pending()->count()]]] : [],
+        ...Spyglass::storageAvailable() ? [new Check('backlog', 'Deploy backlog', fn () => ['ok', Deploy::pending()->count()], unit: 'pending')] : [],
     ];
 }
 ```
@@ -552,7 +575,7 @@ public function healthChecks(): array
 - **Where.** The checks appear wherever the shipped ones do while the module is enabled: on the Health page, on the [health endpoint](#monitoring-endpoints) and in the `spyglass_health_check_status` metric family, by key and status only, and in the `health.error` alert condition, with the first line of the message. Each is keyed `{module}:{key}`, such as `deploys:gateway`, apart from another module's. The Queue module's checks, `queue:{connection}:{queue}`, come from this hook too.
 - **When.** `healthChecks()` is called on every run of the checks, after the database and cache checks; the closures then run one by one. They share the 8 second time budget of the shipped checks: once it is spent, the checks left are a warning, "Skipped: time budget exhausted.", without running. While they run, new phpredis and mysqlnd connections get 2 second connect and read timeouts; any other client, such as an HTTP call, needs a timeout of its own. A connection opened before, such as the application's default database connection, keeps its own timeouts.
 - **Storage.** `Spyglass::storageAvailable()` is false during the run unless the database check of the Spyglass connection just answered ok, within the budget and with no database check failed. The Spyglass connection has none of the timeouts above, so check it in `healthChecks()` and in the closures before reading the Spyglass tables, as the Queue module does for its list of queues: without it, it checks only the default queue.
-- **Failures.** A closure that throws, or returns another status, gives an `error` check with the exception class and message, shown on the Health page only. When `healthChecks()` itself throws, or the module cannot be built, the module gets one `error` check keyed by its name. A key already taken by an earlier check, such as `database:mysql` from a module named `database`, is left out.
+- **Failures.** A closure that throws, or returns another status, gives an `error` check with the exception class and message, shown on the Health page only. When `healthChecks()` itself throws, returns something that is not a `Check`, repeats a key, or the module cannot be built, the module gets one `error` check keyed by its name. A blank key throws. A key already taken by an earlier check, such as `database:mysql` from a module named `database`, is left out.
 
 ### Testing a module
 

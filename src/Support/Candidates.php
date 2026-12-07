@@ -36,25 +36,4 @@ final class Candidates
 
         return array_values($rows);
     }
-
-    /**
-     * Each of `$keys` ok, unless one of `$rows` reads it failing.
-     *
-     * @param  list<string>  $keys
-     * @param  iterable<object>  $rows
-     * @param  string  $property  of the key, in the rows
-     * @param  Closure(object $row, string $key): Alert  $alert
-     * @return array<string, Alert|false>
-     */
-    public static function alerts(array $keys, iterable $rows, string $property, Closure $alert): array
-    {
-        $results = array_fill_keys($keys, false);
-
-        foreach ($rows as $row) {
-            $key = (string) data_get($row, $property);
-            $results[$key] = $alert($row, $key);
-        }
-
-        return $results;
-    }
 }

@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\Health\SharedChecks;
@@ -348,7 +349,7 @@ describe('metrics', function () {
 describe('module health checks', function () {
     beforeEach(function () {
         config()->set('spyglass.modules.'.CheckedModule::class, ['enabled' => true]);
-        CheckedModule::$checks = fn () => ['payments' => ['Payments', fn () => ['error', null, 'Gateway secret-host down.']]];
+        CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => ['error', null, 'Gateway secret-host down.'])];
     });
 
     it('fails the health endpoint and exposes the status of a custom module check, by its key only', function () {

@@ -3,9 +3,10 @@
 namespace Keepsuit\Spyglass\Modules;
 
 use Carbon\CarbonInterface;
-use Closure;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Metrics\Family;
+use Keepsuit\Spyglass\Status\Summary;
 
 /**
  * One area of the dashboard with its own entries, configuration and retention. Extend it to add a custom module.
@@ -54,12 +55,9 @@ abstract class Module
     }
 
     /**
-     * What needs attention in the module since `$since`, for `spyglass:status`: `summary`, `count`, `has_more`
-     * and the first `items`, plus the console command that lists the rest as `next`. Null to stay out of it.
-     *
-     * @return array<string, mixed>|null
+     * What needs attention in the module since `$since`, for `spyglass:status`. Null to stay out of it.
      */
-    public function status(CarbonInterface $since): ?array
+    public function status(CarbonInterface $since): ?Summary
     {
         return null;
     }
@@ -89,11 +87,10 @@ abstract class Module
     }
 
     /**
-     * Health checks of the module, keyed by a key unique in the module and exposed as `{name}:{key}`, each a label and a
-     * closure returning the status (`ok`, `info`, `warning` or `error`), a value and optionally a message. Called once
-     * per run of the checks, after the database and cache checks; the closures run one by one within the time budget.
+     * Health checks of the module, exposed as `{name}:{key}`. Called once per run of the checks, after the database and
+     * cache checks; the checks run one by one within the time budget.
      *
-     * @return array<string, array{string, Closure(): array{0: 'ok'|'info'|'warning'|'error', 1: mixed, 2?: ?string}}>
+     * @return list<Check>
      */
     public function healthChecks(): array
     {

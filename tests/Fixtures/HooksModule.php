@@ -8,6 +8,7 @@ use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Status\Summary;
 
 class HooksModule extends Module
 {
@@ -45,8 +46,8 @@ class HooksModule extends Module
         ];
     }
 
-    public function status(CarbonInterface $since): ?array
+    public function status(CarbonInterface $since): ?Summary
     {
-        return ['summary' => '3 hooks', 'count' => 3, 'has_more' => false, 'items' => []];
+        return Summary::of('hooks', 3);
     }
 }

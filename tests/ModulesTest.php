@@ -2,8 +2,10 @@
 
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Gate;
+use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Tests\Fixtures\BrokenModule;
+use Keepsuit\Spyglass\Tests\Fixtures\CheckedModule;
 use Keepsuit\Spyglass\Tests\Fixtures\HooksModule;
 use Keepsuit\Spyglass\Tests\Fixtures\TestModule;
 
@@ -79,4 +81,15 @@ it('builds each module once', function () {
     app(Modules::class)->status(now());
 
     expect(BrokenModule::$built)->toBe(1);
+});
+
+it('fails a module whose health checks are not Check instances or repeat a key', function () {
+    config()->set('spyglass.modules', [CheckedModule::class => ['enabled' => true]]);
+    CheckedModule::$checks = fn () => ['payments' => ['Payments', fn () => ['ok', null]]];
+
+    expect(app(Modules::class)->healthChecks()[1]['checked']->getMessage())->toBe('Spyglass health checks of [checked] must be instances of '.Check::class.'.');
+
+    CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => ['ok', null]), new Check('payments', 'Again', fn () => ['ok', null])];
+
+    expect(app(Modules::class)->healthChecks()[1]['checked']->getMessage())->toBe('Spyglass health check [checked:payments] is declared twice.');
 });

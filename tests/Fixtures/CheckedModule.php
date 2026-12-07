@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Tests\Fixtures;
 
 use Closure;
+use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Modules\Module;
 
 /**
@@ -10,7 +11,7 @@ use Keepsuit\Spyglass\Modules\Module;
  */
 class CheckedModule extends Module
 {
-    /** @var Closure(): array<string, array{string, Closure(): array{0: 'ok'|'info'|'warning'|'error', 1: mixed, 2?: ?string}}> */
+    /** @var Closure(): list<Check> */
     public static Closure $checks;
 
     public static string $name = 'checked';

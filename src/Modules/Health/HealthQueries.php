@@ -2,13 +2,13 @@
 
 namespace Keepsuit\Spyglass\Modules\Health;
 
-use Closure;
 use Composer\InstalledVersions;
 use Generator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
@@ -23,7 +23,7 @@ use UnexpectedValueException;
  * @internal
  *
  * @phpstan-type Status 'ok'|'warning'|'error'|'info'
- * @phpstan-type Check array{key: string, label: string, status: Status, value: mixed, message: ?string}
+ * @phpstan-type CheckResult array{key: string, label: string, status: Status, value: mixed, message: ?string, unit: ?string}
  */
 class HealthQueries
 {
@@ -41,7 +41,7 @@ class HealthQueries
      * Environment and versions first, then databases, caches and the checks of the modules. Database and cache values
      * are latencies in milliseconds.
      *
-     * @return list<Check>
+     * @return list<CheckResult>
      */
     public function checks(): array
     {
@@ -60,7 +60,7 @@ class HealthQueries
             }
 
             try {
-                foreach ($this->checksToRun($storageAnswers) as $key => [$label, $check, $usesDatabase]) {
+                foreach ($this->checksToRun($storageAnswers) as $key => [$check, $usesDatabase]) {
                     // A module named like a built-in prefix could repeat a key, which the metrics endpoint rejects.
                     if (isset($keys[$key])) {
                         continue;
@@ -68,10 +68,10 @@ class HealthQueries
 
                     $keys[$key] = true;
                     $check = match (true) {
-                        hrtime(true) > $deadline => $this->check($key, $label, 'warning', message: 'Skipped: time budget exhausted.'),
+                        hrtime(true) > $deadline => $this->check($key, $check->label, 'warning', message: 'Skipped: time budget exhausted.'),
                         // It would reach the database through a connection without the timeouts above.
-                        $usesDatabase && $databaseFailed => $this->check($key, $label, 'warning', message: 'Skipped: a database check failed.'),
-                        default => $this->run($key, $label, $check),
+                        $usesDatabase && $databaseFailed => $this->check($key, $check->label, 'warning', message: 'Skipped: a database check failed.'),
+                        default => $this->run($key, $check),
                     };
 
                     if (str_starts_with($key, 'database:')) {
@@ -95,7 +95,7 @@ class HealthQueries
     }
 
     /**
-     * @return list<Check>
+     * @return list<CheckResult>
      */
     protected function info(): array
     {
@@ -135,16 +135,16 @@ class HealthQueries
      * Each check with whether it uses an application database connection. The modules get their checks once
      * `$storageAnswers` is final, so they can read the Spyglass tables only when the storage answered.
      *
-     * @return Generator<string, array{string, Closure(): array{0: Status, 1: mixed, 2?: ?string}, bool}>
+     * @return Generator<string, array{Check, bool}>
      */
     protected function checksToRun(bool &$storageAnswers): Generator
     {
         foreach ($this->connections() as $name) {
-            yield "database:{$name}" => ["Database {$name}", fn () => $this->database($name), false];
+            yield "database:{$name}" => [new Check("database:{$name}", "Database {$name}", fn () => $this->database($name), 'ms'), false];
         }
 
         foreach ($this->cacheStores() as $name) {
-            yield "cache:{$name}" => ["Cache {$name}", fn () => $this->cache($name), config("cache.stores.{$name}.driver") === 'database'];
+            yield "cache:{$name}" => [new Check("cache:{$name}", "Cache {$name}", fn () => $this->cache($name), 'ms'), config("cache.stores.{$name}.driver") === 'database'];
         }
 
         // The storage connection has none of the timeouts of the checks: it must have just answered.
@@ -152,12 +152,12 @@ class HealthQueries
 
         [$checks, $failures] = app(Modules::class)->healthChecks();
 
-        foreach ($checks as $key => [$label, $check]) {
-            yield $key => [$label, $check, false];
+        foreach ($checks as $key => $check) {
+            yield $key => [$check, false];
         }
 
         foreach ($failures as $name => $e) {
-            yield $name => [Str::headline($name), fn () => throw $e, false];
+            yield $name => [new Check($name, Str::headline($name), fn () => throw $e), false];
         }
     }
 
@@ -244,29 +244,28 @@ class HealthQueries
     }
 
     /**
-     * @param  Closure(): array{0: string, 1: mixed, 2?: ?string}  $check
-     * @return Check
+     * @return CheckResult
      */
-    protected function run(string $key, string $label, Closure $check): array
+    protected function run(string $key, Check $check): array
     {
         try {
-            $result = $check();
+            $result = ($check->check)();
             // A custom check returning another status must not read as healthy.
             $status = in_array($result[0], ['ok', 'info', 'warning', 'error'], true) ? $result[0] : throw new UnexpectedValueException('Unknown health check status.');
 
-            return $this->check($key, $label, $status, $result[1], $result[2] ?? null);
+            return $this->check($key, $check->label, $status, $result[1], $result[2] ?? null, $check->unit);
         } catch (Throwable $e) {
-            return $this->check($key, $label, 'error', message: Text::clip($e::class.': '.ExceptionsModule::safeMessage($e), 1024));
+            return $this->check($key, $check->label, 'error', message: Text::clip($e::class.': '.ExceptionsModule::safeMessage($e), 1024));
         }
     }
 
     /**
      * @param  Status  $status
-     * @return Check
+     * @return CheckResult
      */
-    protected function check(string $key, string $label, string $status, mixed $value = null, ?string $message = null): array
+    protected function check(string $key, string $label, string $status, mixed $value = null, ?string $message = null, ?string $unit = null): array
     {
-        return compact('key', 'label', 'status', 'value', 'message');
+        return compact('key', 'label', 'status', 'value', 'message', 'unit');
     }
 
     protected function elapsed(int $start): float

@@ -29,10 +29,11 @@ use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Http\Controllers\QueueController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
-use Keepsuit\Spyglass\Support\Candidates;
+use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\JobName;
 use Keepsuit\Spyglass\Support\QueueName;
@@ -477,20 +478,22 @@ class QueueModule extends Module
         return app(QueueController::class)->overview();
     }
 
-    public function status(CarbonInterface $since): array
+    public function status(CarbonInterface $since): Summary
     {
         $reports = app(Reports::class);
-        $status = $reports->summary('failed jobs', $reports->failedJobs($since, limit: Reports::LISTED), 'spyglass:jobs --failed');
+        $failed = $reports->summary('failed jobs', $reports->failedJobs($since, limit: Reports::LISTED), 'spyglass:jobs --failed');
         // Every queue, not only the stuck ones: a stuck queue fails no job, and its age is the only signal.
         $queues = app(QueueQueries::class)->heartbeats();
         $stuck = count(array_filter($queues, fn (array $queue) => $queue['stuck'] === true));
 
-        return [
-            ...$status,
-            'summary' => $status['summary'].($stuck > 0 ? ", {$stuck} stuck queues" : ''),
-            'count' => $status['count'] + $stuck,
-            'queues' => $queues,
-        ];
+        return new Summary(
+            $failed->summary.($stuck > 0 ? ", {$stuck} stuck queues" : ''),
+            $failed->count + $stuck,
+            $failed->hasMore,
+            $failed->items,
+            $failed->next,
+            ['queues' => $queues],
+        );
     }
 
     public function metrics(): array
@@ -558,7 +561,7 @@ class QueueModule extends Module
         $checks = [];
 
         foreach ($queues as [$connection, $queue]) {
-            $checks["{$connection}:{$queue}"] = ["Queue {$connection} / {$queue}", fn () => $this->pendingJobs($connection, $queue)];
+            $checks[] = new Check("{$connection}:{$queue}", "Queue {$connection} / {$queue}", fn () => $this->pendingJobs($connection, $queue), 'pending');
         }
 
         return $checks;
@@ -628,7 +631,7 @@ class QueueModule extends Module
     {
         $minutes = Text::minutesSince($since);
 
-        return Candidates::alerts($jobs, app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit), 'job', fn (object $row, string $job) => new Alert(
+        return Alert::forKeys($jobs, app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit), 'job', fn (object $row, string $job) => new Alert(
             subject: "Failed jobs: {$job}",
             resolved: "No failed jobs for {$minutes}: {$job}",
             lines: [

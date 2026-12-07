@@ -69,6 +69,9 @@ class Spyglass
         return DB::connection($this->connection);
     }
 
+    /**
+     * @internal
+     */
     public function cache(): CacheRepository
     {
         return Cache::store($this->cacheStore);
@@ -147,6 +150,9 @@ class Spyglass
         return $this;
     }
 
+    /**
+     * @internal
+     */
     public function check(Request $request): bool
     {
         return $this->authUsing
@@ -357,6 +363,9 @@ class Spyglass
         }
     }
 
+    /**
+     * @internal
+     */
     public function isIgnoring(): bool
     {
         return $this->ignoring;
@@ -544,6 +553,8 @@ class Spyglass
 
     /**
      * SQLite before 3.32 allows at most 999 bound parameters per statement.
+     *
+     * @internal
      *
      * @param  array<string, mixed>  $row
      * @return positive-int
