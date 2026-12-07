@@ -180,6 +180,16 @@ _Avoid_: Stalled, blocked, late
 One live probe of the application, such as a database, a cache store, a queue or a version, with a status of ok, info, warning or error.
 _Avoid_: Test, monitor, probe
 
+### Alerts
+
+**Alert condition**:
+One thing `spyglass:monitor` checks on every run, declared by a **Module** and named `{module}.{condition}`, such as a **Stuck** queue (`queue.stuck`) or a **Health check** in error (`health.error`), per key: a **Fingerprint**, a **Task**, a queue, a check, a job class. Each key is failing, ok or unknown; unknown keeps its last state.
+_Avoid_: Rule, trigger, monitor
+
+**Alert**:
+What an **Alert condition** reports for a failing key: a subject, a few lines of detail and a link to the dashboard. The channels receive it as a notification when the key starts failing, as a reminder while it is still failing, and once when it recovers.
+_Avoid_: Incident, page
+
 ### Dashboard and agents
 
 **Report**:

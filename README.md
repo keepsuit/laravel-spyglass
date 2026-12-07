@@ -37,7 +37,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
 | **Health** | Database and cache latency, pending jobs per queue, debug mode in production, PHP, Laravel and package versions, the deployed version |
 
-Not available yet: alerts, monitoring endpoints and on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
+Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. Not available yet: monitoring endpoints and on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
 
 ## Requirements
 
@@ -53,12 +53,14 @@ Install the package with Composer:
 composer require keepsuit/laravel-spyglass
 ```
 
-Publish and run the migration, which creates every Spyglass table:
+Publish and run the migrations, which create every Spyglass table:
 
 ```bash
 php artisan vendor:publish --tag="spyglass-migrations"
 php artisan migrate
 ```
+
+When upgrading from 0.2, publish the tag again and run `php artisan migrate`: it adds `create_spyglass_alerts_table`, which creates `spyglass_alerts`, and leaves the migration already published as it is.
 
 The tables are created on the `SPYGLASS_DB_CONNECTION` connection, or on the default connection when it is not set. In a multi-tenant application, keep the migration with the central migrations (for example `database/migrations`, not a tenant migrations path): Spyglass stores the entries of every tenant in one place, filterable by scope.
 
@@ -189,6 +191,50 @@ A stopped scheduler or a stuck queue produces no event, so Spyglass reads them a
 | `failover` | As the connection that stores the jobs, the first one while it works. If an existing connection is turned into a `failover` wrapper, its retained `<old connection>:<queue>` aggregates can count a stuck queue twice until they age out of `retention.aggregates` |
 | `sqs`, `beanstalkd`, `sync`, `null` and other drivers | Unavailable: Laravel does not report it, and Spyglass shows it as unavailable |
 
+### Alerts
+
+`spyglass:monitor` also evaluates the alert conditions of the enabled modules on every run and notifies the `alerts.channels` when a condition starts failing and when it recovers. Each channel is a Laravel notification channel with its route, and the notification is sent on demand, as `Notification::route()` does:
+
+```php
+'alerts' => [
+    'channels' => [
+        'mail' => ['ops@example.com'],
+        'slack' => env('SPYGLASS_SLACK_WEBHOOK'),
+    ],
+],
+```
+
+`SPYGLASS_ALERTS_MAIL` takes a comma-separated list of addresses. A channel without a route is skipped, and without any channel no condition is evaluated: the heartbeat is still recorded. Mail and Slack are built in; Slack needs `laravel/slack-notification-channel` (`composer require laravel/slack-notification-channel`), with a webhook URL or, with a bot token in `services.slack.notifications`, a channel name as the route. Another installed channel works by adding its key when it builds its message from the notification's `toArray()`: `subject`, `state` (`failing`, `reminder` or `resolved`), `lines`, `url` and `prompt_url`.
+
+| Condition | Key | Failing | Recovers | Default |
+|---|---|---|---|---|
+| `exceptions.new` | Fingerprint | A group first seen in the last hour, or a resolved group first seen again in the last hour (reopened) | Resolved | On |
+| `schedule.failing` | Task | The last run failed or was interrupted, or a run was missed | The task is no longer failing, or is removed; not while a run is still running | On |
+| `queue.stuck` | `connection:queue` | Stuck on two runs in a row | Not stuck | On |
+| `health.error` | Check | A health check in error | Ok or info | On |
+| `queue.failed_jobs` | Job class | A failed job in the last hour | No failed job for an hour | Off |
+| `logs.critical` | Log level and message | An entry at `critical` or above in the last hour | No entry for an hour | Off |
+
+A condition is named `{module}.{condition}`, and turned on or off by the `alerts` option of its module, which it needs enabled:
+
+```php
+Modules\Logs\LogsModule::class => [
+    // ...
+    'alerts' => [
+        'critical' => true,
+    ],
+],
+```
+
+`'alerts' => false` turns off every condition of the module. A custom module can declare conditions of its own (see [Alert conditions](#alert-conditions)). Notifications are sent when a condition key starts failing and when it recovers, once per channel. With `alerts.remind_after` set to a number of hours, a key still failing is notified again every that many hours (off by default); an exception only when it occurred again since the last notification. A failure that comes back while a recovery is still owed to a channel is a new one: every channel is told of it, and the owed recovery is dropped. The state is kept in `spyglass_alerts`, not in the cache, so a cache flush does not send everything again.
+
+- **Unknown is not ok.** A queue whose age is unavailable and a health check with a warning, such as one skipped for the time budget, neither start nor end an alert. A key its condition no longer reports for 24 hours, such as a removed connection, and every key of a condition turned off or of a disabled module, is forgotten without a recovery: if it fails again, it is a new failure. The 24 hours count from the last evaluation of the alerts, not from the last run of `spyglass:monitor`: after a longer gap, such as an outage or a day without a channel route, the first run back evaluates every key, restarts its 24 hours and sends the recoveries it owes.
+- **Queues.** On redis the age counts from the dispatch, so a delayed job reaching the head of the queue reads as stuck for a moment: a queue must be stuck on two runs of `spyglass:monitor` in a row, no more than 150 seconds apart and with no failed read in between. While the cache is down, queue sizes are read live.
+- **The first run.** Exceptions, failed jobs and logs only start an alert from what happened in the last hour, at most 100 per condition and run, latest first, so enabling alerts does not send the whole backlog. An unresolved exception group first seen before that and never resolved does not alert, even when it occurs again.
+- **Failures.** A channel that throws is logged at most once a minute and retried on the next run; the channels that succeeded are not sent the same alert again. A condition that throws, a key whose state cannot be saved or deleted, or a failure to forget the expired keys, does not stop the others; a recovery already sent is not sent again. Alerts are sent right away, never queued: an alert for a stuck queue must not wait in it. A run stops sending after 4 minutes, and the next run sends the rest.
+- **Overlapping runs.** A cache lock of 10 minutes keeps two runs from sending the same alerts. With several scheduler hosts, use a cache store they share, as Laravel's `onOneServer()` requires. When the cache cannot lock, the run goes on without the lock: a duplicate during a cache outage beats no alert.
+- **Content.** The application name, the condition and a few lines of detail, a link to the dashboard page and, for exceptions, failed or interrupted tasks and failed jobs, to the Markdown report that the page's "Copy prompt" button copies. Of every text, only its first line, clipped to 200 characters, whatever module the alert comes from. A task is named by its description, else by its Artisan command name alone, without arguments or any redirection; a shell command is never sent, only "shell command". Never a trace, a log context or the Context keys: alerts end up in mailboxes and chats.
+
 ## Stored data
 
 Spyglass never stores job payloads, query bindings or the driver message of query errors: only their SQLSTATE, the driver error code and the SQL with placeholders. It masks query string values unless they are allowed by `query_allowlist`.
@@ -198,9 +244,9 @@ It does store exception messages, the authenticated user id of an occurrence, lo
 ## Custom modules
 
 > [!WARNING]
-> Experimental. The API in this section (`Module`, `Widget`, `Spyglass::module()`, the shared tables) can change in any `0.x` or `1.x` release until a later `1.x` marks it stable.
+> Experimental. The API in this section (`Module`, `Widget`, `Condition`, `Alert`, `Spyglass::module()`, the shared tables) can change in any `0.x` or `1.x` release until a later `1.x` marks it stable.
 
-An application or a package can add a module of its own: it records its entries through the Spyglass buffer, describes its pages with the same widgets as the shipped modules, without a frontend build, and appears in the overview, in `spyglass:status` and in `spyglass:prune`.
+An application or a package can add a module of its own: it records its entries through the Spyglass buffer, describes its pages with the same widgets as the shipped modules, without a frontend build, and appears in the overview, in `spyglass:status`, in `spyglass:prune` and in the alerts.
 
 ### Registering a module
 
@@ -238,6 +284,7 @@ The module's static `name()` is its key in URLs and in the API, its menu label (
 | `routes(): void` | Registers the API routes of its pages (see [Pages](#pages)) |
 | `overview(): array` | `metrics`, a list of one or two `Widget::metric()` with a link to the module's page, joins the overview's metric row. `group`, a `Widget::group()` with a chart or a short table, `width: 'half'` and `more: '{name}'`, joins its cards. Both are optional |
 | `status(CarbonInterface $since): ?array` | Its section of `spyglass:status`, for what needs attention since `$since`: `summary` (a line such as `3 failed deploys`), `count`, `has_more`, `items` (at most 5 flat arrays), and optionally `next`, the console command that lists the rest. In the Markdown output keys ending in `_at` and prose keys such as `summary` and `status` print as text, other strings as code: give datetimes as ISO 8601 UTC strings (`toIso8601ZuluString()`). `null` leaves it out |
+| `alerts(): array` | Its alert conditions, a list of `Condition` (see [Alert conditions](#alert-conditions)) |
 | `prunable(): array` | Tables pruned by `spyglass:prune`: `[table => ['column' => ..., 'retention' => key, 'kind' => ...]]` deletes the rows whose datetime column (in UTC) is older than `retention.{key}` days, only those of `kind` when it is set |
 | `prune(): array` | Cleanup that a retention cannot express, run by `spyglass:prune`. Returns the outcome by table: a count of deleted rows, or a text |
 | `static config(string $key, mixed $default = null)` | Reads an option from the module's entry in `spyglass.modules` |
@@ -278,6 +325,48 @@ public function routes(): void
 ```
 
 Prefer controller actions to closures: `route:cache` cannot serialize two closures declared on the same line. The module itself can be the controller (`[self::class, 'index']`).
+
+### Alert conditions
+
+`alerts()` returns the module's alert conditions. `spyglass:monitor` evaluates them on every run while the module is enabled, with the same state, channels, reminders and failure handling as the shipped ones (see [Alerts](#alerts)):
+
+```php
+use Carbon\CarbonInterface;
+use Keepsuit\Spyglass\Alerts\Alert;
+use Keepsuit\Spyglass\Alerts\Condition;
+
+public function alerts(): array
+{
+    return [new Condition('failed', $this->failedDeploys(...))];
+}
+
+/**
+ * @param  list<string>  $failing
+ * @return array<string, Alert|false>
+ */
+protected function failedDeploys(array $failing, CarbonInterface $since, int $limit): array
+{
+    // Ok unless they failed again since `$since`.
+    $results = array_fill_keys($failing, false);
+
+    foreach (Deploy::failedSince($since)->latest()->limit($limit)->get() as $deploy) {
+        $results[$deploy->app] = new Alert(
+            subject: "Deploy failed: {$deploy->app}",
+            resolved: "Deploy recovered: {$deploy->app}",
+            lines: ["Release: {$deploy->release}"],
+            path: "deploys/{$deploy->id}",
+        );
+    }
+
+    return $results;
+}
+```
+
+- **`new Condition(string $name, Closure $evaluate, bool $enabledByDefault = true, bool $confirm = false)`.** The name is unique in the module, up to 32 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. Declaring it twice is an error, reported as a throwing `alerts()`. The condition is stored as `{module}.{name}` and turned on or off by the module option `alerts.{name}`, which defaults to `$enabledByDefault`; the module option `alerts` set to `false` turns off all of them. With `$confirm`, a key alerts only when it fails on two runs in a row, as a stuck queue does.
+- **`$evaluate(list<string> $failing, CarbonInterface $since, int $limit): array<string, Alert|false|null>`.** It gets the keys failing so far, the start of the last hour and the number of keys it should start failing at most (100). It returns each key it read: an `Alert` while it fails, `false` once it is ok. A key it leaves out or returns as `null` is unknown and keeps its state: return `false` for the keys of `$failing` that recovered, or their recovery is never sent and they are forgotten after 24 hours. Past 100 new failing keys in a run, the others stay unknown and start on the next runs. A closure that throws is reported and skips only its condition. A text that names the window derives it from `$since`, as `(int) round($since->diffInMinutes(now()))`, like the shipped conditions.
+- **`new Alert(string $subject, string $resolved, array $lines = [], ?string $path = null, ?string $prompt = null, ?string $episode = null, ?DateTimeInterface $activeAt = null)`.** `$subject` while it fails and `$resolved` for the recovery. `$lines` are the details of the failure, left out of the recovery. `$path` is the dashboard page, relative to the dashboard (null links to the dashboard), and `$prompt` its Markdown report, relative to the dashboard's `api/`; a leading `/` is ignored, and one with whitespace or over 2,048 characters is dropped. `$episode`, when it changes, makes a key that never read ok a new failure, as an exception group resolved and reopened between two runs. `$activeAt` is the last time the failure showed: a reminder is sent only when it changed since the last one.
+- **Content.** Spyglass keeps only the first line of `$subject`, `$resolved` and each of the first 10 non-blank `$lines`, clipped to 200 characters, with invalid UTF-8 replaced, so a message with a stack trace never reaches a channel. A blank subject or recovery becomes `{module}.{name}: {key}`. A context, a secret or personal data is still up to the module to leave out.
+- **Turned off.** The alerts of a condition turned off or no longer declared, or of a disabled module, are forgotten without a recovery. When `alerts()` throws, it is reported, the other modules are still evaluated, and the module's alerts are kept as unknown on that run.
 
 ### Testing a module
 

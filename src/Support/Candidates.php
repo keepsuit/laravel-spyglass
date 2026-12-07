@@ -1,0 +1,38 @@
+<?php
+
+namespace Keepsuit\Spyglass\Support;
+
+use Closure;
+use Illuminate\Database\Query\Builder;
+
+/**
+ * @internal
+ */
+final class Candidates
+{
+    /**
+     * The rows of `$query` among `$keys`, and up to `$limit` others narrowed by `$others`, latest first. The others
+     * skip the keys, so a new one never waits behind them.
+     *
+     * @param  Closure(): Builder  $query
+     * @param  Closure(Builder): mixed  $others
+     * @param  list<string>  $keys
+     * @param  string  $column  of the key, to filter on
+     * @param  string  $property  of the key, in the rows
+     * @return list<object>
+     */
+    public static function of(Closure $query, Closure $others, array $keys, string $column, string $property, string $latest, int $limit): array
+    {
+        $known = array_flip($keys);
+        $others = $query()->tap($others)->orderByDesc($latest)->limit($limit + count($keys))->get();
+
+        $rows = $others->reject(fn (object $row) => isset($known[(string) data_get($row, $property)]))->take($limit)->values()->all();
+
+        // Chunked: SQLite binds at most 999 parameters in older builds.
+        foreach (array_chunk($keys, 500) as $chunk) {
+            array_push($rows, ...$query()->whereIn($column, $chunk)->get()->all());
+        }
+
+        return array_values($rows);
+    }
+}

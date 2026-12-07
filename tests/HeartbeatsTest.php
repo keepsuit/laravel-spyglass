@@ -76,7 +76,7 @@ it('reads the age of the oldest pending job of each queue against its threshold'
 
     $this->travel(5)->minutes();
 
-    expect(heartbeats()->queues())->toBe([
+    expect(app(QueueQueries::class)->heartbeats())->toBe([
         ['connection' => 'database', 'queue' => 'default', 'pending' => 1, 'oldest_pending_seconds' => 300, 'stuck_after_seconds' => 600, 'stuck' => false],
         ['connection' => 'database', 'queue' => 'emails', 'pending' => 1, 'oldest_pending_seconds' => 300, 'stuck_after_seconds' => 60, 'stuck' => true],
         ['connection' => 'database', 'queue' => 'empty', 'pending' => 0, 'oldest_pending_seconds' => 0, 'stuck_after_seconds' => 600, 'stuck' => false],
@@ -84,7 +84,7 @@ it('reads the age of the oldest pending job of each queue against its threshold'
 
     $this->travel(6)->minutes();
 
-    expect(heartbeats()->queues()[0])->toMatchArray(['oldest_pending_seconds' => 660, 'stuck' => true]);
+    expect(app(QueueQueries::class)->heartbeats()[0])->toMatchArray(['oldest_pending_seconds' => 660, 'stuck' => true]);
 });
 
 it('leaves the oldest pending job age unavailable when the driver cannot report it', function () {
@@ -92,7 +92,7 @@ it('leaves the oldest pending job age unavailable when the driver cannot report 
     heartbeatQueue('sync', 'default');
     heartbeatQueue('broken', 'default');
 
-    expect(heartbeats()->queues())->toBe([
+    expect(app(QueueQueries::class)->heartbeats())->toBe([
         ['connection' => 'broken', 'queue' => 'default', 'pending' => null, 'oldest_pending_seconds' => null, 'stuck_after_seconds' => 600, 'stuck' => null],
         ['connection' => 'database', 'queue' => 'default', 'pending' => 0, 'oldest_pending_seconds' => 0, 'stuck_after_seconds' => 600, 'stuck' => false],
         ['connection' => 'sync', 'queue' => 'default', 'pending' => 0, 'oldest_pending_seconds' => null, 'stuck_after_seconds' => 600, 'stuck' => null],
@@ -118,7 +118,7 @@ it('leaves the age unavailable when a pending job carries no creation time', fun
     heartbeatQueue('headless', 'empty');
     Queue::connection('database')->push(new QueueJob);
 
-    expect(collect(heartbeats()->queues())->where('connection', 'headless')->values()->all())->toBe([
+    expect(collect(app(QueueQueries::class)->heartbeats())->where('connection', 'headless')->values()->all())->toBe([
         ['connection' => 'headless', 'queue' => 'default', 'pending' => 1, 'oldest_pending_seconds' => null, 'stuck_after_seconds' => 600, 'stuck' => null],
         ['connection' => 'headless', 'queue' => 'empty', 'pending' => 0, 'oldest_pending_seconds' => 0, 'stuck_after_seconds' => 600, 'stuck' => false],
     ]);
@@ -132,7 +132,7 @@ it('reads the age through the first connection of a failover connection', functi
 
     $this->travel(2)->minutes();
 
-    expect(collect(heartbeats()->queues())->firstWhere('connection', 'failover'))->toMatchArray(['oldest_pending_seconds' => 120, 'stuck' => false]);
+    expect(collect(app(QueueQueries::class)->heartbeats())->firstWhere('connection', 'failover'))->toMatchArray(['oldest_pending_seconds' => 120, 'stuck' => false]);
 });
 
 it('always checks the default queue of the default connection, even never dispatched to', function () {
@@ -141,7 +141,7 @@ it('always checks the default queue of the default connection, even never dispat
 
     $this->travel(11)->minutes();
 
-    expect(heartbeats()->queues())->toBe([
+    expect(app(QueueQueries::class)->heartbeats())->toBe([
         ['connection' => 'database', 'queue' => 'default', 'pending' => 1, 'oldest_pending_seconds' => 660, 'stuck_after_seconds' => 600, 'stuck' => true],
     ]);
 });
@@ -173,7 +173,7 @@ it('checks the default queue of every connection behind a default failover conne
 
     $this->travel(11)->minutes();
 
-    expect(collect(heartbeats()->queues())->firstWhere('connection', 'database'))->toMatchArray(['oldest_pending_seconds' => 660, 'stuck' => true]);
+    expect(collect(app(QueueQueries::class)->heartbeats())->firstWhere('connection', 'database'))->toMatchArray(['oldest_pending_seconds' => 660, 'stuck' => true]);
 });
 
 it('reads the threshold of a queue behind a failover connection by backend, then failover alias, then wildcard', function (array $thresholds, int $expected, bool $nested = false) {
@@ -186,7 +186,7 @@ it('reads the threshold of a queue behind a failover connection by backend, then
 
     config()->set(moduleKey('queue').'.stuck_after', $thresholds);
 
-    expect(collect(heartbeats()->queues())->firstWhere('connection', 'database')['stuck_after_seconds'])->toBe($expected);
+    expect(collect(app(QueueQueries::class)->heartbeats())->firstWhere('connection', 'database')['stuck_after_seconds'])->toBe($expected);
 })->with([
     'backend' => [['*' => 300, 'failover:default' => 120, 'database:default' => 60], 60],
     'failover alias' => [['*' => 300, 'failover:default' => 120], 120],
@@ -199,7 +199,7 @@ it('checks every queue, past the cap of the queue page', function () {
         heartbeatQueue('database', sprintf('q%02d', $i));
     }
 
-    expect(array_column(heartbeats()->queues(), 'queue'))->toHaveCount(22)->toContain('q21')
+    expect(array_column(app(QueueQueries::class)->heartbeats(), 'queue'))->toHaveCount(22)->toContain('q21')
         ->and(app(QueueQueries::class)->sizes(now()->subDay()))->toHaveCount(20);
 });
 
@@ -207,14 +207,14 @@ it('checks the queues seen within the aggregates retention', function () {
     heartbeatQueue('database', 'recent', now()->subDays(6)->toDateTimeString());
     heartbeatQueue('database', 'old', now()->subDays(8)->toDateTimeString());
 
-    expect(array_column(heartbeats()->queues(), 'queue'))->toBe(['default', 'recent']);
+    expect(array_column(app(QueueQueries::class)->heartbeats(), 'queue'))->toBe(['default', 'recent']);
 });
 
 it('has no queues to check when the queue module is disabled', function () {
     heartbeatQueue('database', 'default');
     config()->set(moduleKey('queue').'.enabled', false);
 
-    expect(heartbeats()->queues())->toBe([]);
+    expect(app(QueueQueries::class)->heartbeats())->toBe([]);
 });
 
 it('shows the oldest pending job age of each queue in spyglass:status, and counts the stuck ones', function () {

@@ -45,9 +45,25 @@ return [
 
     /*
      * Register `spyglass:monitor` in the application schedule (every minute). Its last run is the scheduler
-     * heartbeat: without it, the heartbeat is unknown.
+     * heartbeat, and it sends the alerts: without it, the heartbeat is unknown and no alert is sent.
      */
     'schedule_monitor' => true,
+
+    /*
+     * Alerts sent by `spyglass:monitor` when a condition starts failing and when it recovers. `channels` maps each
+     * Laravel notification channel to its route, as `Notification::route()`; a channel without a route is skipped, and
+     * without any no alert is evaluated. Slack needs `laravel/slack-notification-channel`. Each module turns its own
+     * conditions on or off under its `alerts` option.
+     */
+    'alerts' => [
+        'channels' => [
+            // Comma-separated.
+            'mail' => array_values(array_filter(array_map('trim', explode(',', (string) env('SPYGLASS_ALERTS_MAIL', ''))))),
+            'slack' => env('SPYGLASS_SLACK_WEBHOOK'),
+        ],
+        // Hours between reminders while a condition is still failing. Null: no reminder.
+        'remind_after' => null,
+    ],
 
     /*
      * Modules, in dashboard order. A module left out is disabled. Retention values are in days.
@@ -68,6 +84,10 @@ return [
             'missed_after' => 90,
             // Seconds after which a run that never reported an outcome is shown as interrupted.
             'interrupted_after' => 86400,
+            'alerts' => [
+                // A scheduled task failed, interrupted or missed.
+                'failing' => true,
+            ],
         ],
 
         Modules\Queue\QueueModule::class => [
@@ -83,6 +103,12 @@ return [
             'stuck_after' => [
                 '*' => 600,
             ],
+            'alerts' => [
+                // A queue stuck on two runs in a row.
+                'stuck' => true,
+                // Failed jobs per job class, over the last hour.
+                'failed_jobs' => false,
+            ],
         ],
 
         Modules\Exceptions\ExceptionsModule::class => [
@@ -96,6 +122,10 @@ return [
             // Composer packages whose files count as application code, for the location and the grouping of
             // exceptions: `*` matches any part of a name (`acme/*`).
             'application_packages' => [],
+            'alerts' => [
+                // A new exception group, or one reopened by a new occurrence.
+                'new' => true,
+            ],
         ],
 
         // Records what reaches the `spyglass` log channel: add it to the application's log stack.
@@ -106,6 +136,10 @@ return [
             ],
             // Lowest level stored.
             'level' => 'warning',
+            'alerts' => [
+                // Log messages at `critical` and above, over the last hour.
+                'critical' => false,
+            ],
         ],
 
         Modules\Health\HealthModule::class => [
@@ -119,6 +153,10 @@ return [
             // Database connections and cache stores checked. Null: the application default and the one Spyglass uses.
             'connections' => null,
             'cache_stores' => null,
+            'alerts' => [
+                // A health check in error.
+                'error' => true,
+            ],
         ],
     ],
 

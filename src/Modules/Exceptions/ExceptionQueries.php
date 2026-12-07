@@ -8,6 +8,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Buckets;
+use Keepsuit\Spyglass\Support\Candidates;
 use Keepsuit\Spyglass\Support\Sources;
 use stdClass;
 
@@ -94,6 +95,39 @@ class ExceptionQueries
         }
 
         return $this->withIntervalAndOngoing($group);
+    }
+
+    /**
+     * Unresolved groups among `$fingerprints`, and up to `$limit` others last seen since `$since` that are new (first
+     * seen since then) or reopened since then (resolved, then seen again), last seen first. `resolved_at` is kept: set, the
+     * group was reopened.
+     *
+     * @param  list<string>  $fingerprints
+     * @return list<object>
+     */
+    public function unresolved(CarbonInterface $since, array $fingerprints = [], int $limit = 100): array
+    {
+        $groups = ExceptionsModule::GROUPS;
+        $from = $since->copy()->utc()->format('Y-m-d H:i:s.v');
+
+        return Candidates::of(
+            fn () => $this->whereUnresolved($this->groupsTable()),
+            fn (Builder $query) => $query->where("{$groups}.last_seen_at", '>=', $from)
+                ->where(fn (Builder $query) => $query->where("{$groups}.first_seen_at", '>=', $from)->orWhere(fn (Builder $query) => $query
+                    ->whereNotNull("{$groups}.resolved_at")
+                    // Reopened in the window: no occurrence stored between the resolution and the window. Occurrences
+                    // are throttled, so the first one after the resolution may be missing, never one before the window.
+                    ->whereNotExists(fn (Builder $query) => $query->from(ExceptionsModule::OCCURRENCES)
+                        ->where('kind', 'exception')
+                        ->whereColumn(ExceptionsModule::OCCURRENCES.'.signature', "{$groups}.signature")
+                        ->whereColumn(ExceptionsModule::OCCURRENCES.'.recorded_at', '>', "{$groups}.resolved_at")
+                        ->where(ExceptionsModule::OCCURRENCES.'.recorded_at', '<', $from)))),
+            $fingerprints,
+            "{$groups}.signature",
+            'fingerprint',
+            "{$groups}.last_seen_at",
+            $this->clamp($limit),
+        );
     }
 
     /**

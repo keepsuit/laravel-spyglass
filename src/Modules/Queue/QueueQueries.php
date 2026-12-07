@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Queue;
 use Keepsuit\Spyglass\Spyglass;
+use Keepsuit\Spyglass\Support\Candidates;
 use Throwable;
 
 /**
@@ -87,6 +88,61 @@ class QueueQueries
     }
 
     /**
+     * Job classes with failed jobs since `$since`: those among `$jobs`, and up to `$limit` others, latest failure first.
+     * Each with `count`, `last_failed_at` and the `uuid` of its latest failed job.
+     *
+     * @param  list<string>  $jobs
+     * @return list<object>
+     */
+    public function failedJobClasses(CarbonInterface $since, array $jobs = [], int $limit = 100): array
+    {
+        $table = QueueModule::FAILED_JOBS;
+
+        return Candidates::of(
+            fn () => $this->spyglass->connection()->table($table)
+                ->select('job')
+                ->selectRaw('count(*) as count, max(failed_at) as last_failed_at')
+                ->selectSub(fn (Builder $query) => $query->from("{$table} as latest")->select('latest.uuid')->whereColumn('latest.job', "{$table}.job")->orderByDesc('latest.failed_at')->orderByDesc('latest.id')->limit(1), 'uuid')
+                ->where('failed_at', '>=', Spyglass::utc($since))
+                ->groupBy('job'),
+            fn () => null,
+            $jobs,
+            'job',
+            'job',
+            'last_failed_at',
+            $this->clamp($limit, 100),
+        );
+    }
+
+    /**
+     * The queue heartbeats of every queue seen within the aggregates retention and of the default queue, with the age
+     * in seconds of their oldest pending job (0 without one) and whether it waited longer than their `stuck_after`.
+     * `oldest_pending_seconds` and `stuck` are null when the driver cannot report them. Empty when the queue module is
+     * disabled. On redis the age counts from the dispatch, delay and releases included.
+     *
+     * @return list<QueueHeartbeat>
+     */
+    public function heartbeats(): array
+    {
+        if (! $this->spyglass->enabled(QueueModule::name())) {
+            return [];
+        }
+
+        // Longer than the dashboard's day: a queue stuck for days may see no new dispatch.
+        $days = QueueModule::config('retention.aggregates');
+        $since = Date::now()->subDays(is_numeric($days) ? (int) $days : 7);
+        $keys = array_flip(['connection', 'queue', 'pending', 'oldest_pending_seconds', 'stuck_after_seconds', 'stuck']);
+        // Even never dispatched to since Spyglass was installed. Where the jobs are stored, as the dispatches record it.
+        $defaults = array_values(collect($this->backendConnections((string) config('queue.default')))
+            // They run the job in the dispatching process: nothing ever waits in them.
+            ->reject(fn (string $connection) => in_array(config("queue.connections.{$connection}.driver"), ['sync', 'null', 'deferred', 'background'], true))
+            ->map(fn (string $connection) => ['connection' => $connection, 'queue' => app(QueueModule::class)->queueName($connection, null)])
+            ->all());
+
+        return array_values($this->sizes($since, null, $defaults)->map(fn (array $queue) => array_intersect_key($queue, $keys))->all());
+    }
+
+    /**
      * Scopes of the failed jobs, for filter suggestions.
      *
      * @return list<string>
@@ -140,18 +196,32 @@ class QueueQueries
      */
     public function sizes(CarbonInterface $since, ?int $limit = self::MAX_QUEUES, array $include = []): Collection
     {
-        // Each size is a call to the queue backend, repeated by every dashboard refresh.
-        return collect($this->spyglass->cache()->remember(
-            'spyglass:queue:sizes:v2:'.sha1(serialize([intdiv($since->getTimestamp(), 300), $limit, $include])),
-            5,
-            fn () => $this->queues($since, $limit)
+        // Each size is a call to the queue backend, repeated by every dashboard refresh. Live when the cache is down: the
+        // stuck-queue alert must not depend on it.
+        $key = 'spyglass:queue:sizes:v2:'.sha1(serialize([intdiv($since->getTimestamp(), 300), $limit, $include]));
+
+        try {
+            $sizes = $this->spyglass->cache()->get($key);
+        } catch (Throwable) {
+            $sizes = null;
+        }
+
+        if (! is_array($sizes)) {
+            $sizes = $this->queues($since, $limit)
                 ->concat($include)
                 ->unique(fn (array $queue) => $queue['connection']."\0".$queue['queue'])
                 ->sortBy([['connection', 'asc'], ['queue', 'asc']])
                 ->map(fn (array $queue) => $this->queueSizes($queue['connection'], $queue['queue']))
                 ->values()
-                ->all(),
-        ));
+                ->all();
+
+            try {
+                $this->spyglass->cache()->put($key, $sizes, 5);
+            } catch (Throwable) {
+            }
+        }
+
+        return collect($sizes);
     }
 
     /**

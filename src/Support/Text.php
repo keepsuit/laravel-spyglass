@@ -2,6 +2,8 @@
 
 namespace Keepsuit\Spyglass\Support;
 
+use Illuminate\Support\Facades\Date;
+
 /**
  * @internal
  */
@@ -37,5 +39,24 @@ final class Text
         }
 
         return '<1s';
+    }
+
+    /**
+     * The first line, clipped: a message can embed a stack trace. Null when blank.
+     */
+    public static function firstLine(mixed $value, int $length = 200): ?string
+    {
+        // Valid UTF-8 first: the pattern fails on anything else.
+        $line = trim((preg_split('/\R/u', mb_scrub((string) $value, 'UTF-8'), 2) ?: [''])[0]);
+
+        return $line === '' ? null : (mb_strlen($line, 'UTF-8') > $length ? self::clip($line, $length).'…' : $line);
+    }
+
+    /**
+     * A stored UTC datetime, to the second, as `Y-m-d H:i:s UTC`.
+     */
+    public static function datetime(mixed $value): string
+    {
+        return Date::parse((string) $value, 'UTC')->format('Y-m-d H:i:s').' UTC';
     }
 }

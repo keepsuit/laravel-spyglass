@@ -26,6 +26,8 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Agent\Reports;
+use Keepsuit\Spyglass\Alerts\Alert;
+use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ScheduleController;
 use Keepsuit\Spyglass\Modules\Module;
@@ -779,5 +781,71 @@ class ScheduleModule extends Module
         $reports = app(Reports::class);
 
         return $reports->summary('failing tasks', $reports->schedule(failed: true, limit: Reports::LISTED), 'spyglass:schedule --failed');
+    }
+
+    public function alerts(): array
+    {
+        return [new Condition('failing', $this->failingTasks(...))];
+    }
+
+    /**
+     * Tasks whose last run failed or was interrupted, or with a missed run. A task no longer listed is ok; one whose
+     * last run is still running is unknown.
+     *
+     * @param  list<string>  $tasks  failing so far
+     * @return array<string, Alert|false>
+     */
+    protected function failingTasks(array $tasks): array
+    {
+        $results = array_fill_keys($tasks, false);
+
+        foreach (app(ScheduleQueries::class)->tasks() as $task) {
+            $status = $task['last_run']['status'] ?? null;
+
+            if (! $task['missed'] && $status === 'running') {
+                unset($results[$task['key']]);
+
+                continue;
+            }
+
+            if ($task['removed'] || ! ScheduleQueries::failing($task)) {
+                $results[$task['key']] = false;
+
+                continue;
+            }
+
+            $name = $this->alertName($task);
+            $status = $task['missed'] ? 'missed' : (string) $status;
+
+            $results[$task['key']] = new Alert(
+                subject: "Scheduled task {$status}: {$name}",
+                resolved: "Scheduled task recovered: {$name}",
+                lines: array_values(array_filter([
+                    $task['missed'] ? null : 'Started: '.Text::datetime($task['last_run']['started_at']),
+                    isset($task['last_run']['exit_code']) && ! $task['missed'] ? 'Exit code: '.$task['last_run']['exit_code'] : null,
+                ])),
+                path: 'schedule/'.rawurlencode($task['key']),
+                prompt: $task['missed'] ? null : 'schedule/'.rawurlencode($task['key']).'?format=agent-markdown',
+            );
+        }
+
+        return $results;
+    }
+
+    /**
+     * Its description, else a name without the command line, whose arguments, or environment for a shell command, can
+     * hold secrets: an Artisan command's name alone, which stops at the first character a name cannot hold, such as a
+     * redirection.
+     *
+     * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
+     */
+    protected function alertName(array $task): string
+    {
+        return match (true) {
+            filled($task['description']) => (string) $task['description'],
+            $task['type'] === 'command' => preg_match('/^[\w:.-]+/u', trim((string) $task['label']), $name) === 1 ? $name[0] : 'artisan command',
+            $task['type'] === 'exec' => 'shell command',
+            default => (string) $task['label'],
+        };
     }
 }
