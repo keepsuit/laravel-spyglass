@@ -3,18 +3,21 @@
 namespace Keepsuit\Spyglass\Agent;
 
 use Carbon\CarbonInterface;
-use DateTimeInterface;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use Keepsuit\Spyglass\Modules\Logs\LogQueries;
+use Keepsuit\Spyglass\Modules\Logs\LogsModule;
 use Keepsuit\Spyglass\Modules\Modules;
+use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
+use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
+use Keepsuit\Spyglass\Support\SafeMessage;
 use Keepsuit\Spyglass\Support\Text;
 use Throwable;
 
@@ -26,9 +29,6 @@ use Throwable;
  */
 class Reports
 {
-    /** PSR-3 levels, least severe first. */
-    public const array LEVELS = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
-
     public const int LIMIT = 20;
 
     public const int MAX_LIMIT = 100;
@@ -88,7 +88,7 @@ class Reports
         // Listed, not left out: a missing module would read as nothing needing attention.
         foreach ($failures as $name => $e) {
             $this->spyglass->report("Spyglass could not read the status of the {$name} module", $e);
-            $report['modules'][$name] = ['summary' => 'could not be read: '.$e::class.': '.Text::firstLine(ExceptionsModule::safeMessage($e))];
+            $report['modules'][$name] = ['summary' => 'could not be read: '.$e::class.': '.Text::firstLine(SafeMessage::of($e))];
         }
 
         return $report;
@@ -112,7 +112,7 @@ class Reports
         return [
             'since' => $this->datetime($since),
             'scope' => $scope,
-            'items' => array_map(fn (object $group) => $this->group($group, $minutes[data_get($group, 'fingerprint')]), $groups->items()),
+            'items' => array_map(fn (object $group) => ExceptionsModule::reportItem($group, $minutes[data_get($group, 'fingerprint')]), $groups->items()),
             'has_more' => $groups->hasMorePages(),
         ];
     }
@@ -136,7 +136,7 @@ class Reports
 
         $occurrences = $this->spyglass->withScopeLabels($queries->occurrences($fingerprint, perPage: $limit, scope: $scope)->items());
 
-        $summary = $this->group($group, $queries->activeMinutes([$fingerprint], $scope)[$fingerprint]);
+        $summary = ExceptionsModule::reportItem($group, $queries->activeMinutes([$fingerprint], $scope)[$fingerprint]);
 
         return [
             ...$summary,
@@ -177,7 +177,7 @@ class Reports
             'since' => $this->datetime($since),
             'scope' => $scope,
             'total' => $jobs->total(),
-            'items' => array_map($this->job(...), $this->spyglass->withScopeLabels($jobs->items())),
+            'items' => array_map(QueueModule::reportItem(...), $this->spyglass->withScopeLabels($jobs->items())),
             'has_more' => $jobs->hasMorePages(),
             'actions' => $this->jobActions(),
         ];
@@ -202,7 +202,7 @@ class Reports
         $payload = (array) json_decode((string) ($record['payload'] ?? ''), true);
 
         return [
-            ...$this->job($job),
+            ...QueueModule::reportItem($job),
             'context' => $this->decode($job['context']),
             // The rest of the payload is the serialized job: its arguments may hold personal data or secrets.
             'settings' => [
@@ -231,7 +231,7 @@ class Reports
             ->values();
 
         return [
-            'items' => $tasks->take($limit)->map($this->task(...))->all(),
+            'items' => $tasks->take($limit)->map(ScheduleModule::reportItem(...))->all(),
             'total' => $tasks->count(),
             'has_more' => $tasks->count() > $limit,
         ];
@@ -256,7 +256,7 @@ class Reports
         $run = collect($runs)->first(fn (array $run) => in_array($run['status'], ['failed', 'interrupted'], true));
 
         return [
-            ...$this->task($task),
+            ...ScheduleModule::reportItem($task),
             'description' => $task['description'],
             'last_failed_run' => $run === null ? null : [
                 'status' => $run['status'],
@@ -276,12 +276,12 @@ class Reports
     /**
      * Log entries at `$level` or above since `$since`, newest first.
      *
-     * @param  value-of<self::LEVELS>  $level
+     * @param  value-of<LogsModule::LEVELS>  $level
      * @return array<string, mixed>
      */
     public function logs(CarbonInterface $since, string $level = 'warning', ?string $scope = null, int $limit = self::LIMIT): array
     {
-        $levels = array_slice(self::LEVELS, (int) array_search($level, self::LEVELS, true));
+        $levels = array_slice(LogsModule::LEVELS, (int) array_search($level, LogsModule::LEVELS, true));
 
         $entries = app(LogQueries::class)->entries(array_filter(['from' => $since, 'levels' => $levels, 'scope' => $scope], fn ($value) => $value !== null), perPage: $limit);
 
@@ -289,76 +289,8 @@ class Reports
             'since' => $this->datetime($since),
             'level' => $level,
             'scope' => $scope,
-            'items' => array_map(fn (array $entry) => [
-                'id' => (int) $entry['id'],
-                'logged_at' => $this->datetime($entry['logged_at']),
-                'level' => $entry['level'],
-                'message' => $this->text($entry['message']),
-                'source_type' => $entry['source_type'],
-                'source' => $entry['source'],
-                'scope' => $entry['scope'],
-                'scope_label' => $entry['scope_label'],
-                'log_context' => $this->text($entry['log_context']),
-            ], $this->spyglass->withScopeLabels($entries->items())),
+            'items' => array_map(LogsModule::reportItem(...), $this->spyglass->withScopeLabels($entries->items())),
             'has_more' => $entries->hasMorePages(),
-        ];
-    }
-
-    /**
-     * The status summary of a list read here.
-     *
-     * @param  array<string, mixed>  $list  `items`, and `total` or `has_more`
-     */
-    public function summary(string $label, array $list, string $command): Summary
-    {
-        /** @var list<array<string, mixed>> $items */
-        $items = $list['items'];
-        $more = ! isset($list['total']) && $list['has_more'];
-
-        return Summary::of($label, isset($list['total']) ? (int) $list['total'] : count($items), $items, (bool) $more, $command);
-    }
-
-    /**
-     * @param  int|null  $activeMinutes  as `ExceptionQueries::activeMinutes()`, null when not read
-     * @return array<string, mixed>
-     */
-    protected function group(object $group, ?int $activeMinutes): array
-    {
-        $file = data_get($group, 'file');
-
-        return [
-            'fingerprint' => data_get($group, 'fingerprint'),
-            'class' => data_get($group, 'class'),
-            'message' => $this->text(data_get($group, 'message')),
-            'location' => $file === null ? null : $file.':'.data_get($group, 'line'),
-            'count' => (int) data_get($group, 'count'),
-            'status' => data_get($group, 'resolved_at') === null ? 'unresolved' : 'resolved',
-            'ongoing' => (bool) data_get($group, 'ongoing'),
-            'interval' => data_get($group, 'interval'),
-            'active_minutes' => $activeMinutes,
-            'first_seen_at' => $this->datetime(data_get($group, 'first_seen_at')),
-            'last_seen_at' => $this->datetime(data_get($group, 'last_seen_at')),
-            'resolved_at' => $this->datetime(data_get($group, 'resolved_at')),
-        ];
-    }
-
-    /**
-     * @param  array<string, mixed>  $job  an index row with its scope label
-     * @return array<string, mixed>
-     */
-    protected function job(array $job): array
-    {
-        return [
-            'uuid' => $job['uuid'],
-            'failed_at' => $this->datetime($job['failed_at']),
-            'job' => $job['job'],
-            'connection' => $job['connection'],
-            'queue' => $job['queue'],
-            'attempts' => (int) $job['attempts'],
-            'exception_class' => $job['exception_class'],
-            ...($this->spyglass->enabled('exceptions') ? ['fingerprint' => $job['fingerprint']] : []),
-            'scope' => $job['scope'],
-            'scope_label' => $job['scope_label'],
         ];
     }
 
@@ -393,30 +325,9 @@ class Reports
         return [
             ...($class === null ? [] : ['exception_class' => $class]),
             'exception' => $group === null ? null : [
-                ...array_intersect_key($this->group($group, null), array_flip(['message', 'location', 'status'])),
+                ...array_intersect_key(ExceptionsModule::reportItem($group, null), array_flip(['message', 'location', 'status'])),
                 'trace' => $latest === null ? [] : $this->trace((string) data_get($latest, 'trace')),
             ],
-        ];
-    }
-
-    /**
-     * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
-     * @return array<string, mixed>
-     */
-    protected function task(array $task): array
-    {
-        return [
-            'key' => $task['key'],
-            'label' => $task['label'],
-            'detail' => $task['detail'],
-            'type' => $task['type'],
-            'command' => $task['command'],
-            'schedules' => array_map(fn (array $schedule) => $schedule['expression'].($schedule['repeat_seconds'] ? " every {$schedule['repeat_seconds']}s" : '')." ({$schedule['timezone']})", $task['schedules']),
-            'last_status' => $task['last_run']['status'] ?? null,
-            'last_started_at' => $this->datetime($task['last_run']['started_at'] ?? null),
-            'last_duration_ms' => $this->int($task['last_run']['duration_ms'] ?? null),
-            'missed' => $task['missed'],
-            'next_run' => $this->datetime($task['next_run']),
         ];
     }
 
@@ -451,13 +362,7 @@ class Reports
 
     protected function text(mixed $value): ?string
     {
-        if ($value === null) {
-            return null;
-        }
-
-        $value = (string) $value;
-
-        return mb_strlen($value) <= self::MAX_TEXT ? $value : mb_substr($value, 0, self::MAX_TEXT).'…';
+        return Text::excerpt($value, self::MAX_TEXT);
     }
 
     /**
@@ -470,16 +375,9 @@ class Reports
         return $value === null || mb_strlen($value) <= self::MAX_TEXT ? $value : '…'.mb_substr($value, -self::MAX_TEXT);
     }
 
-    /**
-     * ISO 8601 in UTC, to the second: drivers return stored datetimes with or without milliseconds.
-     */
     protected function datetime(mixed $value): ?string
     {
-        return match (true) {
-            $value === null => null,
-            $value instanceof DateTimeInterface => Date::instance($value)->utc()->toIso8601ZuluString(),
-            default => Date::parse((string) $value, 'UTC')->toIso8601ZuluString(),
-        };
+        return Text::iso($value);
     }
 
     /**

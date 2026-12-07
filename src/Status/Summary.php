@@ -14,6 +14,9 @@ final readonly class Summary
 {
     public const int LISTED = 5;
 
+    /** Items read to count them: the count reads `100+` past it. */
+    public const int COUNTED = 100;
+
     /** @var list<array<string, mixed>> */
     public array $items;
 

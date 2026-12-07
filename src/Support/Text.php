@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Support;
 
 use Carbon\CarbonInterface;
+use DateTimeInterface;
 use Illuminate\Support\Facades\Date;
 
 /**
@@ -67,5 +68,31 @@ final class Text
     public static function datetime(mixed $value): string
     {
         return Date::parse((string) $value, 'UTC')->format('Y-m-d H:i:s').' UTC';
+    }
+
+    /**
+     * ISO 8601 in UTC, to the second: drivers return stored datetimes with or without milliseconds.
+     */
+    public static function iso(mixed $value): ?string
+    {
+        return match (true) {
+            $value === null => null,
+            $value instanceof DateTimeInterface => Date::instance($value)->utc()->toIso8601ZuluString(),
+            default => Date::parse((string) $value, 'UTC')->toIso8601ZuluString(),
+        };
+    }
+
+    /**
+     * At most `$length` characters, `…` past them.
+     */
+    public static function excerpt(mixed $value, int $length = 1000): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $value = (string) $value;
+
+        return mb_strlen($value) <= $length ? $value : mb_substr($value, 0, $length).'…';
     }
 }

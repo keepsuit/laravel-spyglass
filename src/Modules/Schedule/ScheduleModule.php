@@ -25,15 +25,16 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
-use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ScheduleController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
+use Keepsuit\Spyglass\Support\JobName;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
 use ReflectionClass;
@@ -58,10 +59,9 @@ class ScheduleModule extends Module
 
     public const string RUNS = 'spyglass_schedule_runs';
 
-    public const int OUTPUT_BYTES = 10240;
+    public const array TONES = ['success' => 'ok', 'running' => 'info', 'interrupted' => 'warning', 'failed' => 'error'];
 
-    /** A namespaced class name, told by its shape: autoloading arbitrary strings may run code. */
-    public const string CLASS_NAME = '/^\\\\?[A-Za-z_]\\w*(\\\\[A-Za-z_]\\w*)+$/';
+    public const int OUTPUT_BYTES = 10240;
 
     /** Hidden Context key carrying the run id to the `schedule:finish` process of a background task. */
     public const string CONTEXT_RUN = 'spyglass_schedule_run';
@@ -359,7 +359,7 @@ class ScheduleModule extends Module
             $value === null => ['null', 'null'],
             is_bool($value) => [$value ? 'true' : 'false', $value ? 'true' : 'false'],
             is_int($value), is_float($value) => [(string) $value, (string) $value],
-            is_string($value) => [$value, preg_match(self::CLASS_NAME, $value) ? class_basename($value) : Str::limit($value, 40)],
+            is_string($value) => [$value, preg_match(JobName::CLASS_NAME, $value) ? class_basename($value) : Str::limit($value, 40)],
             is_array($value) => ['array('.count($value).')', 'array('.count($value).')'],
             $value instanceof UnitEnum => [$value::class.'::'.$value->name, class_basename($value).'::'.$value->name],
             $value instanceof Model => [$value::class.'#'.static::scalar($value->getKey()), class_basename($value).'#'.static::scalar($value->getKey())],
@@ -770,19 +770,107 @@ class ScheduleModule extends Module
 
     public function overview(): array
     {
-        return app(ScheduleController::class)->overview();
+        $tasks = app(ScheduleQueries::class)->tasks()
+            ->reject(fn (array $task) => $task['removed'])
+            ->map(fn (array $task) => [...self::flatten($task), 'attention' => ScheduleQueries::failing($task)]);
+        $attention = $tasks->where('attention', true)->count();
+
+        return [
+            'metrics' => [Widget::metric('tasks_attention', 'Tasks needing attention', $attention, link: 'schedule', tone: $attention === 0 ? 'ok' : 'warning')],
+            // Those needing attention first, then the latest run.
+            'group' => Widget::group('schedule', 'Schedule', [
+                Widget::table('tasks', 'Tasks', [
+                    Widget::field('name', 'Task', 'label'),
+                    Widget::field('last_status', 'Last run', 'status', self::TONES),
+                    Widget::field('recent', 'Recent runs', 'runs', self::TONES),
+                    Widget::field('last_started_at', 'Last started at', 'datetime'),
+                    Widget::field('last_duration_ms', 'Duration', 'duration'),
+                    Widget::field('next_run', 'Next run', 'datetime'),
+                    Widget::field('missed', 'Missed', 'boolean'),
+                ], $tasks->sort(fn (array $a, array $b) => [$b['attention'], $b['last_started_at'] ?? ''] <=> [$a['attention'], $a['last_started_at'] ?? ''])->take(Widget::LISTED)->values(), link: 'schedule/{key}', empty: 'No scheduled tasks yet.'),
+            ], more: 'schedule'),
+        ];
     }
 
     public function status(CarbonInterface $since): Summary
     {
-        $reports = app(Reports::class);
+        $tasks = self::failing();
 
-        return $reports->summary('failing tasks', $reports->schedule(failed: true, limit: Reports::LISTED), 'spyglass:schedule --failed');
+        return Summary::of('failing tasks', count($tasks), array_map(self::reportItem(...), array_slice($tasks, 0, Summary::LISTED)), next: 'spyglass:schedule --failed');
     }
 
     public function metrics(): array
     {
-        return [new Family('schedule_failing_tasks', 'Scheduled tasks whose last run failed or was interrupted, or missed.', [[[], app(Reports::class)->schedule(failed: true)['total']]])];
+        return [new Family('schedule_failing_tasks', 'Scheduled tasks whose last run failed or was interrupted, or missed.', [[[], count(self::failing())]])];
+    }
+
+    /**
+     * Tasks still in the schedule and failing, as `ScheduleQueries::failing()`.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected static function failing(): array
+    {
+        return app(ScheduleQueries::class)->tasks()
+            ->reject(fn (array $task) => $task['removed'])
+            ->filter(fn (array $task) => ScheduleQueries::failing($task))
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  array<string, mixed>  $task
+     * @return array<string, mixed>
+     */
+    public static function flatten(array $task): array
+    {
+        $run = $task['last_run'] ?? [];
+        unset($task['last_run']);
+
+        /** @var list<array{expression: string, timezone: string, repeat_seconds: ?int}> $schedules as `ScheduleQueries::tasks()` */
+        $schedules = $task['schedules'] ?? [];
+
+        return [
+            ...$task,
+            'name' => ['text' => $task['label'], 'note' => $task['detail'] ?? null, 'title' => $task['description'] ?? $task['command'] ?? null],
+            'expressions' => array_map(self::expression(...), $schedules),
+            'environment_list' => ($task['environments'] ?? []) === [] ? 'All' : implode(', ', $task['environments']),
+            'schedule_lines' => array_map(fn (array $schedule) => self::expression($schedule)." ({$schedule['timezone']})", $schedules),
+            'last_status' => $run['status'] ?? null,
+            'last_started_at' => $run['started_at'] ?? null,
+            'last_duration_ms' => $run['duration_ms'] ?? null,
+        ];
+    }
+
+    /**
+     * @param  array{expression: string, repeat_seconds: ?int}  $schedule
+     */
+    protected static function expression(array $schedule): string
+    {
+        return $schedule['expression'].($schedule['repeat_seconds'] ? " every {$schedule['repeat_seconds']}s" : '');
+    }
+
+    /**
+     * A task as an agent report lists it.
+     *
+     * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
+     * @return array<string, mixed>
+     */
+    public static function reportItem(array $task): array
+    {
+        return [
+            'key' => $task['key'],
+            'label' => $task['label'],
+            'detail' => $task['detail'],
+            'type' => $task['type'],
+            'command' => $task['command'],
+            'schedules' => array_map(fn (array $schedule) => $schedule['expression'].($schedule['repeat_seconds'] ? " every {$schedule['repeat_seconds']}s" : '')." ({$schedule['timezone']})", $task['schedules']),
+            'last_status' => $task['last_run']['status'] ?? null,
+            'last_started_at' => Text::iso($task['last_run']['started_at'] ?? null),
+            'last_duration_ms' => isset($task['last_run']['duration_ms']) ? (int) $task['last_run']['duration_ms'] : null,
+            'missed' => $task['missed'],
+            'next_run' => Text::iso($task['next_run']),
+        ];
     }
 
     public function alerts(): array

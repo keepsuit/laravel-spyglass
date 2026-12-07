@@ -23,6 +23,12 @@ use InvalidArgumentException;
  */
 final class Widget
 {
+    /** Rows a module lists on the overview. */
+    public const int LISTED = 5;
+
+    /** Counted on the overview: the count reads `100+` past it. */
+    public const int COUNTED = 100;
+
     /**
      * `page` selects the page of the paginated table.
      *

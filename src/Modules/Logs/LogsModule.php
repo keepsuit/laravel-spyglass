@@ -9,12 +9,14 @@ use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
-use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Http\Controllers\LogsController;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Status\Summary;
+use Keepsuit\Spyglass\Support\Buckets;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
 use Monolog\Logger;
@@ -25,6 +27,16 @@ use Monolog\Logger;
 class LogsModule extends Module
 {
     public const string ENTRIES = Sources::ENTRIES;
+
+    /** PSR-3 levels, least severe first. */
+    public const array LEVELS = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
+
+    public const array TONES = [
+        'emergency' => 'error', 'alert' => 'error', 'critical' => 'error', 'error' => 'error',
+        'warning' => 'warning', 'notice' => 'info', 'info' => 'info', 'debug' => 'info',
+    ];
+
+    public const string NOTE = 'Recorded entries: at most one a minute per message and source.';
 
     public static function name(): string
     {
@@ -71,14 +83,80 @@ class LogsModule extends Module
 
     public function overview(): array
     {
-        return app(LogsController::class)->overview();
+        $queries = app(LogQueries::class);
+        $entries = $queries->entries(['from' => now()->subDay()], perPage: Widget::COUNTED);
+
+        return [
+            'metrics' => [Widget::metric('log_entries', 'Log entries in 24h', Text::count(count($entries->items()), $entries->hasMorePages()), link: 'logs')],
+            'group' => Widget::group('logs', 'Logs', [
+                self::chart($queries->hourly($from = Buckets::start(24, Buckets::HOUR)), $from, 'Recorded in 24h'),
+                Widget::table('latest_logs', 'Latest entries', [
+                    Widget::field('level', 'Level', 'status', self::TONES),
+                    Widget::field('message', 'Message'),
+                    Widget::field('logged_at', 'Logged at', 'datetime'),
+                ], app(Spyglass::class)->withScopeLabels(array_slice($entries->items(), 0, Widget::LISTED)), link: 'logs/{id}', empty: 'No log entries in the last 24 hours.'),
+            ], more: 'logs', width: 'half'),
+        ];
     }
 
     public function status(CarbonInterface $since): Summary
     {
-        $reports = app(Reports::class);
+        $entries = app(LogQueries::class)->entries(['from' => $since, 'levels' => array_slice(self::LEVELS, (int) array_search('warning', self::LEVELS, true))], perPage: Summary::COUNTED);
 
-        return $reports->summary('warning+ log entries', $reports->logs($since, limit: Reports::MAX_LIMIT), 'spyglass:logs');
+        return Summary::of(
+            'warning+ log entries',
+            count($entries->items()),
+            array_map(self::reportItem(...), app(Spyglass::class)->withScopeLabels(array_slice($entries->items(), 0, Summary::LISTED))),
+            $entries->hasMorePages(),
+            'spyglass:logs',
+        );
+    }
+
+    /**
+     * Recorded entries as bars, levels folded into their tone.
+     *
+     * @param  list<array<string, mixed>>  $rows  as `LogQueries::hourly()`
+     * @return array<string, mixed>
+     */
+    public static function chart(array $rows, CarbonInterface $from, string $label = 'Recorded log entries'): array
+    {
+        $hours = Buckets::fill($rows, $from, Buckets::HOUR, array_keys(self::TONES));
+        $lines = ['error' => 'Errors', 'warning' => 'Warnings', 'info' => 'Notices'];
+
+        $points = array_map(function (array $hour) use ($lines) {
+            $point = ['bucket' => $hour['bucket'], ...array_fill_keys(array_keys($lines), 0)];
+
+            foreach (self::TONES as $level => $tone) {
+                $point[$tone] += $hour[$level] ?? 0;
+            }
+
+            return $point;
+        }, $hours);
+
+        return Widget::series('recorded', $label, 'bucket', array_map(
+            fn (string $tone, string $label) => ['key' => $tone, 'label' => $label, 'tone' => $tone], array_keys($lines), $lines,
+        ), $points, ['range', 'level', 'scope'], style: 'bars', note: self::NOTE, step: Buckets::HOUR);
+    }
+
+    /**
+     * An entry, with its scope label, as an agent report lists it.
+     *
+     * @param  array<string, mixed>  $entry
+     * @return array<string, mixed>
+     */
+    public static function reportItem(array $entry): array
+    {
+        return [
+            'id' => (int) $entry['id'],
+            'logged_at' => Text::iso($entry['logged_at']),
+            'level' => $entry['level'],
+            'message' => Text::excerpt($entry['message']),
+            'source_type' => $entry['source_type'],
+            'source' => $entry['source'],
+            'scope' => $entry['scope'],
+            'scope_label' => $entry['scope_label'],
+            'log_context' => Text::excerpt($entry['log_context']),
+        ];
     }
 
     public function alerts(): array

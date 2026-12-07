@@ -9,9 +9,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Health\Check;
-use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
+use Keepsuit\Spyglass\Support\SafeMessage;
 use Keepsuit\Spyglass\Support\Text;
 use PDO;
 use Throwable;
@@ -255,7 +255,7 @@ class HealthQueries
 
             return $this->check($key, $check->label, $status, $result[1], $result[2] ?? null, $check->unit);
         } catch (Throwable $e) {
-            return $this->check($key, $check->label, 'error', message: Text::clip($e::class.': '.ExceptionsModule::safeMessage($e), 1024));
+            return $this->check($key, $check->label, 'error', message: Text::clip($e::class.': '.SafeMessage::of($e), 1024));
         }
     }
 

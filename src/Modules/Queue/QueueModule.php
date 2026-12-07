@@ -25,15 +25,16 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
-use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Http\Controllers\QueueController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Status\Summary;
+use Keepsuit\Spyglass\Support\Buckets;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\JobName;
 use Keepsuit\Spyglass\Support\QueueName;
@@ -51,6 +52,8 @@ class QueueModule extends Module
     public const string AGGREGATES = 'spyglass_queue_aggregates';
 
     public const string FAILED_JOBS = 'spyglass_queue_failed_jobs';
+
+    public const array COUNTERS = ['queued' => 'Queued', 'processed' => 'Processed', 'failed' => 'Failed', 'released' => 'Released', 'timed_out' => 'Timed out'];
 
     public static function name(): string
     {
@@ -475,25 +478,80 @@ class QueueModule extends Module
 
     public function overview(): array
     {
-        return app(QueueController::class)->overview();
+        $queries = app(QueueQueries::class);
+        $from = Buckets::start(24, 300);
+        $totals = $queries->totals($from, now(), [])->first() ?? [];
+        $failed = $queries->failedJobs(perPage: Widget::LISTED);
+
+        return [
+            'metrics' => [
+                Widget::metric('failed_jobs_total', 'Failed jobs', $failed->total(), link: 'queue', tone: $failed->total() > 0 ? 'error' : 'ok'),
+                Widget::metric('processed_jobs', 'Jobs processed in 24h', $totals['processed'] ?? 0, link: 'queue'),
+            ],
+            'group' => Widget::group('queue', 'Queue', [
+                self::chart($queries->series($from, now()), $from, 300, ['processed', 'failed'], label: 'Throughput in 24h'),
+                Widget::table('failed_jobs', 'Latest failed jobs', [
+                    Widget::field('job', 'Job', 'link'),
+                    Widget::field('queue', 'Queue'),
+                    Widget::field('exception_class', 'Exception'),
+                    Widget::field('failed_at', 'Failed at', 'datetime'),
+                ], array_map(fn (array $row) => [...$row, 'job' => JobName::link($row['job'])], app(\Keepsuit\Spyglass\Spyglass::class)->withScopeLabels($failed->items())), link: 'queue/failed-jobs/{uuid}', empty: 'No failed jobs.'),
+            ], more: 'queue'),
+        ];
     }
 
     public function status(CarbonInterface $since): Summary
     {
-        $reports = app(Reports::class);
-        $failed = $reports->summary('failed jobs', $reports->failedJobs($since, limit: Reports::LISTED), 'spyglass:jobs --failed');
+        $jobs = app(QueueQueries::class)->failedJobs(['from' => $since], perPage: Summary::LISTED);
         // Every queue, not only the stuck ones: a stuck queue fails no job, and its age is the only signal.
         $queues = app(QueueQueries::class)->heartbeats();
         $stuck = count(array_filter($queues, fn (array $queue) => $queue['stuck'] === true));
 
         return new Summary(
-            $failed->summary.($stuck > 0 ? ", {$stuck} stuck queues" : ''),
-            $failed->count + $stuck,
-            $failed->hasMore,
-            $failed->items,
-            $failed->next,
+            "{$jobs->total()} failed jobs".($stuck > 0 ? ", {$stuck} stuck queues" : ''),
+            $jobs->total() + $stuck,
+            false,
+            array_map(self::reportItem(...), app(\Keepsuit\Spyglass\Spyglass::class)->withScopeLabels($jobs->items())),
+            'spyglass:jobs --failed',
             ['queues' => $queues],
         );
+    }
+
+    /**
+     * Counters over time, in buckets of `$step` seconds.
+     *
+     * @param  iterable<array<string, mixed>>  $rows  as `QueueQueries::series()`
+     * @param  list<string>  $keys
+     * @param  list<string>  $filters
+     * @return array<string, mixed>
+     */
+    public static function chart(iterable $rows, CarbonInterface $from, int $step, array $keys, array $filters = [], string $label = 'Throughput'): array
+    {
+        $lines = array_map(fn (string $key) => ['key' => $key, 'label' => self::COUNTERS[$key]], $keys);
+
+        return Widget::series('throughput', $label, 'bucket', $lines, Buckets::fill($rows, $from, $step, $keys), $filters, step: $step);
+    }
+
+    /**
+     * A failed job from the index, with its scope label, as an agent report lists it.
+     *
+     * @param  array<string, mixed>  $job
+     * @return array<string, mixed>
+     */
+    public static function reportItem(array $job): array
+    {
+        return [
+            'uuid' => $job['uuid'],
+            'failed_at' => Text::iso($job['failed_at']),
+            'job' => $job['job'],
+            'connection' => $job['connection'],
+            'queue' => $job['queue'],
+            'attempts' => (int) $job['attempts'],
+            'exception_class' => $job['exception_class'],
+            ...(Spyglass::enabled('exceptions') ? ['fingerprint' => $job['fingerprint']] : []),
+            'scope' => $job['scope'],
+            'scope_label' => $job['scope_label'],
+        ];
     }
 
     public function metrics(): array

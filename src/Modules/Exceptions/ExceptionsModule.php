@@ -12,19 +12,20 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Route;
-use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ExceptionsController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Status\Summary;
+use Keepsuit\Spyglass\Support\Buckets;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
+use Keepsuit\Spyglass\Support\SafeMessage;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
 use Laravel\SerializableClosure\Support\ClosureStream;
-use PDOException;
 use Throwable;
 use WeakMap;
 
@@ -36,6 +37,8 @@ class ExceptionsModule extends Module
     public const string GROUPS = Sources::GROUPS;
 
     public const string OCCURRENCES = Sources::ENTRIES;
+
+    public const string NOTE = 'Recorded occurrences: at most one a minute per exception and scope.';
 
     protected const int MAX_FRAMES = 50;
 
@@ -186,54 +189,7 @@ class ExceptionsModule extends Module
 
     protected function message(Throwable $e): string
     {
-        return Text::clip(self::safeMessage($e));
-    }
-
-    /**
-     * The driver message and the bindings of a query error can hold personal data: only the SQL is kept.
-     */
-    public static function safeMessage(Throwable $e): string
-    {
-        if ($e instanceof QueryException) {
-            return 'SQLSTATE['.self::sqlState($e).']'.self::driverCode($e).": {$e->getSql()}";
-        }
-
-        if ($e instanceof PDOException) {
-            return 'SQLSTATE['.self::sqlState($e).']'.self::driverCode($e);
-        }
-
-        $message = $e->getMessage();
-
-        // Wrappers such as `ViewException` copy the message of the database error they wrap.
-        for ($previous = $e->getPrevious(), $depth = 0; $previous !== null && $depth < 50; $previous = $previous->getPrevious(), $depth++) {
-            if (($previous instanceof QueryException || $previous instanceof PDOException) && $previous->getMessage() !== '') {
-                $message = str_replace($previous->getMessage(), self::safeMessage($previous), $message);
-            }
-        }
-
-        return $message;
-    }
-
-    /**
-     * The code of a connection error is the driver's (e.g. MySQL 2002), not the SQLSTATE.
-     */
-    protected static function sqlState(QueryException|PDOException $e): string
-    {
-        if (is_string($e->errorInfo[0] ?? null)) {
-            return $e->errorInfo[0];
-        }
-
-        return preg_match('/^SQLSTATE\[(\w+)]/', $e->getMessage(), $match) ? $match[1] : (string) $e->getCode();
-    }
-
-    /**
-     * The driver's error code (e.g. MySQL 1146) tells apart errors that share a SQLSTATE such as HY000.
-     */
-    protected static function driverCode(QueryException|PDOException $e): string
-    {
-        $code = $e->errorInfo[1] ?? null;
-
-        return is_int($code) || (is_string($code) && $code !== '') ? " {$code}" : '';
+        return Text::clip(SafeMessage::of($e));
     }
 
     protected function userId(): ?string
@@ -359,14 +315,94 @@ class ExceptionsModule extends Module
 
     public function overview(): array
     {
-        return app(ExceptionsController::class)->overview();
+        $queries = app(ExceptionQueries::class);
+        $unresolved = $queries->groups(['status' => 'unresolved'], perPage: Widget::COUNTED);
+        $count = count($unresolved->items());
+
+        return [
+            'metrics' => [Widget::metric('unresolved_exceptions', 'Unresolved exceptions', Text::count($count, $unresolved->hasMorePages()), link: 'exceptions?status=unresolved', tone: $count > 0 ? 'error' : 'ok')],
+            'group' => Widget::group('exceptions', 'Exceptions', [
+                self::chart($queries->hourly($from = Buckets::start(24, Buckets::HOUR)), $from, 'Recorded in 24h'),
+                Widget::table('unresolved', 'Unresolved', [
+                    Widget::field('class', 'Class'),
+                    Widget::field('message', 'Message'),
+                    Widget::field('count', 'Count', 'number'),
+                    Widget::field('last_seen_at', 'Last seen at', 'datetime'),
+                ], array_map(self::row(...), app(\Keepsuit\Spyglass\Spyglass::class)->withScopeLabels(array_slice($unresolved->items(), 0, Widget::LISTED))),
+                    link: 'exceptions/{fingerprint}', empty: 'No unresolved exceptions.'),
+            ], more: 'exceptions?status=unresolved', width: 'half'),
+        ];
     }
 
     public function status(CarbonInterface $since): Summary
     {
-        $reports = app(Reports::class);
+        $queries = app(ExceptionQueries::class);
+        $groups = $queries->groups(['from' => $since, 'status' => 'unresolved'], perPage: Summary::COUNTED);
+        $listed = array_slice($groups->items(), 0, Summary::LISTED);
+        $minutes = $queries->activeMinutes(array_map(fn (object $group) => (string) data_get($group, 'fingerprint'), $listed));
 
-        return $reports->summary('unresolved exceptions', $reports->exceptions($since, unresolved: true, limit: Reports::MAX_LIMIT), 'spyglass:exceptions --unresolved');
+        return Summary::of(
+            'unresolved exceptions',
+            count($groups->items()),
+            array_map(fn (object $group) => self::reportItem($group, $minutes[data_get($group, 'fingerprint')]), $listed),
+            $groups->hasMorePages(),
+            'spyglass:exceptions --unresolved',
+        );
+    }
+
+    /**
+     * Recorded occurrences as bars.
+     *
+     * @param  list<array<string, mixed>>  $rows  as `ExceptionQueries::hourly()`
+     * @return array<string, mixed>
+     */
+    public static function chart(array $rows, CarbonInterface $from, string $label = 'Recorded exceptions'): array
+    {
+        return Widget::series('recorded', $label, 'bucket', [['key' => 'count', 'label' => 'Exceptions', 'tone' => 'error']],
+            Buckets::fill($rows, $from, Buckets::HOUR, ['count']), ['range', 'class', 'scope'], style: 'bars', note: self::NOTE, step: Buckets::HOUR);
+    }
+
+    /**
+     * A group as the dashboard lists it.
+     *
+     * @param  array<string, mixed>  $group
+     * @return array<string, mixed>
+     */
+    public static function row(array $group): array
+    {
+        return [
+            ...$group,
+            'location' => $group['file'] === null ? null : "{$group['file']}:{$group['line']}",
+            'status' => $group['resolved_at'] === null ? 'unresolved' : 'resolved',
+            'ongoing' => $group['ongoing'] ? 'ongoing' : null,
+            'interval' => $group['interval'] === null ? null : Text::interval($group['interval']),
+        ];
+    }
+
+    /**
+     * A group as an agent report lists it.
+     *
+     * @param  int|null  $activeMinutes  as `ExceptionQueries::activeMinutes()`, null when not read
+     * @return array<string, mixed>
+     */
+    public static function reportItem(object $group, ?int $activeMinutes): array
+    {
+        $file = data_get($group, 'file');
+
+        return [
+            'fingerprint' => data_get($group, 'fingerprint'),
+            'class' => data_get($group, 'class'),
+            'message' => Text::excerpt(data_get($group, 'message')),
+            'location' => $file === null ? null : $file.':'.data_get($group, 'line'),
+            'count' => (int) data_get($group, 'count'),
+            'status' => data_get($group, 'resolved_at') === null ? 'unresolved' : 'resolved',
+            'ongoing' => (bool) data_get($group, 'ongoing'),
+            'interval' => data_get($group, 'interval'),
+            'active_minutes' => $activeMinutes,
+            'first_seen_at' => Text::iso(data_get($group, 'first_seen_at')),
+            'last_seen_at' => Text::iso(data_get($group, 'last_seen_at')),
+            'resolved_at' => Text::iso(data_get($group, 'resolved_at')),
+        ];
     }
 
     public function metrics(): array

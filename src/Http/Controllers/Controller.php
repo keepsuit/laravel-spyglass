@@ -11,7 +11,6 @@ use InvalidArgumentException;
 use Keepsuit\Spyglass\Agent\Markdown;
 use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
-use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Spyglass;
 
 /**
@@ -23,14 +22,6 @@ abstract class Controller
 {
     /** Ranges of the charts of hourly entries, in hours. */
     protected const array HOURS = ['24h' => 24, '7d' => 168];
-
-    protected const int HOUR = 3600;
-
-    /** Rows listed on the overview. */
-    protected const int LISTED = 5;
-
-    /** Counted on the first page of the overview: the count reads `100+` past it. */
-    protected const int COUNTED = 100;
 
     public function __construct(protected Spyglass $spyglass) {}
 
@@ -191,18 +182,6 @@ abstract class Controller
             Widget::field('count', 'Count', 'number'),
             Widget::field('last_seen_at', 'Last seen at', 'datetime'),
         ], $this->rows($sources));
-    }
-
-    /**
-     * A job by its short class name, the full one on hover.
-     *
-     * @return array{label: string, url: ?string, title?: string}|null
-     */
-    protected function jobLink(?string $job, ?string $url = null): ?array
-    {
-        $short = $job !== null && preg_match(ScheduleModule::CLASS_NAME, $job) ? class_basename($job) : $job;
-
-        return Widget::link($short, $url, $short === $job ? null : $job);
     }
 
     /**

@@ -22,7 +22,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Facades\Spyglass;
-use Keepsuit\Spyglass\Http\Controllers\ScheduleController;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
@@ -633,7 +632,7 @@ it('shortens the classes inside a task name, keeping the full name on hover and 
     expect(ScheduleModule::identify($named))->toMatchArray(['key' => sha1('tenants:Vendor\\Pkg\\Jobs\\SomeJob'), 'label' => 'tenants:SomeJob'])
         ->and(ScheduleModule::identify($command))->toMatchArray(['key' => sha1('php artisan tenants:run \\App\\Jobs\\Sync --queue=App\\Default'), 'label' => 'tenants:run Sync --queue=Default'])
         ->and(ScheduleModule::identify((new Schedule)->call(fn () => null)->name('reports:send daily')))->toMatchArray(['label' => 'reports:send daily'])
-        ->and(ScheduleController::flatten(['label' => 'tenants:SomeJob', 'description' => 'tenants:Vendor\\Pkg\\Jobs\\SomeJob'])['name'])
+        ->and(ScheduleModule::flatten(['label' => 'tenants:SomeJob', 'description' => 'tenants:Vendor\\Pkg\\Jobs\\SomeJob'])['name'])
         ->toMatchArray(['text' => 'tenants:SomeJob', 'title' => 'tenants:Vendor\\Pkg\\Jobs\\SomeJob']);
 });
 
