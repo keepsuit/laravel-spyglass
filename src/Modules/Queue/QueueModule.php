@@ -26,7 +26,6 @@ use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
-use Keepsuit\Spyglass\Alerts\Monitor;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\QueueController;
 use Keepsuit\Spyglass\Modules\Module;
@@ -549,15 +548,16 @@ class QueueModule extends Module
     protected function failedJobs(array $jobs, CarbonInterface $since, int $limit): array
     {
         $results = array_fill_keys($jobs, false);
+        $minutes = (int) round($since->diffInMinutes(Date::now()));
 
         foreach (app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit) as $row) {
             $job = (string) data_get($row, 'job');
 
             $results[$job] = new Alert(
                 subject: "Failed jobs: {$job}",
-                resolved: 'No failed jobs for '.Monitor::WINDOW." minutes: {$job}",
+                resolved: "No failed jobs for {$minutes} minutes: {$job}",
                 lines: [
-                    'Failed in the last '.Monitor::WINDOW.' minutes: '.data_get($row, 'count'),
+                    "Failed in the last {$minutes} minutes: ".data_get($row, 'count'),
                     'Last failed: '.Text::datetime(data_get($row, 'last_failed_at')),
                 ],
                 path: 'queue?'.http_build_query(['job' => $job]),

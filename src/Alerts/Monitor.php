@@ -9,6 +9,9 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
 use Keepsuit\Spyglass\Support\Text;
@@ -19,7 +22,7 @@ use Throwable;
  * Evaluates the alert conditions of the enabled modules and notifies the `alerts.channels` when a key starts failing,
  * is still failing after `alerts.remind_after` hours, and recovers. A condition is stored as `{module}.{name}`.
  *
- * @phpstan-type StoredAlert array{subject: string, resolved: string, lines: list<string>, path: ?string, prompt: ?string, episode?: ?string, active_at?: ?string}
+ * @phpstan-type StoredAlert array{subject: string, resolved: string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string}
  *
  * @internal
  */
@@ -27,14 +30,14 @@ class Monitor
 {
     public const string TABLE = 'spyglass_alerts';
 
-    /**
-     * Minutes back a condition looks for new failures, such as exceptions, failed jobs or log entries, and without a new
-     * failed job or log entry before their alert is resolved: they have no resolved status.
-     */
-    public const int WINDOW = 60;
+    /** Minutes back a condition looks for new failures, the `$since` of its evaluation. */
+    protected const int WINDOW = 60;
 
-    /** New failing keys a condition reports at most per run: the first run after an outage must not flood the channels. */
+    /** Keys a condition starts failing at most per run, the others on the next runs: the first run after an outage must not flood the channels. */
     protected const int LIMIT = 100;
+
+    /** Lines of details an alert keeps. */
+    protected const int LINES = 10;
 
     /** Seconds the run lock lasts, and the seconds a run sends for: a send started at the cutoff can still last minutes. */
     protected const int LOCK = 600;
@@ -115,17 +118,13 @@ class Monitor
     protected function evaluate(array $channels): void
     {
         $conditions = [];
-        $declared = true;
+        $failed = [];
 
         foreach ($this->spyglass->modules() as $module => $instance) {
             try {
-                foreach ($instance->alerts() as $condition) {
-                    if ($instance::config("alerts.{$condition->name}", $condition->enabledByDefault)) {
-                        $conditions["{$module}.{$condition->name}"] = $condition;
-                    }
-                }
+                $conditions += $this->conditions($module, $instance);
             } catch (Throwable $e) {
-                $declared = false;
+                $failed[] = "{$module}.";
                 $this->spyglass->report("Spyglass could not read the alert conditions of the {$module} module", $e);
             }
         }
@@ -133,15 +132,16 @@ class Monitor
         $heartbeats = app(Heartbeats::class);
         $pruned = false;
 
-        // Without every condition, the prune would forget the alerts of the missing ones.
-        if ($declared) {
-            try {
-                $age = $heartbeats->alertsAge();
-                $this->prune(array_keys($conditions), $age === null || $age > self::FORGET_AFTER * 3600);
-                $pruned = true;
-            } catch (Throwable $e) {
-                $this->spyglass->report('Spyglass could not forget the expired alerts', $e);
-            }
+        try {
+            $age = $heartbeats->alertsAge();
+            // Its alerts are kept as unknown: the prune would forget them.
+            $kept = $failed === [] ? [] : $this->table()->distinct()->pluck('condition')
+                ->filter(fn (string $condition) => Str::startsWith($condition, $failed))
+                ->values()->all();
+            $this->prune([...array_keys($conditions), ...$kept], $age === null || $age > self::FORGET_AFTER * 3600);
+            $pruned = true;
+        } catch (Throwable $e) {
+            $this->spyglass->report('Spyglass could not forget the expired alerts', $e);
         }
 
         foreach ($conditions as $id => $condition) {
@@ -162,6 +162,35 @@ class Monitor
         if ($pruned) {
             $heartbeats->recordAlerts();
         }
+    }
+
+    /**
+     * The conditions of a module turned on, by `{module}.{name}`.
+     *
+     * @return array<string, Condition>
+     */
+    protected function conditions(string $module, Module $instance): array
+    {
+        $options = $instance::config('alerts');
+        $conditions = [];
+
+        if ($options === false) {
+            return [];
+        }
+
+        foreach ($instance->alerts() as $condition) {
+            $id = "{$module}.{$condition->name}";
+
+            if (array_key_exists($id, $conditions)) {
+                throw new InvalidArgumentException("Spyglass alert condition [{$id}] is declared twice.");
+            }
+
+            if (is_array($options) ? ($options[$condition->name] ?? $condition->enabledByDefault) : $condition->enabledByDefault) {
+                $conditions[$id] = $condition;
+            }
+        }
+
+        return $conditions;
     }
 
     /**
@@ -195,13 +224,21 @@ class Monitor
         $rows = $this->rows($id);
         $results = ($condition->evaluate)(array_values(array_map(strval(...), $rows->keys()->all())), Date::now()->subMinutes(self::WINDOW), self::LIMIT);
         $confirmFrom = Date::now()->subSeconds(self::CONFIRM_WITHIN);
+        $started = 0;
 
         foreach ($results as $key => $alert) {
+            // Unknown, as a key left out.
+            if ($alert === null) {
+                continue;
+            }
+
             try {
                 $key = (string) $key;
-                $row = $rows->pull($key);
+                $row = $rows->get($key);
 
                 if ($alert === false) {
+                    $rows->forget($key);
+
                     if ($row !== null) {
                         $this->resolve($row, $channels);
                     }
@@ -209,16 +246,23 @@ class Monitor
                     continue;
                 }
 
-                $alert = $this->stored($alert);
+                $alert = $this->stored($alert, $id, $key);
                 /** @var StoredAlert|null $stored */
                 $stored = $row === null ? null : json_decode($row->alert, true);
-                $episode = $alert['episode'] ?? null;
+                $episode = $alert['episode'];
                 // Its failure supersedes a recovery still owed.
                 $fresh = $row === null
                     || $row->status === 'resolved'
                     || ($row->status === 'pending' && Date::parse($row->evaluated_at, 'UTC')->lt($confirmFrom))
                     // Not to null: that is a resolution undone, with no occurrence since.
                     || ($episode !== null && $episode !== ($stored['episode'] ?? null));
+
+                // Past the limit it stays unknown: a later run starts it.
+                if ($fresh && ++$started > self::LIMIT) {
+                    continue;
+                }
+
+                $rows->forget($key);
 
                 if ($fresh && $condition->confirm) {
                     $this->save($id, $key, 'pending', $alert, []);
@@ -272,7 +316,7 @@ class Monitor
 
         return is_numeric($hours) && $hours > 0
             && $last->copy()->addHours((float) $hours)->lte($now)
-            && (($alert['active_at'] ?? null) === null || Date::parse($alert['active_at'], 'UTC')->gt($last));
+            && ($alert['active_at'] === null || Date::parse($alert['active_at'], 'UTC')->gt($last));
     }
 
     /**
@@ -351,20 +395,24 @@ class Monitor
     }
 
     /**
-     * As stored and sent: only the first line of each text, whatever the module did, so no trace reaches a channel.
+     * As stored and sent, whatever the module did: only the first line of each text, so no trace reaches a channel, and
+     * only a path and a prompt that fit in a URL.
      *
      * @return StoredAlert
      */
-    protected function stored(Alert $alert): array
+    protected function stored(Alert $alert, string $id, string $key): array
     {
+        $fallback = (string) Text::firstLine("{$id}: {$key}");
+        $url = fn (?string $path) => $path !== null && preg_match('/^\S{1,2048}\z/u', ltrim($path, '/')) === 1 ? ltrim($path, '/') : null;
+
         return [
-            'subject' => (string) Text::firstLine($alert->subject),
-            'resolved' => (string) Text::firstLine($alert->resolved),
-            'lines' => array_values(array_filter(array_map(Text::firstLine(...), $alert->lines), fn (?string $line) => $line !== null)),
-            'path' => $alert->path,
-            'prompt' => $alert->prompt,
+            'subject' => Text::firstLine($alert->subject) ?? $fallback,
+            'resolved' => Text::firstLine($alert->resolved) ?? $fallback,
+            'lines' => array_slice(array_values(array_filter(array_map(Text::firstLine(...), $alert->lines), fn (?string $line) => $line !== null)), 0, self::LINES),
+            'path' => $url($alert->path),
+            'prompt' => $url($alert->prompt),
             'episode' => $alert->episode,
-            'active_at' => $alert->activeAt,
+            'active_at' => $alert->activeAt === null ? null : $this->stamp(Date::instance($alert->activeAt)),
         ];
     }
 

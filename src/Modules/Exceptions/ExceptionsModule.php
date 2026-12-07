@@ -401,7 +401,7 @@ class ExceptionsModule extends Module
                 prompt: 'exceptions/'.rawurlencode($fingerprint).'?format=agent-markdown',
                 // The resolution it reopened: another one means it was resolved and reopened again.
                 episode: $resolvedAt === null ? null : (string) $resolvedAt,
-                activeAt: (string) data_get($group, 'last_seen_at'),
+                activeAt: Date::parse((string) data_get($group, 'last_seen_at'), 'UTC'),
             );
         }
 

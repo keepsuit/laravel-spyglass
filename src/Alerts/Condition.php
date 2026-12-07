@@ -8,18 +8,19 @@ use InvalidArgumentException;
 
 /**
  * An alert condition a module declares in `Module::alerts()`, evaluated by `spyglass:monitor` on every run while the
- * module is enabled and its `alerts.{name}` option, defaulting to `$enabledByDefault`, is on.
+ * module is enabled and its `alerts.{name}` option, defaulting to `$enabledByDefault`, is on. `alerts` set to `false`
+ * turns off every condition of the module.
  *
- * `$evaluate` gets the keys failing so far, the start of the last hour and the most new failing keys it should
- * report, and returns each key it read as an `Alert` (failing) or `false` (ok). A key it leaves out is unknown and
- * keeps its state.
+ * `$evaluate` gets the keys failing so far, the start of the last hour and the most keys it should start failing,
+ * and returns each key it read as an `Alert` (failing) or `false` (ok). A key it leaves out or reports as null is
+ * unknown and keeps its state. Past the limit, the other new failing keys wait for the next runs.
  *
  * @experimental
  */
 final readonly class Condition
 {
     /**
-     * @param  Closure(list<string> $failing, CarbonInterface $since, int $limit): array<string, Alert|false>  $evaluate
+     * @param  Closure(list<string> $failing, CarbonInterface $since, int $limit): array<string, Alert|false|null>  $evaluate
      * @param  bool  $confirm  alert only for a key failing on two runs in a row
      */
     public function __construct(

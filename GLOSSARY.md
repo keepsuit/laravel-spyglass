@@ -187,8 +187,8 @@ One thing `spyglass:monitor` checks on every run, declared by a **Module** and n
 _Avoid_: Rule, trigger, monitor
 
 **Alert**:
-The notification sent when a key of an **Alert condition** starts failing, then as a reminder while it is still failing, and once when it recovers.
-_Avoid_: Incident, notification, page
+What an **Alert condition** reports for a failing key: a subject, a few lines of detail and a link to the dashboard. The channels receive it as a notification when the key starts failing, as a reminder while it is still failing, and once when it recovers.
+_Avoid_: Incident, page
 
 ### Dashboard and agents
 
