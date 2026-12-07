@@ -3,18 +3,12 @@
 namespace Keepsuit\Spyglass\Alerts;
 
 use Carbon\CarbonInterface;
-use Closure;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
-use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
-use Keepsuit\Spyglass\Modules\Health\HealthQueries;
-use Keepsuit\Spyglass\Modules\Logs\LogQueries;
-use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
-use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
 use Keepsuit\Spyglass\Support\Text;
@@ -22,16 +16,10 @@ use stdClass;
 use Throwable;
 
 /**
- * Evaluates the alert conditions and notifies the `alerts.channels` when a key starts failing, is still failing after
- * `alerts.remind_after` hours, and recovers. Each condition reports its keys as an alert (failing) or `false` (ok); a key
- * it leaves out is unknown and keeps its state.
+ * Evaluates the alert conditions of the enabled modules and notifies the `alerts.channels` when a key starts failing,
+ * is still failing after `alerts.remind_after` hours, and recovers. A condition is stored as `{module}.{name}`.
  *
- * An alert's `episode` changes when the failure is a new one even though the key never read ok in between, such as an
- * exception resolved and reopened between two runs. Its `active_at`, when set, is the last time the failure showed:
- * no reminder without a new one.
- *
- * @phpstan-type Alert array{subject: string, resolved: string, lines: list<string>, path: string, prompt: ?string, episode?: ?string, active_at?: ?string}
- * @phpstan-type Condition array{module: string, evaluate: Closure(list<string>): array<string, Alert|false>, confirm?: bool}
+ * @phpstan-type StoredAlert array{subject: string, resolved: string, lines: list<string>, path: ?string, prompt: ?string, episode?: ?string, active_at?: ?string}
  *
  * @internal
  */
@@ -40,12 +28,12 @@ class Monitor
     public const string TABLE = 'spyglass_alerts';
 
     /**
-     * Minutes back a new exception, failed job or log entry is looked for, and without a new failed job or log entry
-     * before their alert is resolved: they have no resolved status.
+     * Minutes back a condition looks for new failures, such as exceptions, failed jobs or log entries, and without a new
+     * failed job or log entry before their alert is resolved: they have no resolved status.
      */
     public const int WINDOW = 60;
 
-    /** Alerts a condition starts at most per run: the first run after an outage must not flood the channels. */
+    /** New failing keys a condition reports at most per run: the first run after an outage must not flood the channels. */
     protected const int LIMIT = 100;
 
     /** Seconds the run lock lasts, and the seconds a run sends for: a send started at the cutoff can still last minutes. */
@@ -93,22 +81,6 @@ class Monitor
     }
 
     /**
-     * @return array<string, Condition>
-     */
-    protected function conditions(): array
-    {
-        return [
-            'exceptions' => ['module' => 'exceptions', 'evaluate' => $this->exceptions(...)],
-            'schedule' => ['module' => 'schedule', 'evaluate' => $this->schedule(...)],
-            // On redis a delayed job reaching the head reads stuck for a moment: stuck on two runs in a row.
-            'queues' => ['module' => 'queue', 'evaluate' => $this->queues(...), 'confirm' => true],
-            'health' => ['module' => 'health', 'evaluate' => $this->health(...)],
-            'failed_jobs' => ['module' => 'queue', 'evaluate' => $this->failedJobs(...)],
-            'logs' => ['module' => 'logs', 'evaluate' => $this->logs(...)],
-        ];
-    }
-
-    /**
      * The configured channels with a route: `env()` leaves the unset ones null.
      *
      * @return array<string, mixed>
@@ -142,34 +114,47 @@ class Monitor
      */
     protected function evaluate(array $channels): void
     {
-        $conditions = array_filter(
-            $this->conditions(),
-            fn (array $definition, string $condition) => config("spyglass.alerts.conditions.{$condition}") && $this->spyglass->enabled($definition['module']),
-            ARRAY_FILTER_USE_BOTH,
-        );
+        $conditions = [];
+        $declared = true;
+
+        foreach ($this->spyglass->modules() as $module => $instance) {
+            try {
+                foreach ($instance->alerts() as $condition) {
+                    if ($instance::config("alerts.{$condition->name}", $condition->enabledByDefault)) {
+                        $conditions["{$module}.{$condition->name}"] = $condition;
+                    }
+                }
+            } catch (Throwable $e) {
+                $declared = false;
+                $this->spyglass->report("Spyglass could not read the alert conditions of the {$module} module", $e);
+            }
+        }
 
         $heartbeats = app(Heartbeats::class);
         $pruned = false;
 
-        try {
-            $age = $heartbeats->alertsAge();
-            $this->prune(array_keys($conditions), $age === null || $age > self::FORGET_AFTER * 3600);
-            $pruned = true;
-        } catch (Throwable $e) {
-            $this->spyglass->report('Spyglass could not forget the expired alerts', $e);
+        // Without every condition, the prune would forget the alerts of the missing ones.
+        if ($declared) {
+            try {
+                $age = $heartbeats->alertsAge();
+                $this->prune(array_keys($conditions), $age === null || $age > self::FORGET_AFTER * 3600);
+                $pruned = true;
+            } catch (Throwable $e) {
+                $this->spyglass->report('Spyglass could not forget the expired alerts', $e);
+            }
         }
 
-        foreach ($conditions as $condition => $definition) {
+        foreach ($conditions as $id => $condition) {
             try {
-                $this->update($condition, $definition, $channels);
+                $this->update($id, $condition, $channels);
             } catch (Throwable $e) {
                 // A pending key is confirmed only by the next evaluation. If this fails too, `CONFIRM_WITHIN` expires it.
                 try {
-                    $this->table()->where('condition', $condition)->where('status', 'pending')->delete();
+                    $this->table()->where('condition', $id)->where('status', 'pending')->delete();
                 } catch (Throwable) {
                 }
 
-                $this->spyglass->report("Spyglass could not evaluate the {$condition} alerts", $e);
+                $this->spyglass->report("Spyglass could not evaluate the {$id} alerts", $e);
             }
         }
 
@@ -202,13 +187,13 @@ class Monitor
     }
 
     /**
-     * @param  Condition  $definition
+     * @param  string  $id  `{module}.{name}`
      * @param  array<string, mixed>  $channels
      */
-    protected function update(string $condition, array $definition, array $channels): void
+    protected function update(string $id, Condition $condition, array $channels): void
     {
-        $rows = $this->rows($condition);
-        $results = $definition['evaluate'](array_values(array_map(strval(...), $rows->keys()->all())));
+        $rows = $this->rows($id);
+        $results = ($condition->evaluate)(array_values(array_map(strval(...), $rows->keys()->all())), Date::now()->subMinutes(self::WINDOW), self::LIMIT);
         $confirmFrom = Date::now()->subSeconds(self::CONFIRM_WITHIN);
 
         foreach ($results as $key => $alert) {
@@ -224,7 +209,8 @@ class Monitor
                     continue;
                 }
 
-                /** @var Alert|null $stored */
+                $alert = $this->stored($alert);
+                /** @var StoredAlert|null $stored */
                 $stored = $row === null ? null : json_decode($row->alert, true);
                 $episode = $alert['episode'] ?? null;
                 // Its failure supersedes a recovery still owed.
@@ -234,8 +220,8 @@ class Monitor
                     // Not to null: that is a resolution undone, with no occurrence since.
                     || ($episode !== null && $episode !== ($stored['episode'] ?? null));
 
-                if ($fresh && ($definition['confirm'] ?? false)) {
-                    $this->save($condition, $key, 'pending', $alert, []);
+                if ($fresh && $condition->confirm) {
+                    $this->save($id, $key, 'pending', $alert, []);
 
                     continue;
                 }
@@ -252,10 +238,10 @@ class Monitor
                     }
                 }
 
-                $this->save($condition, $key, 'failing', $alert, $notified);
+                $this->save($id, $key, 'failing', $alert, $notified);
             } catch (Throwable $e) {
                 // The next keys must still be told.
-                $this->spyglass->report("Spyglass could not update an alert of the {$condition} condition", $e);
+                $this->spyglass->report("Spyglass could not update an alert of the {$id} condition", $e);
             }
         }
 
@@ -276,7 +262,7 @@ class Monitor
     }
 
     /**
-     * @param  Alert  $alert
+     * @param  StoredAlert  $alert
      */
     protected function remind(string $last, array $alert): bool
     {
@@ -298,7 +284,7 @@ class Monitor
     {
         /** @var array<string, string> $notified */
         $notified = (array) json_decode($row->notified, true);
-        /** @var Alert $alert */
+        /** @var StoredAlert $alert */
         $alert = json_decode($row->alert, true);
 
         foreach (array_keys($notified) as $channel) {
@@ -327,7 +313,7 @@ class Monitor
      * One channel at a time: a channel that throws must not keep the others from being told. Past the deadline, the
      * next run sends instead: the lock would expire first.
      *
-     * @param  Alert  $alert
+     * @param  StoredAlert  $alert
      * @param  'failing'|'reminder'|'resolved'  $state
      */
     protected function send(string $channel, mixed $route, array $alert, string $state): bool
@@ -348,7 +334,7 @@ class Monitor
     }
 
     /**
-     * @param  Alert  $alert
+     * @param  StoredAlert  $alert
      * @param  array<string, string>  $notified
      */
     protected function save(string $condition, string $key, string $status, array $alert, array $notified): void
@@ -364,232 +350,27 @@ class Monitor
         ], ['condition', 'key_hash'], ['status', 'alert', 'notified', 'evaluated_at']);
     }
 
+    /**
+     * As stored and sent: only the first line of each text, whatever the module did, so no trace reaches a channel.
+     *
+     * @return StoredAlert
+     */
+    protected function stored(Alert $alert): array
+    {
+        return [
+            'subject' => (string) Text::firstLine($alert->subject),
+            'resolved' => (string) Text::firstLine($alert->resolved),
+            'lines' => array_values(array_filter(array_map(Text::firstLine(...), $alert->lines), fn (?string $line) => $line !== null)),
+            'path' => $alert->path,
+            'prompt' => $alert->prompt,
+            'episode' => $alert->episode,
+            'active_at' => $alert->activeAt,
+        ];
+    }
+
     protected function table(): Builder
     {
         return $this->spyglass->connection()->table(self::TABLE);
-    }
-
-    /**
-     * New or reopened exception groups, failing until resolved.
-     *
-     * @param  list<string>  $fingerprints  failing so far
-     * @return array<string, Alert|false>
-     */
-    protected function exceptions(array $fingerprints): array
-    {
-        $results = array_fill_keys($fingerprints, false);
-
-        foreach (app(ExceptionQueries::class)->unresolved(Date::now()->subMinutes(self::WINDOW), $fingerprints, self::LIMIT) as $group) {
-            $fingerprint = (string) data_get($group, 'fingerprint');
-            $class = (string) data_get($group, 'class');
-            $file = data_get($group, 'file');
-            $resolvedAt = data_get($group, 'resolved_at');
-
-            $results[$fingerprint] = [
-                'subject' => ($resolvedAt === null ? 'New' : 'Reopened')." exception: {$class}",
-                'resolved' => "Exception resolved: {$class}",
-                'lines' => array_values(array_filter([
-                    $this->message(data_get($group, 'message')),
-                    $file === null ? null : 'Location: '.$file.':'.data_get($group, 'line'),
-                    'Occurrences: '.data_get($group, 'count'),
-                    'Last seen: '.$this->datetime(data_get($group, 'last_seen_at')),
-                ])),
-                'path' => 'exceptions/'.rawurlencode($fingerprint),
-                'prompt' => 'exceptions/'.rawurlencode($fingerprint).'?format=agent-markdown',
-                // The resolution it reopened: another one means it was resolved and reopened again.
-                'episode' => $resolvedAt === null ? null : (string) $resolvedAt,
-                'active_at' => (string) data_get($group, 'last_seen_at'),
-            ];
-        }
-
-        return $results;
-    }
-
-    /**
-     * Tasks whose last run failed or was interrupted, or with a missed run. A task no longer listed is ok; one whose
-     * last run is still running is unknown.
-     *
-     * @param  list<string>  $tasks  failing so far
-     * @return array<string, Alert|false>
-     */
-    protected function schedule(array $tasks): array
-    {
-        $results = array_fill_keys($tasks, false);
-
-        foreach (app(ScheduleQueries::class)->tasks() as $task) {
-            $status = $task['last_run']['status'] ?? null;
-
-            if (! $task['missed'] && $status === 'running') {
-                unset($results[$task['key']]);
-
-                continue;
-            }
-
-            if ($task['removed'] || ! ScheduleQueries::failing($task)) {
-                $results[$task['key']] = false;
-
-                continue;
-            }
-
-            $name = $this->taskName($task);
-            $status = $task['missed'] ? 'missed' : (string) $status;
-
-            $results[$task['key']] = [
-                'subject' => "Scheduled task {$status}: {$name}",
-                'resolved' => "Scheduled task recovered: {$name}",
-                'lines' => array_values(array_filter([
-                    $task['missed'] ? null : 'Started: '.$this->datetime($task['last_run']['started_at']),
-                    isset($task['last_run']['exit_code']) && ! $task['missed'] ? 'Exit code: '.$task['last_run']['exit_code'] : null,
-                ])),
-                'path' => 'schedule/'.rawurlencode($task['key']),
-                'prompt' => $task['missed'] ? null : 'schedule/'.rawurlencode($task['key']).'?format=agent-markdown',
-            ];
-        }
-
-        return $results;
-    }
-
-    /**
-     * Its description, else a name without the command line, whose arguments, or environment for a shell command, can
-     * hold secrets: an Artisan command's name alone, which stops at the first character a name cannot hold, such as a
-     * redirection.
-     *
-     * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
-     */
-    protected function taskName(array $task): string
-    {
-        return match (true) {
-            filled($task['description']) => (string) $task['description'],
-            $task['type'] === 'command' => preg_match('/^[\w:.-]+/u', trim((string) $task['label']), $name) === 1 ? $name[0] : 'artisan command',
-            $task['type'] === 'exec' => 'shell command',
-            default => (string) $task['label'],
-        };
-    }
-
-    /**
-     * Stuck queues, by `connection:queue`. A queue whose age is unavailable is unknown, never ok.
-     *
-     * @return array<string, Alert|false>
-     */
-    protected function queues(): array
-    {
-        $results = [];
-
-        foreach (app(QueueQueries::class)->heartbeats() as $queue) {
-            if ($queue['stuck'] === null) {
-                continue;
-            }
-
-            $name = "{$queue['connection']} / {$queue['queue']}";
-
-            $results["{$queue['connection']}:{$queue['queue']}"] = $queue['stuck'] ? [
-                'subject' => "Queue stuck: {$name}",
-                'resolved' => "Queue no longer stuck: {$name}",
-                'lines' => [
-                    'Oldest pending job: '.Text::interval((int) $queue['oldest_pending_seconds']).' (threshold '.Text::interval($queue['stuck_after_seconds']).')',
-                    'Pending jobs: '.$queue['pending'],
-                ],
-                'path' => 'queue?'.http_build_query(['queue' => $queue['queue']]),
-                'prompt' => null,
-            ] : false;
-        }
-
-        return $results;
-    }
-
-    /**
-     * Checks in error. A warning, such as a skipped check, is unknown.
-     *
-     * @return array<string, Alert|false>
-     */
-    protected function health(): array
-    {
-        $results = [];
-
-        foreach (app(HealthQueries::class)->checks() as $check) {
-            if ($check['status'] !== 'warning') {
-                $results[$check['key']] = $check['status'] === 'error' ? [
-                    'subject' => "Health check in error: {$check['label']}",
-                    'resolved' => "Health check recovered: {$check['label']}",
-                    'lines' => array_filter([$this->message($check['message'])]),
-                    'path' => 'health',
-                    'prompt' => null,
-                ] : false;
-            }
-        }
-
-        return $results;
-    }
-
-    /**
-     * Job classes with a failed job in the window.
-     *
-     * @param  list<string>  $jobs  failing so far
-     * @return array<string, Alert|false>
-     */
-    protected function failedJobs(array $jobs): array
-    {
-        $results = array_fill_keys($jobs, false);
-
-        foreach (app(QueueQueries::class)->failedJobClasses(Date::now()->subMinutes(self::WINDOW), $jobs, self::LIMIT) as $row) {
-            $job = (string) data_get($row, 'job');
-
-            $results[$job] = [
-                'subject' => "Failed jobs: {$job}",
-                'resolved' => 'No failed jobs for '.self::WINDOW." minutes: {$job}",
-                'lines' => [
-                    'Failed in the last '.self::WINDOW.' minutes: '.data_get($row, 'count'),
-                    'Last failed: '.$this->datetime(data_get($row, 'last_failed_at')),
-                ],
-                'path' => 'queue?'.http_build_query(['job' => $job]),
-                'prompt' => 'queue/failed-jobs/'.rawurlencode((string) data_get($row, 'uuid')).'?format=agent-markdown',
-            ];
-        }
-
-        return $results;
-    }
-
-    /**
-     * Log messages at `critical` or above in the window, by fingerprint.
-     *
-     * @param  list<string>  $fingerprints  failing so far
-     * @return array<string, Alert|false>
-     */
-    protected function logs(array $fingerprints): array
-    {
-        $results = array_fill_keys($fingerprints, false);
-
-        foreach (app(LogQueries::class)->messages(['critical', 'alert', 'emergency'], Date::now()->subMinutes(self::WINDOW), $fingerprints, self::LIMIT) as $row) {
-            $level = ucfirst((string) data_get($row, 'level'));
-            $message = $this->message(data_get($row, 'message'), 100);
-
-            $results[(string) data_get($row, 'fingerprint')] = [
-                'subject' => "{$level} log: {$message}",
-                'resolved' => "{$level} log quiet for ".self::WINDOW." minutes: {$message}",
-                // Entries are throttled to one a minute per message, scope and source.
-                'lines' => ['Entries in the last '.self::WINDOW.' minutes: at least '.data_get($row, 'count')],
-                'path' => 'logs/'.data_get($row, 'id'),
-                'prompt' => null,
-            ];
-        }
-
-        return $results;
-    }
-
-    /**
-     * The first line, clipped: a message can embed a stack trace.
-     */
-    protected function message(mixed $value, int $length = 200): ?string
-    {
-        // Valid UTF-8 first: the pattern fails on anything else.
-        $line = trim((preg_split('/\R/u', mb_scrub((string) $value, 'UTF-8'), 2) ?: [''])[0]);
-
-        return $line === '' ? null : (mb_strlen($line, 'UTF-8') > $length ? Text::clip($line, $length).'…' : $line);
-    }
-
-    protected function datetime(mixed $value): string
-    {
-        return Date::parse((string) $value, 'UTC')->format('Y-m-d H:i:s').' UTC';
     }
 
     protected function stamp(CarbonInterface $time): string

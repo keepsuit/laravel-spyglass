@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Agent\Reports;
+use Keepsuit\Spyglass\Alerts\Alert;
+use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ExceptionsController;
 use Keepsuit\Spyglass\Modules\Module;
@@ -363,5 +365,46 @@ class ExceptionsModule extends Module
         $reports = app(Reports::class);
 
         return $reports->summary('unresolved exceptions', $reports->exceptions($since, unresolved: true, limit: Reports::MAX_LIMIT), 'spyglass:exceptions --unresolved');
+    }
+
+    public function alerts(): array
+    {
+        return [new Condition('new', $this->newGroups(...))];
+    }
+
+    /**
+     * New or reopened exception groups, failing until resolved.
+     *
+     * @param  list<string>  $fingerprints  failing so far
+     * @return array<string, Alert|false>
+     */
+    protected function newGroups(array $fingerprints, CarbonInterface $since, int $limit): array
+    {
+        $results = array_fill_keys($fingerprints, false);
+
+        foreach (app(ExceptionQueries::class)->unresolved($since, $fingerprints, $limit) as $group) {
+            $fingerprint = (string) data_get($group, 'fingerprint');
+            $class = (string) data_get($group, 'class');
+            $file = data_get($group, 'file');
+            $resolvedAt = data_get($group, 'resolved_at');
+
+            $results[$fingerprint] = new Alert(
+                subject: ($resolvedAt === null ? 'New' : 'Reopened')." exception: {$class}",
+                resolved: "Exception resolved: {$class}",
+                lines: array_values(array_filter([
+                    Text::firstLine(data_get($group, 'message')),
+                    $file === null ? null : 'Location: '.$file.':'.data_get($group, 'line'),
+                    'Occurrences: '.data_get($group, 'count'),
+                    'Last seen: '.Text::datetime(data_get($group, 'last_seen_at')),
+                ])),
+                path: 'exceptions/'.rawurlencode($fingerprint),
+                prompt: 'exceptions/'.rawurlencode($fingerprint).'?format=agent-markdown',
+                // The resolution it reopened: another one means it was resolved and reopened again.
+                episode: $resolvedAt === null ? null : (string) $resolvedAt,
+                activeAt: (string) data_get($group, 'last_seen_at'),
+            );
+        }
+
+        return $results;
     }
 }

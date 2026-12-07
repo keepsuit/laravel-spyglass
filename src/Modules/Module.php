@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Modules;
 
 use Carbon\CarbonInterface;
+use Keepsuit\Spyglass\Alerts\Condition;
 
 /**
  * One area of the dashboard with its own entries, configuration and retention. Extend it to add a custom module.
@@ -59,6 +60,17 @@ abstract class Module
     public function status(CarbonInterface $since): ?array
     {
         return null;
+    }
+
+    /**
+     * Alert conditions evaluated by `spyglass:monitor` while the module is enabled, each turned on or off by the
+     * `alerts.{name}` option of the module.
+     *
+     * @return list<Condition>
+     */
+    public function alerts(): array
+    {
+        return [];
     }
 
     /**

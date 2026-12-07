@@ -183,7 +183,7 @@ _Avoid_: Test, monitor, probe
 ### Alerts
 
 **Alert condition**:
-One thing `spyglass:monitor` checks on every run, such as a **Stuck** queue or a **Health check** in error, per key: a **Fingerprint**, a **Task**, a queue, a check, a job class. Each key is failing, ok or unknown; unknown keeps its last state.
+One thing `spyglass:monitor` checks on every run, declared by a **Module** and named `{module}.{condition}`, such as a **Stuck** queue (`queue.stuck`) or a **Health check** in error (`health.error`), per key: a **Fingerprint**, a **Task**, a queue, a check, a job class. Each key is failing, ok or unknown; unknown keeps its last state.
 _Avoid_: Rule, trigger, monitor
 
 **Alert**:

@@ -10,7 +10,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\AlertNotification;
+use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Alerts\Monitor;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
@@ -19,6 +21,7 @@ use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
+use Keepsuit\Spyglass\Tests\Fixtures\AlertingModule;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
 use Keepsuit\Spyglass\Tests\Fixtures\WithAllModules;
 
@@ -28,7 +31,7 @@ beforeEach(function () {
     $this->enableModule($this->app, QueueModule::class);
     $this->enableModule($this->app, HealthModule::class);
     // Health checks are tested on their own: here only the ones a test breaks.
-    config()->set('spyglass.alerts.conditions.health', false);
+    config()->set(moduleKey('health').'.alerts.error', false);
     Date::setTestNow('2026-03-01 12:00:00');
     Notification::fake();
     config()->set('app.name', 'Shop');
@@ -392,7 +395,7 @@ describe('queues', function () {
 
             protected function rows(string $condition): Collection
             {
-                throw_if($this->failing['rows'] && $condition === 'queues', new RuntimeException('State down'));
+                throw_if($this->failing['rows'] && $condition === 'queue.stuck', new RuntimeException('State down'));
 
                 return parent::rows($condition);
             }
@@ -439,7 +442,7 @@ describe('queues', function () {
 });
 
 it('alerts for a health check in error and when it recovers', function () {
-    config()->set('spyglass.alerts.conditions.health', true);
+    config()->set(moduleKey('health').'.alerts.error', true);
     config()->set(moduleKey('health').'.connections', []);
     config()->set(moduleKey('health').'.cache_stores', []);
     config()->set('app.debug', true);
@@ -480,17 +483,17 @@ it('sends only the first line of a message, never a stack trace in it', function
 });
 
 describe('failed jobs', function () {
-    beforeEach(fn () => config()->set('spyglass.alerts.conditions.failed_jobs', true));
+    beforeEach(fn () => config()->set(moduleKey('queue').'.alerts.failed_jobs', true));
 
     it('alerts per job class with failed jobs in the last hour, once enabled', function () {
-        config()->set('spyglass.alerts.conditions.failed_jobs', false);
+        config()->set(moduleKey('queue').'.alerts.failed_jobs', false);
         alertFailedJob('1', 'App\Jobs\SendInvoice');
 
         monitor();
 
         expect(sentAlerts())->toBe([]);
 
-        config()->set('spyglass.alerts.conditions.failed_jobs', true);
+        config()->set(moduleKey('queue').'.alerts.failed_jobs', true);
         monitor();
         alertFailedJob('2', 'App\Jobs\SendInvoice');
         alertFailedJob('3', 'App\Jobs\SyncStock');
@@ -528,8 +531,22 @@ describe('failed jobs', function () {
     });
 });
 
+it('sends only the conditions on by default when a module has no alerts option', function () {
+    foreach (['exceptions', 'queue', 'logs'] as $module) {
+        config()->set(moduleKey($module), array_diff_key(config(moduleKey($module)), ['alerts' => true]));
+    }
+
+    newExceptionGroup(str_repeat('a', 40));
+    alertFailedJob('1', 'App\Jobs\SendInvoice');
+    DB::table('spyglass_entries')->insert(['kind' => 'log', 'signature' => sha1('x'), 'level' => 'critical', 'message' => 'Payment gateway down', 'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v')]);
+
+    monitor();
+
+    expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException']);
+});
+
 it('alerts for log messages at critical and above, once enabled', function () {
-    config()->set('spyglass.alerts.conditions.logs', true);
+    config()->set(moduleKey('logs').'.alerts.critical', true);
     $log = fn (string $level, string $message) => DB::table('spyglass_entries')->insert([
         'kind' => 'log', 'signature' => sha1($level.$message), 'level' => $level, 'message' => $message, 'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v'),
     ]);
@@ -897,7 +914,7 @@ describe('state', function () {
     });
 
     it('keeps evaluating the conditions when the expired keys cannot be pruned', function () {
-        DB::table('spyglass_alerts')->insert(['condition' => 'logs', 'key_hash' => sha1('x'), 'key' => 'x', 'status' => 'failing', 'alert' => '{}', 'notified' => '{}', 'evaluated_at' => '2026-02-01 00:00:00.000']);
+        DB::table('spyglass_alerts')->insert(['condition' => 'logs.critical', 'key_hash' => sha1('x'), 'key' => 'x', 'status' => 'failing', 'alert' => '{}', 'notified' => '{}', 'evaluated_at' => '2026-02-01 00:00:00.000']);
         DB::unprepared("CREATE TRIGGER no_delete BEFORE DELETE ON spyglass_alerts BEGIN SELECT RAISE(ABORT, 'Lock timeout'); END");
         newExceptionGroup(str_repeat('a', 40));
 
@@ -912,7 +929,7 @@ describe('state', function () {
         newExceptionGroup(str_repeat('a', 40));
         monitor();
 
-        config()->set('spyglass.alerts.conditions.exceptions', false);
+        config()->set(moduleKey('exceptions').'.alerts.new', false);
         monitor();
 
         expect(DB::table('spyglass_alerts')->count())->toBe(0)
@@ -950,7 +967,7 @@ it('evaluates nothing without a channel route, and still records the heartbeat',
 });
 
 it('skips a condition turned off', function () {
-    config()->set('spyglass.alerts.conditions.exceptions', false);
+    config()->set(moduleKey('exceptions').'.alerts.new', false);
     newExceptionGroup(str_repeat('a', 40));
 
     monitor();
@@ -1022,4 +1039,109 @@ describe('content', function () {
             return str_contains($sent, 'Boom') && ! str_contains($sent, 'Secret') && ! str_contains($sent, 'secret');
         });
     });
+});
+
+describe('custom modules', function () {
+    beforeEach(function () {
+        AlertingModule::$results = [];
+        AlertingModule::$confirm = false;
+        AlertingModule::$declared = true;
+        AlertingModule::$failure = null;
+        config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]);
+    });
+
+    it('alerts for a condition a custom module declares, and when it recovers', function () {
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api', ['Release: 42'], 'deploys/api')];
+        monitor();
+        AlertingModule::$results = ['api' => false];
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Deploy failed: api', '[Shop] Deploy recovered: api'])
+            ->and(sentNotifications()[0]->lines())->toBe(['Release: 42'])
+            ->and(sentNotifications()[0]->url())->toBe('http://localhost/spyglass/deploys/api');
+    });
+
+    it('skips a condition its module turns off, and forgets its alerts silently', function () {
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        monitor();
+
+        config()->set('spyglass.modules.'.AlertingModule::class.'.alerts.down', false);
+        monitor();
+        config()->set('spyglass.modules.'.AlertingModule::class.'.alerts.down', true);
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Deploy failed: api', '[Shop] Deploy failed: api']);
+    });
+
+    it('forgets silently the alerts of a condition no longer declared or of a disabled module', function (Closure $remove) {
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        monitor();
+
+        $remove();
+        monitor();
+
+        expect(DB::table('spyglass_alerts')->count())->toBe(0)
+            ->and(sentAlerts())->toBe(['[Shop] Deploy failed: api']);
+    })->with([
+        'no longer declared' => [fn () => AlertingModule::$declared = false],
+        'module disabled' => [fn () => config()->set('spyglass.modules.'.AlertingModule::class.'.enabled', false)],
+    ]);
+
+    it('sends only the first line of each text of a custom alert, clipped', function () {
+        AlertingModule::$results = ['api' => new Alert(
+            "Deploy failed: api\n#0 /app/Secret.php(12): run()",
+            "Deploy recovered: api\n#0 /app/Secret.php",
+            ["Release 42\nStack trace:\n#0 /app/Secret.php", "\n#0 /app/Secret.php", str_repeat('x', 300)],
+        )];
+        monitor();
+        AlertingModule::$results = ['api' => false];
+        monitor();
+
+        [$failing, $resolved] = sentNotifications();
+
+        expect($failing->subject())->toBe('[Shop] Deploy failed: api')
+            ->and($failing->lines())->toBe(['Release 42', str_repeat('x', 200).'…'])
+            ->and($resolved->subject())->toBe('[Shop] Deploy recovered: api')
+            ->and(json_encode([$failing->toArray(new AnonymousNotifiable), $resolved->toArray(new AnonymousNotifiable)]))->not->toContain('Secret');
+    });
+
+    it('alerts for a custom condition to confirm only when it fails on two runs in a row', function () {
+        AlertingModule::$confirm = true;
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        monitor();
+
+        expect(sentAlerts())->toBe([]);
+
+        $this->travel(1)->minutes();
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Deploy failed: api']);
+    });
+
+    it('keeps evaluating the other modules, and keeps the alerts of a module whose conditions cannot be read', function () {
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        monitor();
+
+        AlertingModule::$failure = new RuntimeException('Broken module');
+        newExceptionGroup(str_repeat('a', 40));
+        monitor();
+        AlertingModule::$failure = null;
+        AlertingModule::$results = ['api' => false];
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Deploy failed: api', '[Shop] New exception: RuntimeException', '[Shop] Deploy recovered: api'])
+            ->and($this->spyglassErrors)->toHaveCount(1);
+        $this->spyglassErrors = [];
+    });
+
+    it('links a custom alert without a page to the dashboard', function () {
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        monitor();
+
+        expect(sentNotifications()[0]->url())->toBe('http://localhost/spyglass');
+    });
+
+    it('rejects a condition name that cannot be a config key', function (string $name) {
+        expect(fn () => new Condition($name, fn () => []))->toThrow(InvalidArgumentException::class);
+    })->with(['dot' => 'deploy.failed', 'uppercase' => 'Down', 'too long' => str_repeat('a', 33)]);
 });

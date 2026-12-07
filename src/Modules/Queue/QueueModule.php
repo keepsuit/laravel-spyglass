@@ -24,6 +24,9 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Agent\Reports;
+use Keepsuit\Spyglass\Alerts\Alert;
+use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Alerts\Monitor;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\QueueController;
 use Keepsuit\Spyglass\Modules\Module;
@@ -496,5 +499,72 @@ class QueueModule extends Module
             'count' => $status['count'] + $stuck,
             'queues' => $queues,
         ];
+    }
+
+    public function alerts(): array
+    {
+        return [
+            // On redis a delayed job reaching the head reads stuck for a moment: stuck on two runs in a row.
+            new Condition('stuck', $this->stuckQueues(...), confirm: true),
+            new Condition('failed_jobs', $this->failedJobs(...), enabledByDefault: false),
+        ];
+    }
+
+    /**
+     * Stuck queues, by `connection:queue`. A queue whose age is unavailable is unknown, never ok.
+     *
+     * @return array<string, Alert|false>
+     */
+    protected function stuckQueues(): array
+    {
+        $results = [];
+
+        foreach (app(QueueQueries::class)->heartbeats() as $queue) {
+            if ($queue['stuck'] === null) {
+                continue;
+            }
+
+            $name = "{$queue['connection']} / {$queue['queue']}";
+
+            $results["{$queue['connection']}:{$queue['queue']}"] = $queue['stuck'] ? new Alert(
+                subject: "Queue stuck: {$name}",
+                resolved: "Queue no longer stuck: {$name}",
+                lines: [
+                    'Oldest pending job: '.Text::interval((int) $queue['oldest_pending_seconds']).' (threshold '.Text::interval($queue['stuck_after_seconds']).')',
+                    'Pending jobs: '.$queue['pending'],
+                ],
+                path: 'queue?'.http_build_query(['queue' => $queue['queue']]),
+            ) : false;
+        }
+
+        return $results;
+    }
+
+    /**
+     * Job classes with a failed job since `$since`.
+     *
+     * @param  list<string>  $jobs  failing so far
+     * @return array<string, Alert|false>
+     */
+    protected function failedJobs(array $jobs, CarbonInterface $since, int $limit): array
+    {
+        $results = array_fill_keys($jobs, false);
+
+        foreach (app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit) as $row) {
+            $job = (string) data_get($row, 'job');
+
+            $results[$job] = new Alert(
+                subject: "Failed jobs: {$job}",
+                resolved: 'No failed jobs for '.Monitor::WINDOW." minutes: {$job}",
+                lines: [
+                    'Failed in the last '.Monitor::WINDOW.' minutes: '.data_get($row, 'count'),
+                    'Last failed: '.Text::datetime(data_get($row, 'last_failed_at')),
+                ],
+                path: 'queue?'.http_build_query(['job' => $job]),
+                prompt: 'queue/failed-jobs/'.rawurlencode((string) data_get($row, 'uuid')).'?format=agent-markdown',
+            );
+        }
+
+        return $results;
     }
 }

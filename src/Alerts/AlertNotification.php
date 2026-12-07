@@ -14,12 +14,12 @@ use Illuminate\Support\Facades\Route;
  * Sent right away, never queued: an alert for a stuck queue must not wait in it. Never a trace or a context:
  * alerts end up in mailboxes and chats.
  *
- * @phpstan-import-type Alert from Monitor
+ * @phpstan-import-type StoredAlert from Monitor
  */
 class AlertNotification extends Notification
 {
     /**
-     * @param  Alert  $alert
+     * @param  StoredAlert  $alert
      * @param  'failing'|'reminder'|'resolved'  $state
      */
     public function __construct(public readonly array $alert, public readonly string $state) {}
@@ -52,11 +52,17 @@ class AlertNotification extends Notification
     }
 
     /**
-     * The dashboard page. Null when the dashboard routes are not registered.
+     * The dashboard page, the dashboard itself without one. Null when the dashboard routes are not registered.
      */
     public function url(): ?string
     {
-        return Route::has('spyglass.index') ? rtrim(route('spyglass.index'), '/').'/'.$this->alert['path'] : null;
+        if (! Route::has('spyglass.index')) {
+            return null;
+        }
+
+        $url = rtrim(route('spyglass.index'), '/');
+
+        return $this->alert['path'] === null ? $url : $url.'/'.$this->alert['path'];
     }
 
     /**

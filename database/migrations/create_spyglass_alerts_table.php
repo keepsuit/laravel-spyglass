@@ -18,7 +18,8 @@ return new class extends Migration
         // would send every alert again.
         Schema::create('spyglass_alerts', function (Blueprint $table) {
             $table->id();
-            $table->string('condition', 32);
+            // `{module}.{condition}`.
+            $table->string('condition', 64);
             // The key, as a job class or a `connection:queue` can be longer than an index allows.
             $table->char('key_hash', 40);
             $table->text('key');
