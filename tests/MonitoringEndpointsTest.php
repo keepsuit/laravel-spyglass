@@ -389,8 +389,8 @@ describe('module metrics', function () {
         $this->spyglassErrors = [];
     });
 
-    it('rejects a name or a label name Prometheus would refuse, and the spyglass_ prefix', function (string $name, array $labels) {
-        expect(fn () => new Family($name, 'Help.', [[$labels, 1]]))->toThrow(InvalidArgumentException::class);
+    it('rejects a name, a label name or a value Prometheus would refuse, and the spyglass_ prefix', function (string $name, array $labels, mixed $value = 1) {
+        expect(fn () => new Family($name, 'Help.', [[$labels, $value]]))->toThrow(InvalidArgumentException::class);
     })->with([
         'prefixed' => ['spyglass_metered_up', []],
         'dash' => ['metered-up', []],
@@ -399,6 +399,8 @@ describe('module metrics', function () {
         'empty' => ['', []],
         'label with a dash' => ['metered_up', ['the-stage' => 'x']],
         'reserved label' => ['metered_up', ['__name__' => 'x']],
+        'null value' => ['metered_up', [], null],
+        'numeric string value' => ['metered_up', [], '1'],
     ]);
 
     it('leaves out a module declaring an invalid name', function () {

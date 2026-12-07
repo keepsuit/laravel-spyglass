@@ -26,7 +26,13 @@ final readonly class Family
             throw new InvalidArgumentException("Spyglass metric [{$name}] must be letters, digits and `_`, not starting with a digit, without the `spyglass_` prefix.");
         }
 
-        foreach ($samples as [$labels]) {
+        foreach ($samples as [$labels, $value]) {
+            // A module is untyped at runtime: a null from `max()` on an empty table would render an empty value.
+            // @phpstan-ignore booleanAnd.alwaysFalse, function.alreadyNarrowedType
+            if (! is_int($value) && ! is_float($value)) {
+                throw new InvalidArgumentException("Spyglass metric [{$name}] has a value that is not an int or a float.");
+            }
+
             foreach (array_keys($labels) as $label) {
                 if (preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*\z/', (string) $label) !== 1 || str_starts_with((string) $label, '__')) {
                     throw new InvalidArgumentException("Spyglass metric [{$name}] cannot have a label named [{$label}]: use letters, digits and `_`, not starting with a digit or `__`.");

@@ -486,7 +486,7 @@ public function metrics(): array
 ```
 
 - **`new Family(string $name, string $help, array $samples = [])`.** It is exposed as `spyglass_{name}`, with `# HELP` and `# TYPE … gauge`. The name has ASCII letters, digits and `_`, does not start with a digit, and leaves out the `spyglass_` prefix, which Spyglass adds. Start it with the module name, such as `deploys_failed`, so it does not collide with another module's: this is not enforced. An invalid name throws.
-- **`$samples`.** A list of `[labels, value]`: the labels as `array<string, string>` (`[]` for none), named like a metric but not starting with `__`, and an `int` or `float` value (`NAN`, `INF` and `-INF` included). Label values are escaped and replaced with valid UTF-8. A family without samples is exposed with its `# HELP` and `# TYPE` lines only.
+- **`$samples`.** A list of `[labels, value]`: the labels as `array<string, string>` (`[]` for none), named like a metric but not starting with `__`, and an `int` or `float` value (`NAN`, `INF` and `-INF` included), anything else throws: cast a `null` from an empty table. Label values are escaped and replaced with valid UTF-8. A family without samples is exposed with its `# HELP` and `# TYPE` lines only.
 - **Failures.** When `metrics()` throws, an invalid name included, it is reported and the module's metrics are left out, while the other modules are still served. A name already exposed, by the scheduler heartbeat or by a module earlier in `spyglass.modules`, is reported and left out.
 
 ### Testing a module
