@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Spyglass as SpyglassManager;
+use Keepsuit\Spyglass\Storage\Buffer;
 
 function entries(): array
 {
@@ -334,6 +336,17 @@ it('keeps an open application transaction usable when storage fails', function (
     });
 
     expect(array_column(entries(), 'name'))->toBe(['before', 'after'])
+        ->and($this->spyglassErrors)->toHaveCount(1);
+    $this->spyglassErrors = [];
+});
+
+it('reports a failed flush without resolving Spyglass, which may be gone at shutdown', function () {
+    $buffer = new Buffer('missing');
+    $buffer->insert('spyglass_test_entries', ['name' => 'a']);
+    app()->offsetUnset(SpyglassManager::class);
+    Spyglass::clearResolvedInstance(SpyglassManager::class);
+
+    expect(fn () => $buffer->flush())->not->toThrow(Throwable::class)
         ->and($this->spyglassErrors)->toHaveCount(1);
     $this->spyglassErrors = [];
 });

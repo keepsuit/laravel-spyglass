@@ -9,7 +9,7 @@ use Illuminate\Database\DetectsConcurrencyErrors;
 use Illuminate\Database\DetectsLostConnections;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Facades\DB;
-use Keepsuit\Spyglass\Facades\Spyglass;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
@@ -34,6 +34,8 @@ class Buffer
 
     /** Set when the storage stops answering, so the rest of the flush does not wait on it statement by statement. */
     protected bool $unavailable = false;
+
+    protected ?int $reportedAt = null;
 
     public function __construct(
         protected string $connection,
@@ -144,7 +146,7 @@ class Buffer
                 // Connect once, so an unreachable server costs one timeout per flush instead of one per table.
                 $db->getPdo();
             } catch (Throwable $e) {
-                Spyglass::report('Spyglass failed to store entries', $e);
+                $this->report('Spyglass failed to store entries', $e);
 
                 return;
             }
@@ -182,6 +184,28 @@ class Buffer
     public function isIgnoring(): bool
     {
         return $this->ignoring;
+    }
+
+    /**
+     * Log an internal failure at most once a minute per process, so a storage outage does not flood the log.
+     * The timestamp stays in memory because the cache may be down too.
+     */
+    public function report(string $message, Throwable $e): void
+    {
+        $now = now()->getTimestamp();
+
+        if ($this->reportedAt !== null && $now - $this->reportedAt < 60) {
+            return;
+        }
+
+        $this->reportedAt = $now;
+
+        $this->ignore(function () use ($message, $e) {
+            try {
+                Log::error($message.': '.$e->getMessage(), ['exception' => $e]);
+            } catch (Throwable) {
+            }
+        });
     }
 
     /**
@@ -291,7 +315,7 @@ class Buffer
             return true;
         } catch (Throwable $e) {
             $this->unavailable = $this->causedByLostConnection($e) || $this->causedByConcurrencyError($e);
-            Spyglass::report("Spyglass failed to store entries in [{$table}]", $e);
+            $this->report("Spyglass failed to store entries in [{$table}]", $e);
 
             return false;
         }

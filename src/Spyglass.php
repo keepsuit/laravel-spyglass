@@ -11,7 +11,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Modules\Modules;
@@ -29,8 +28,6 @@ class Spyglass
     public const string BOOTED = 'spyglass.booted';
 
     protected Buffer $buffer;
-
-    protected ?int $reportedAt = null;
 
     /** @var (Closure(Request): bool)|null */
     protected ?Closure $authUsing = null;
@@ -337,19 +334,6 @@ class Spyglass
      */
     public function report(string $message, Throwable $e): void
     {
-        $now = now()->getTimestamp();
-
-        if ($this->reportedAt !== null && $now - $this->reportedAt < 60) {
-            return;
-        }
-
-        $this->reportedAt = $now;
-
-        $this->ignore(function () use ($message, $e) {
-            try {
-                Log::error($message.': '.$e->getMessage(), ['exception' => $e]);
-            } catch (Throwable) {
-            }
-        });
+        $this->buffer->report($message, $e);
     }
 }
