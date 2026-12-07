@@ -259,13 +259,13 @@ The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any hos
 
 - `scheduler` is `late` when the [scheduler heartbeat](#heartbeats) is older than `health.scheduler_late_after` seconds (default 300), `unknown` when `spyglass:monitor` never ran, and `unavailable` when it cannot be read. Unknown fails: a scheduler that never started is not fine.
 - Each health check in `error` fails, with the health module enabled. A warning, such as a check skipped for the time budget, does not. The keys name the application's connections, stores and queues, such as `database:mysql` or `queue:redis:emails`, as the configuration does.
-- Stuck queues do not fail it: on redis a delayed job reaching the head of the queue reads stuck for a moment, and the endpoint has no state to confirm it over two reads as the alerts do. Watch the queue age with the metrics or the `queue.stuck` alert.
+- Stuck queues do not fail it: on redis a delayed job reaching the head of the queue reads stuck for a moment, and the endpoint has no state to confirm it over two reads as the alerts do. Watch the queue age with the metrics endpoint or the `queue.stuck` alert.
 
 The query form suits uptime monitors that cannot set headers, but the token then ends up in access logs, proxies' included: prefer the header where you can, and keep this token apart from the metrics one.
 
-**Metrics** are in the Prometheus text format (`text/plain; version=0.0.4`), every one a gauge read live when scraped, queue sizes from their 5 second cache:
+**Metrics** are in the Prometheus text format (`text/plain; version=0.0.4`), every metric family a gauge read live when scraped, queue sizes from their 5 second cache:
 
-| Metric | Labels | Value |
+| Metric family | Labels | Value |
 |---|---|---|
 | `spyglass_scheduler_heartbeat_age_seconds` | | Seconds since the last run of `spyglass:monitor`. Absent when it never ran |
 | `spyglass_queue_oldest_pending_job_age_seconds` | `connection`, `queue` | Age of the oldest pending job, 0 without one. Absent when the driver cannot report it |
@@ -276,7 +276,7 @@ The query form suits uptime monitors that cannot set headers, but the token then
 | `spyglass_schedule_failing_tasks` | | Tasks whose last run failed or was interrupted, or with a missed run |
 | `spyglass_health_check_status` | `check`, `status` | 1 for the current status (`ok`, `info`, `warning` or `error`) of each health check, 0 for the others |
 
-The queues are those of the [heartbeats](#heartbeats): every queue seen within the aggregates retention, each costing two calls to its queue backend (the pending size and the oldest pending job) and three series per scrape. Each metric but the scheduler heartbeat comes from its module, and a [custom module](#metrics) can add its own. The metrics of a disabled module are left out, and so are those of a module that cannot be read, such as one stored in an unreachable database: a module's metrics are read together, so one failing read leaves out all of them, such as the four queue metrics. The failures are logged together, and the other modules are still served. Every pod reads the same application-wide values, apart from the health checks, run by the pod scraped, which can take up to 8 seconds. On each host, both endpoints share one run of the health checks for 5 seconds through the cache: never across hosts, as each pod checks its own connections. Results are shared per hostname, so replicas must have distinct hostnames (Kubernetes pods and Docker replicas do); without a hostname the checks run on every request. They run live while the cache is down.
+The queues are those of the [heartbeats](#heartbeats): every queue seen within the aggregates retention, each costing two calls to its queue backend (the pending size and the oldest pending job) and three series per scrape. Each metric family but the scheduler heartbeat comes from its module, and a [custom module](#metric-families) can add its own. The metric families of a disabled module are left out, and so are those that cannot be read, such as those stored in an unreachable database: the failed jobs and the queue ages are read apart, so one is still served when the other fails. The failures are logged together, and the other modules are still served. Every pod reads the same application-wide values, apart from the health checks, run by the pod scraped, which can take up to 8 seconds. On each host, both endpoints share one run of the health checks for 5 seconds through the cache: never across hosts, as each pod checks its own connections. Results are shared per hostname, so replicas must have distinct hostnames (Kubernetes pods and Docker replicas do); without a hostname the checks run on every request. They run live while the cache is down.
 
 With `metrics.internal_only` (`SPYGLASS_METRICS_INTERNAL_ONLY`, on by default), a request carrying `X-Forwarded-For`, `Forwarded` or `X-Real-IP` gets a 403, whatever the trusted proxies: internet traffic always comes through the ingress, which sets them, while an in-cluster scrape reaches the service directly. Turn it off when the scraper itself goes through a proxy.
 
@@ -308,7 +308,7 @@ spec:
 
 The token comes from the Secret at runtime: with `route:cache` run while building the image, the route is cached without it and stays unregistered. Cache the routes when the container starts instead, with the environment in place.
 
-A `PrometheusRule` then alerts on the scheduler heartbeat and the queue age, against each queue's own threshold. `absent()` covers a scheduler that never ran and missing queue metrics, and `max` the same value read from several pods. A queue whose age cannot be read, such as a backend that stops answering, has no age sample to compare, so the rule also fires when `spyglass_queue_oldest_pending_job_age_available` is 0. That includes the drivers that never report an age, such as `sqs` or `sync`: leave their connections out by `connection`, as below with a connection named `sqs`:
+A `PrometheusRule` then alerts on the scheduler heartbeat and the queue age, against each queue's own threshold. `absent()` covers a scheduler that never ran and missing queue metric families, and `max` the same value read from several pods. A queue whose age cannot be read, such as a backend that stops answering, has no age sample to compare, so the rule also fires when `spyglass_queue_oldest_pending_job_age_available` is 0. That includes the drivers that never report an age, such as `sqs` or `sync`: leave their connections out by `connection`, as below with a connection named `sqs`:
 
 ```yaml
 apiVersion: monitoring.coreos.com/v1
@@ -385,7 +385,7 @@ The module's static `name()` is its key in URLs and in the API, its menu label (
 | `overview(): array` | `metrics`, a list of one or two `Widget::metric()` with a link to the module's page, joins the overview's metric row. `group`, a `Widget::group()` with a chart or a short table, `width: 'half'` and `more: '{name}'`, joins its cards. Both are optional |
 | `status(CarbonInterface $since): ?array` | Its section of `spyglass:status`, for what needs attention since `$since`: `summary` (a line such as `3 failed deploys`), `count`, `has_more`, `items` (at most 5 flat arrays), and optionally `next`, the console command that lists the rest. In the Markdown output keys ending in `_at` and prose keys such as `summary` and `status` print as text, other strings as code: give datetimes as ISO 8601 UTC strings (`toIso8601ZuluString()`). `null` leaves it out |
 | `alerts(): array` | Its alert conditions, a list of `Condition` (see [Alert conditions](#alert-conditions)) |
-| `metrics(): array` | Its gauges on the metrics endpoint, a list of `Family` (see [Metrics](#metrics)) |
+| `metrics(): array` | Its metric families on the metrics endpoint, a list of `Family` (see [Metric families](#metric-families)) |
 | `prunable(): array` | Tables pruned by `spyglass:prune`: `[table => ['column' => ..., 'retention' => key, 'kind' => ...]]` deletes the rows whose datetime column (in UTC) is older than `retention.{key}` days, only those of `kind` when it is set |
 | `prune(): array` | Cleanup that a retention cannot express, run by `spyglass:prune`. Returns the outcome by table: a count of deleted rows, or a text |
 | `static config(string $key, mixed $default = null)` | Reads an option from the module's entry in `spyglass.modules` |
@@ -469,9 +469,9 @@ protected function failedDeploys(array $failing, CarbonInterface $since, int $li
 - **Content.** Spyglass keeps only the first line of `$subject`, `$resolved` and each of the first 10 non-blank `$lines`, clipped to 200 characters, with invalid UTF-8 replaced, so a message with a stack trace never reaches a channel. A blank subject or recovery becomes `{module}.{name}: {key}`. A context, a secret or personal data is still up to the module to leave out.
 - **Turned off.** The alerts of a condition turned off or no longer declared, or of a disabled module, are forgotten without a recovery. When `alerts()` throws, it is reported, the other modules are still evaluated, and the module's alerts are kept as unknown on that run.
 
-### Metrics
+### Metric families
 
-`metrics()` returns the module's gauges, read on every scrape of the [metrics endpoint](#monitoring-endpoints) while the module is enabled: keep them cheap, such as one count query, with no call to an external service.
+`metrics()` returns the module's metric families, gauges read on every scrape of the [metrics endpoint](#monitoring-endpoints) while the module is enabled: keep them cheap, such as one count query, with no call to an external service. A fatal error, such as a timeout or running out of memory, cannot be caught and fails the whole scrape.
 
 ```php
 use Keepsuit\Spyglass\Metrics\Family;
@@ -485,9 +485,9 @@ public function metrics(): array
 }
 ```
 
-- **`new Family(string $name, string $help, array $samples = [])`.** It is exposed as `spyglass_{name}`, with `# HELP` and `# TYPE … gauge`. The name has ASCII letters, digits and `_`, does not start with a digit, and leaves out the `spyglass_` prefix, which Spyglass adds. Start it with the module name, such as `deploys_failed`, so it does not collide with another module's: this is not enforced. An invalid name throws.
-- **`$samples`.** A list of `[labels, value]`: the labels as `array<string, string>` (`[]` for none), named like a metric but not starting with `__`, and an `int` or `float` value (`NAN`, `INF` and `-INF` included), anything else throws: cast a `null` from an empty table. Label values are escaped and replaced with valid UTF-8. A family without samples is exposed with its `# HELP` and `# TYPE` lines only.
-- **Failures.** When `metrics()` throws, an invalid name included, it is reported and the module's metrics are left out, while the other modules are still served. A name already exposed, by the scheduler heartbeat or by a module earlier in `spyglass.modules`, is reported and left out.
+- **`new Family(string $name, string $help, array $samples = [])`.** It is exposed as `spyglass_{name}`, with `# HELP` and `# TYPE … gauge`. The name has ASCII letters, digits and `_`, does not start with a digit, and leaves out the `spyglass_` prefix, which Spyglass adds. Start it with a name of your own, ideally the module name, such as `deploys_failed`, so it does not collide with another module's: this is not enforced. An invalid name throws.
+- **`$samples`.** A list of `[labels, value]`: the labels as `array<string, string>` (`[]` for none), named like a metric family but not starting with `__`, and an `int` or `float` value (`NAN`, `INF` and `-INF` included). Anything else throws: cast a `null` from an empty table. Label values are escaped and replaced with valid UTF-8. Take them from a small bounded set, such as apps or queues, never ids, URLs or user input: each value is a series Prometheus keeps. Two samples of a family cannot have the same labels. A family without samples is exposed with its `# HELP` and `# TYPE` lines only.
+- **Failures.** When `metrics()` throws, an invalid `Family` included, it is reported and the module's metric families are left out, while the other modules are still served. Something that is not a `Family`, or a name already exposed, by the scheduler heartbeat or by a module earlier in `spyglass.modules`, is reported and left out.
 
 ### Testing a module
 

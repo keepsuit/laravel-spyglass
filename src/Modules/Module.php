@@ -75,8 +75,10 @@ abstract class Module
     }
 
     /**
-     * Gauges of the metrics endpoint while the module is enabled, read on every scrape: keep them cheap. Each is
-     * exposed as `spyglass_{name}`; prefix the names with the module name. A name already exposed is left out.
+     * Metric families of the metrics endpoint while the module is enabled, read on every scrape: keep them cheap, as a
+     * fatal error such as a timeout cannot be caught. Each is exposed as `spyglass_{name}`: start the names with a name of
+     * your own, ideally the module name. A name already exposed is left out. Label values come from a small bounded set,
+     * never ids, URLs or user input, and two samples of a family cannot have the same labels.
      *
      * @return list<Family>
      */
