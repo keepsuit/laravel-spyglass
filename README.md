@@ -181,7 +181,7 @@ Schedule::command('spyglass:prune')->dailyAt('03:00');
 
 A stopped scheduler or a stuck queue produces no event, so Spyglass reads them as heartbeats.
 
-- **Scheduler heartbeat.** `spyglass:monitor` is scheduled every minute, in the background and also in maintenance mode, and stores the time of its last run in `spyglass_groups` (kind `heartbeat`): a cache flush does not reset it. A stopped scheduler also stops `spyglass:monitor`, so this heartbeat is meant to be checked from outside the application. With `schedule_monitor` set to `false`, schedule `spyglass:monitor` yourself, every minute, or the heartbeat stays unknown.
+- **Scheduler heartbeat.** `spyglass:monitor` is scheduled every minute, in the background and also in maintenance mode, and stores the time of its last run in `spyglass_groups` (kind `heartbeat`): a cache flush does not reset it. A stopped scheduler also stops `spyglass:monitor`, so this heartbeat is meant to be checked from outside the application, with the [monitoring endpoints](#monitoring-endpoints). With `schedule_monitor` set to `false`, schedule `spyglass:monitor` yourself, every minute, or the heartbeat stays unknown.
 - **Queue heartbeats.** The age of the oldest pending job of each queue, read live from the queue backend with `creationTimeOfOldestPendingJob()`. A queue is stuck when it is older than its threshold in the queue module's `stuck_after` option, in seconds, keyed by `connection:queue`, with `*` for the others (default 600, 10 minutes). Behind a `failover` connection the queue is looked up as `<backend connection>:<queue>`, then `<failover connection>:<queue>` for each failover connection that reaches the backend, then `*`. Worker presence is not checked: zero workers can be normal with an autoscaler, which reacts to a pending job. `spyglass:status` shows every queue seen in the aggregates retention, plus the default queue of the default connection even before its first job (of every connection it reaches when it is a `failover`, as a job pushed during an outage of the first one stays on a later one; `sync`, `null`, `deferred` and `background` connections run the job in place and are skipped), and counts the stuck ones in its queue `count`. The queue page shows the first 20 queues seen in the last 24 hours. An age is unavailable when the driver cannot report it, or when the oldest pending job has no creation time, such as a raw redis payload.
 
 | Queue driver | Oldest pending job age |
@@ -235,6 +235,97 @@ Modules\Logs\LogsModule::class => [
 - **Overlapping runs.** A cache lock of 10 minutes keeps two runs from sending the same alerts. With several scheduler hosts, use a cache store they share, as Laravel's `onOneServer()` requires. When the cache cannot lock, the run goes on without the lock: a duplicate during a cache outage beats no alert.
 - **Content.** The application name, the condition and a few lines of detail, a link to the dashboard page and, for exceptions, failed or interrupted tasks and failed jobs, to the Markdown report that the page's "Copy prompt" button copies. Of every text, only its first line, clipped to 200 characters, whatever module the alert comes from. A task is named by its description, else by its Artisan command name alone, without arguments or any redirection; a shell command is never sent, only "shell command". Never a trace, a log context or the Context keys: alerts end up in mailboxes and chats.
 
+### Monitoring endpoints
+
+Two endpoints let external monitoring check the application, including a stopped scheduler, which `spyglass:monitor` cannot report on its own. Each is registered only once its token is set: without it, its URL answers 404.
+
+```dotenv
+SPYGLASS_METRICS_TOKEN=a-long-random-string
+SPYGLASS_HEALTH_TOKEN=another-long-random-string
+```
+
+| Endpoint | URL | Token |
+|---|---|---|
+| Health | `/spyglass/monitoring/health` | `Authorization: Bearer <token>`, or `?token=<token>` |
+| Prometheus metrics | `/spyglass/monitoring/metrics` | `Authorization: Bearer <token>` only |
+
+The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any host: an in-cluster scrape reaches the pod by its own address. They skip the dashboard's `middleware` and gate, with no session, cookie or CSRF check; the application's global middleware still runs. The tokens are compared in constant time. With `route:cache`, set the tokens before caching the routes: a route cached without its token stays unregistered, and one whose token is removed answers 404.
+
+**Health** answers `200` with `{"status": "ok", "failing": []}` when everything is fine, and `503` with the failing checks otherwise, by key and status only, never their message: it is meant for uptime monitors on the internet.
+
+```json
+{"status": "failing", "failing": [{"key": "scheduler", "status": "late"}, {"key": "database:mysql", "status": "error"}]}
+```
+
+- `scheduler` is `late` when the [scheduler heartbeat](#heartbeats) is older than `health.scheduler_late_after` seconds (default 300), `unknown` when `spyglass:monitor` never ran, and `unavailable` when it cannot be read. Unknown fails: a scheduler that never started is not fine.
+- Each health check in `error` fails, with the health module enabled. A warning, such as a check skipped for the time budget, does not.
+- Stuck queues do not fail it: on redis a delayed job reaching the head of the queue reads stuck for a moment, and the endpoint has no state to confirm it over two reads as the alerts do. Watch the queue age with the metrics or the `queues` alert.
+
+The query form suits uptime monitors that cannot set headers, but the token then ends up in access logs, proxies' included: prefer the header where you can, and keep this token apart from the metrics one.
+
+**Metrics** are in the Prometheus text format (`text/plain; version=0.0.4`), every one a gauge read live when scraped, queue sizes from their 5 second cache:
+
+| Metric | Labels | Value |
+|---|---|---|
+| `spyglass_scheduler_heartbeat_age_seconds` | | Seconds since the last run of `spyglass:monitor`. Absent when it never ran |
+| `spyglass_queue_oldest_pending_job_age_seconds` | `connection`, `queue` | Age of the oldest pending job, 0 without one. Absent when the driver cannot report it |
+| `spyglass_queue_oldest_pending_job_age_available` | `connection`, `queue` | 1 when the driver reports the age, else 0 |
+| `spyglass_queue_failed_jobs` | | Failed jobs kept until retried, forgotten or pruned |
+| `spyglass_exception_groups_unresolved` | | Unresolved exception groups |
+| `spyglass_schedule_failing_tasks` | | Tasks whose last run failed or was interrupted, or with a missed run |
+| `spyglass_health_check_status` | `check`, `status` | 1 for the current status (`ok`, `warning` or `error`) of each health check, 0 for the others. Checks that only inform, such as versions, are left out |
+
+The queues are those of the [heartbeats](#heartbeats). The metrics of a disabled module are left out, and so is a metric that cannot be read, such as one stored in an unreachable database: its error is logged, and the others are still served. Every pod reads the same application-wide values, apart from the health checks, run by the pod scraped, which can take up to 8 seconds.
+
+With `metrics.internal_only` (`SPYGLASS_METRICS_INTERNAL_ONLY`, on by default), a request carrying `X-Forwarded-For`, `Forwarded` or `X-Real-IP` gets a 403, whatever the trusted proxies: internet traffic always comes through the ingress, which sets them, while an in-cluster scrape reaches the service directly. Turn it off when the scraper itself goes through a proxy.
+
+With the Prometheus Operator, a `ServiceMonitor` scrapes it with the token from a Secret:
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: app
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: app
+  endpoints:
+    - port: http
+      path: /spyglass/monitoring/metrics
+      interval: 60s
+      # Above the 8 second budget of the health checks.
+      scrapeTimeout: 15s
+      authorization:
+        type: Bearer
+        credentials:
+          name: app-spyglass
+          key: metrics-token
+```
+
+A `PrometheusRule` then alerts on the scheduler heartbeat and the queue age. `absent()` covers a scheduler that never ran, and `max` the same value read from several pods:
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: app-spyglass
+spec:
+  groups:
+    - name: spyglass
+      rules:
+        - alert: SchedulerHeartbeatLate
+          expr: max(spyglass_scheduler_heartbeat_age_seconds{job="app"}) > 300 or absent(spyglass_scheduler_heartbeat_age_seconds{job="app"})
+          for: 2m
+          annotations:
+            summary: The scheduler of app has not run for over 5 minutes.
+        - alert: QueueOldestPendingJobTooOld
+          expr: max by (connection, queue) (spyglass_queue_oldest_pending_job_age_seconds{job="app"}) > 600
+          for: 5m
+          annotations:
+            summary: "The oldest pending job of {{ $labels.connection }} / {{ $labels.queue }} has waited over 10 minutes."
+```
+
 ## Stored data
 
 Spyglass never stores job payloads, query bindings or the driver message of query errors: only their SQLSTATE, the driver error code and the SQL with placeholders. It masks query string values unless they are allowed by `query_allowlist`.
@@ -273,7 +364,7 @@ if (class_exists(\Keepsuit\Spyglass\Spyglass::class)) {
 
 The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key: a list or a scalar the application sets replaces the default whole, so `[]` empties a list. A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. Call it from `register()`, in any order with Spyglass's own provider: the defaults are in the config as soon as it returns. A deferred provider is not supported: loaded once Spyglass has booted, its module has no routes or listeners, and Spyglass, when enabled, logs a warning. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
 
-The module's static `name()` is its key in URLs and in the API, its menu label (`Str::headline()` of it), and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, or `exception`, `log` or `heartbeat`, the kinds the exceptions and logs modules and the heartbeats still use.
+The module's static `name()` is its key in URLs and in the API, its menu label (`Str::headline()` of it), and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, `monitoring`, taken by the [monitoring endpoints](#monitoring-endpoints), or `exception`, `log` or `heartbeat`, the kinds the exceptions and logs modules and the heartbeats still use.
 
 ### Hooks
 
