@@ -7,7 +7,9 @@ use DateTimeInterface;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
+use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use Keepsuit\Spyglass\Modules\Logs\LogQueries;
+use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
@@ -79,10 +81,13 @@ class Reports
     {
         $report = ['since' => $this->datetime($since), 'modules' => []];
 
-        foreach ($this->spyglass->modules() as $name => $module) {
-            if (($status = $module->status($since)) !== null) {
-                $report['modules'][$name] = $status;
-            }
+        [$statuses, $failures] = app(Modules::class)->status($since);
+        $report['modules'] = $statuses;
+
+        // Listed, not left out: a missing module would read as nothing needing attention.
+        foreach ($failures as $name => $e) {
+            $this->spyglass->report("Spyglass could not read the status of the {$name} module", $e);
+            $report['modules'][$name] = ['summary' => 'could not be read: '.$e::class.': '.Text::firstLine(ExceptionsModule::safeMessage($e))];
         }
 
         return $report;

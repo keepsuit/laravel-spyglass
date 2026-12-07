@@ -1,0 +1,3 @@
+# Module stays an abstract class, not a PHP interface
+
+A **Module** extends the abstract `Module` class, whose hooks all default to doing nothing, instead of implementing one PHP interface or one interface per capability (`HasAlerts`, `HasMetrics`, ...). Hooks keep being added (routes, overview and status, alerts, metrics, health checks) and the defaults let each one ship without breaking any **Custom module**. With one interface every new hook is a breaking change; with capability interfaces callers gain nothing the empty default does not already give them, and authors learn more names. The contracts of the public interface live in the value objects that cross the seam (alert conditions, metric families, health checks, status summaries), not in the `interface` keyword.

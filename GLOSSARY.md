@@ -210,6 +210,10 @@ _Avoid_: Metric (the overview's figures), series, counter
 The data of one dashboard page, prepared for a coding agent as JSON or compact Markdown.
 _Avoid_: Export, dump, summary
 
+**Status summary**:
+What a **Module** reports as needing attention since a given time, for `spyglass:status`: a count, the first items and the command that lists the rest.
+_Avoid_: Status (the outcome of a **Health check** or an **Alert condition** key), attention, digest
+
 **Copy prompt**:
 A dashboard button that copies an instruction and the **Report** of the page, to paste into a coding agent.
 _Avoid_: Share, AI button

@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
+use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Text;
 use PDO;
@@ -149,18 +150,14 @@ class HealthQueries
         // The storage connection has none of the timeouts of the checks: it must have just answered.
         $this->spyglass->setStorageAvailable($storageAnswers);
 
-        foreach ($this->spyglass->moduleClasses() as $name => $class) {
-            try {
-                $checks = app($class)->healthChecks();
-            } catch (Throwable $e) {
-                yield $name => [Str::headline($name), fn () => throw $e, false];
+        [$checks, $failures] = app(Modules::class)->healthChecks();
 
-                continue;
-            }
+        foreach ($checks as $key => [$label, $check]) {
+            yield $key => [$label, $check, false];
+        }
 
-            foreach ($checks as $key => [$label, $check]) {
-                yield "{$name}:{$key}" => [$label, $check, false];
-            }
+        foreach ($failures as $name => $e) {
+            yield $name => [Str::headline($name), fn () => throw $e, false];
         }
     }
 

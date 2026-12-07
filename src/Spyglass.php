@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Support\Text;
 use RuntimeException;
 use Throwable;
@@ -376,95 +377,7 @@ class Spyglass
      */
     public static function module(string $class, array $defaults = []): void
     {
-        $name = $class::name();
-
-        // The name is a URL segment and the kind of the module's entries in a 16-character column, where `:` starts
-        // a suffix. The reserved names are the shipped kinds and the routes outside the modules.
-        if (! preg_match('/^[a-z][a-z0-9_-]{0,15}\z/', $name) || in_array($name, ['exception', 'log', 'heartbeat', 'overview', 'modules', 'monitoring'], true)) {
-            throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than exception, log, heartbeat, overview, modules and monitoring.");
-        }
-
-        // Before Spyglass registers, on a config that was not published: merging the package config keeps an
-        // existing `modules` list whole, so the list starts from the package's.
-        if (! config()->has('spyglass.modules')) {
-            config()->set('spyglass.modules', (require __DIR__.'/../config/spyglass.php')['modules']);
-        }
-
-        foreach (static::allModuleClasses() as $other) {
-            if ($other !== $class && $other::name() === $name) {
-                throw new InvalidArgumentException("Spyglass modules [{$other}] and [{$class}] share the name [{$name}].");
-            }
-        }
-
-        $key = 'spyglass.modules.'.$class;
-        config()->set($key, static::mergeOptions(['enabled' => true, ...$defaults], config($key, [])));
-
-        // Not thrown: a deferred provider is loaded whenever its service is first needed, during any command.
-        if (app()->bound(self::BOOTED)) {
-            Log::warning("Spyglass module [{$class}] was registered after Spyglass booted, so it has no routes or listeners: register it from the register() method of a service provider that is not deferred.");
-        }
-    }
-
-    /**
-     * Options over defaults, key by key. A list or a scalar replaces the default whole.
-     *
-     * @param  array<array-key, mixed>  $defaults
-     * @param  array<array-key, mixed>  $options
-     * @return array<array-key, mixed>
-     */
-    protected static function mergeOptions(array $defaults, array $options): array
-    {
-        foreach ($options as $key => $value) {
-            $default = $defaults[$key] ?? null;
-            $defaults[$key] = is_array($value) && ! array_is_list($value) && is_array($default) && ! array_is_list($default)
-                ? static::mergeOptions($default, $value)
-                : $value;
-        }
-
-        return $defaults;
-    }
-
-    /**
-     * The configured and the package module classes that are installed, enabled or not.
-     *
-     * @internal
-     *
-     * @return list<class-string<Module>>
-     */
-    public static function allModuleClasses(): array
-    {
-        return array_values(array_filter(
-            array_unique([...array_keys(config('spyglass.modules', [])), ...array_keys((require __DIR__.'/../config/spyglass.php')['modules'])]),
-            fn (int|string $class) => is_string($class) && is_subclass_of($class, Module::class),
-        ));
-    }
-
-    /**
-     * Enabled module classes keyed by name, in config order.
-     *
-     * @internal
-     *
-     * @return array<string, class-string<Module>>
-     */
-    public function moduleClasses(): array
-    {
-        $classes = [];
-
-        foreach (config('spyglass.modules', []) as $class => $options) {
-            if (! ($options['enabled'] ?? false)) {
-                continue;
-            }
-
-            $name = $class::name();
-
-            if (isset($classes[$name])) {
-                throw new InvalidArgumentException("Spyglass modules [{$classes[$name]}] and [{$class}] share the name [{$name}].");
-            }
-
-            $classes[$name] = $class;
-        }
-
-        return $classes;
+        Modules::register($class, $defaults);
     }
 
     /**
@@ -473,7 +386,7 @@ class Spyglass
      */
     public function enabled(string $module): bool
     {
-        return isset($this->moduleClasses()[$module]);
+        return app(Modules::class)->isEnabled($module);
     }
 
     /**
@@ -490,18 +403,6 @@ class Spyglass
     public static function stamp(CarbonInterface $time): string
     {
         return $time->copy()->utc()->format('Y-m-d H:i:s.v');
-    }
-
-    /**
-     * Enabled modules keyed by name.
-     *
-     * @internal
-     *
-     * @return array<string, Module>
-     */
-    public function modules(): array
-    {
-        return array_map(fn (string $class) => app($class), $this->moduleClasses());
     }
 
     /**

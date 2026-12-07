@@ -2,11 +2,11 @@
 
 How the engineering skills should consume this repo's domain documentation when exploring the codebase.
 
-## Before exploring, read `GLOSSARY.md`
+## Before exploring, read `GLOSSARY.md` and `docs/adr/`
 
 The repo has a single context: one `GLOSSARY.md` at the root.
 
-This repo does not use ADRs. Don't create `docs/adr/`. Decisions and their reasons live in GitHub issues and PR descriptions.
+ADRs in `docs/adr/` record the few decisions that are hard to reverse and would surprise a reader: don't re-propose what they reject. Other decisions and their reasons live in GitHub issues and PR descriptions.
 
 ## Use the glossary's vocabulary
 

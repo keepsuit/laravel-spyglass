@@ -45,7 +45,7 @@ class ExceptionsModule extends Module
     }
 
     /**
-     * Static because `Spyglass::modules()` builds a new instance on every call.
+     * Static: the logs module asks without an instance, whether this module is enabled or not.
      *
      * @var WeakMap<Throwable, true>|null
      */

@@ -3,9 +3,9 @@
 namespace Keepsuit\Spyglass\Http\Controllers;
 
 use Illuminate\Http\Request;
-use InvalidArgumentException;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Health\SharedChecks;
+use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
 use Symfony\Component\HttpFoundation\Response;
@@ -115,56 +115,24 @@ class MonitoringController
     protected function render(): string
     {
         // Labelled apart from the module names, which have no spaces: a module named `scheduler` is not the heartbeat.
-        $sources = [];
+        $heartbeat = 'scheduler heartbeat';
+        $body = '';
         $failures = [];
-        $exposed = [];
 
         try {
             $age = app(Heartbeats::class)->schedulerAge();
-            $sources[] = ['scheduler heartbeat', [new Family('scheduler_heartbeat_age_seconds', 'Seconds since the last run of spyglass:monitor. Absent when it never ran.', $age === null ? [] : [[[], $age]])]];
+            $body .= $this->family(new Family('scheduler_heartbeat_age_seconds', 'Seconds since the last run of spyglass:monitor. Absent when it never ran.', $age === null ? [] : [[[], $age]]));
         } catch (Throwable $e) {
-            $failures['scheduler heartbeat'] = $e;
-            // Its absence is the stopped-scheduler signal: no module value may take its place.
-            $exposed['spyglass_scheduler_heartbeat_age_seconds'] = 'scheduler heartbeat';
+            $failures[$heartbeat] = $e;
         }
 
         try {
-            foreach ($this->spyglass->moduleClasses() as $module => $class) {
-                try {
-                    $sources[] = [$module, app($class)->metrics()];
-                } catch (Throwable $e) {
-                    $failures[$module] = $e;
-                }
-            }
+            // Reserved even when unread: its absence is the stopped-scheduler signal, no module value may take its place.
+            [$families, $moduleFailures] = app(Modules::class)->families($this->family(...), ['spyglass_scheduler_heartbeat_age_seconds' => $heartbeat]);
+            $body .= implode('', $families);
+            $failures += $moduleFailures;
         } catch (Throwable $e) {
             $failures['module list'] = $e;
-        }
-
-        $body = '';
-
-        foreach ($sources as [$source, $families]) {
-            foreach ($families as $family) {
-                // Reported as the module's until the family is known to be one.
-                $key = $source;
-
-                try {
-                    if (! $family instanceof Family) {
-                        throw new InvalidArgumentException("Spyglass metric families of [{$source}] must be instances of ".Family::class.'.');
-                    }
-
-                    $name = 'spyglass_'.$family->name;
-                    $key = "{$source} {$name}";
-
-                    if (isset($exposed[$name])) {
-                        throw new InvalidArgumentException("Spyglass metric family [{$name}] of [{$source}] is already exposed by [{$exposed[$name]}].");
-                    }
-
-                    $body .= $this->family($family);
-                    $exposed[$name] = $source;
-                } catch (Throwable $e) {
-                    $failures[$key] = $e;
-                }
-            }
         }
 
         $this->report($failures, 'metrics');
