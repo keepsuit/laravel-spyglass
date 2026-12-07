@@ -37,7 +37,7 @@ it('keeps manual logs of exceptions that were never reported', function () {
 });
 
 it('records neither an exception nor a log entry for its own storage failures', function () {
-    Spyglass::connection()->getSchemaBuilder()->drop(ExceptionsModule::GROUPS);
+    $this->dropTable(ExceptionsModule::GROUPS);
 
     report(sameSiteLoggedException());
     Spyglass::flush();

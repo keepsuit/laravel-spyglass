@@ -20,11 +20,4 @@ trait WithLogsModule
             'logging.channels.test' => ['driver' => 'monolog', 'handler' => TestHandler::class],
         ]);
     }
-
-    protected function defineDatabaseMigrations(): void
-    {
-        parent::defineDatabaseMigrations();
-
-        $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
-    }
 }

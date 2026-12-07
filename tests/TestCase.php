@@ -4,23 +4,28 @@ namespace Keepsuit\Spyglass\Tests;
 
 use Illuminate\Container\Container;
 use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Testing\DatabaseTruncation;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Facade;
 use Keepsuit\Spyglass\Http\Controllers\DashboardController;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\SpyglassServiceProvider;
 use Keepsuit\Spyglass\Tests\Fixtures\TestModule;
-use Orchestra\Testbench\Concerns\WithLaravelMigrations;
 use Orchestra\Testbench\TestCase as Orchestra;
 
+use function Orchestra\Testbench\default_migration_path;
+
 /**
- * No `RefreshDatabase`: flushes must run at transaction level 0 as in production. Testbench migrates
- * before each test and rolls back after it.
+ * Truncation, not `RefreshDatabase`: flushes must run at transaction level 0 as in production, and on a server database
+ * they go through a connection of their own, outside the test's transaction. In-memory SQLite is migrated for each test.
  */
 class TestCase extends Orchestra
 {
-    use WithLaravelMigrations;
+    use DatabaseTruncation;
 
     /**
      * The workbench leaves a .env in the Testbench skeleton that points at its demo database.
@@ -49,7 +54,14 @@ class TestCase extends Orchestra
     {
         $this->assertSame([], array_map(fn (MessageLogged $e) => $e->message, $this->spyglassErrors), 'Unexpected Spyglass errors were logged.');
 
+        $db = $this->app['db'];
+
         parent::tearDown();
+
+        // Now, not when the cycle collector frees the application: fast tests pile up connections past MySQL's limit.
+        foreach ($db->getConnections() as $connection) {
+            $connection->disconnect();
+        }
     }
 
     protected function getPackageProviders($app): array
@@ -82,9 +94,32 @@ class TestCase extends Orchestra
         ]);
     }
 
-    protected function defineDatabaseMigrations(): void
+    /**
+     * Drop a Spyglass table for this test only: the next test migrates again.
+     */
+    public function dropTable(string $table): void
     {
-        $this->loadMigrationsFrom(__DIR__.'/database/migrations');
+        DB::connection(app(Spyglass::class)->connectionName())->getSchemaBuilder()->drop($table);
+        RefreshDatabaseState::$migrated = false;
+    }
+
+    protected function beforeTruncatingDatabase(): void
+    {
+        // Each test gets a new in-memory database.
+        if ($this->usesSqliteInMemoryDatabaseConnection()) {
+            RefreshDatabaseState::$migrated = false;
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function migrateFreshUsing(): array
+    {
+        return [
+            '--path' => [default_migration_path(), __DIR__.'/database/migrations', __DIR__.'/../database/migrations'],
+            '--realpath' => true,
+        ];
     }
 
     /**

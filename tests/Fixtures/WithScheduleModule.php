@@ -12,11 +12,4 @@ trait WithScheduleModule
 
         $this->enableModule($app, ScheduleModule::class);
     }
-
-    protected function defineDatabaseMigrations(): void
-    {
-        parent::defineDatabaseMigrations();
-
-        $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
-    }
 }

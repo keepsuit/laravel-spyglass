@@ -595,7 +595,7 @@ it('does not record anything when storing exceptions fails', function () {
             report($event->context['exception']);
         }
     });
-    SpyglassFacade::connection()->getSchemaBuilder()->drop(ExceptionsModule::OCCURRENCES);
+    $this->dropTable(ExceptionsModule::OCCURRENCES);
 
     reportAndFlush(sameSiteException());
     SpyglassFacade::flush();

@@ -109,7 +109,7 @@ describe('health', function () {
     });
 
     it('fails without detail when the storage does not answer', function () {
-        DB::connection(app(Spyglass::class)->connectionName())->getSchemaBuilder()->drop(Sources::GROUPS);
+        $this->dropTable(Sources::GROUPS);
 
         $response = $this->getJson('/spyglass/monitoring/health?token=health-secret');
 
@@ -198,7 +198,7 @@ describe('metrics', function () {
 
     it('leaves out a metric it cannot read, and the metrics of a disabled module', function () {
         // The heartbeat and the exception groups share it.
-        DB::connection(app(Spyglass::class)->connectionName())->getSchemaBuilder()->drop(Sources::GROUPS);
+        $this->dropTable(Sources::GROUPS);
         config()->set(moduleKey('schedule').'.enabled', false);
 
         $body = $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()->getContent();
@@ -426,7 +426,7 @@ describe('module metrics', function () {
     });
 
     it('keeps the scheduler heartbeat name from a module while the heartbeat cannot be read', function () {
-        DB::connection(app(Spyglass::class)->connectionName())->getSchemaBuilder()->drop(Sources::GROUPS);
+        $this->dropTable(Sources::GROUPS);
         MeteredModule::$families = fn () => [new Family('scheduler_heartbeat_age_seconds', 'Shadowing the heartbeat.', [[[], 0]])];
 
         $body = $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()->getContent();
