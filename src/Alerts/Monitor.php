@@ -182,13 +182,15 @@ class Monitor
     /**
      * Before the evaluation, so a key back on this run is a new failure: without an evaluation there is no recovery to
      * tell. After an outage longer than the expiry the keys are restamped instead: they owe recoveries, and the expiry
-     * restarts from this run.
+     * restarts from this run. The pending ones are dropped.
      *
      * @param  list<string>  $conditions  enabled
      */
     protected function prune(array $conditions, bool $outage): void
     {
         if ($outage) {
+            // A confirmation never spans a gap.
+            $this->table()->whereIn('condition', $conditions)->where('status', 'pending')->delete();
             $this->table()->whereIn('condition', $conditions)->update(['evaluated_at' => $this->stamp(Date::now())]);
         }
 

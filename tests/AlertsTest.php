@@ -832,6 +832,21 @@ describe('state', function () {
         expect(DB::table('spyglass_alerts')->count())->toBe(1);
     });
 
+    it('does not confirm a stuck queue across an outage', function () {
+        fakeQueueHeartbeat(new ArrayObject(['value' => true]));
+        monitor();
+
+        $this->travel(25)->hours();
+        monitor();
+
+        expect(sentAlerts())->toBe([]);
+
+        $this->travel(1)->minutes();
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Queue stuck: database / default']);
+    });
+
     it('sends the recovery of a task still running on the first run after an outage', function () {
         alertTask('backup:run');
         alertRun('backup:run', 'failed', '2026-03-01 03:00:00');
