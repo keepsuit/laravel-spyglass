@@ -2,48 +2,68 @@
 
 namespace Keepsuit\Spyglass\Http\Controllers;
 
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
 use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
+use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
  * The endpoints for external monitoring: a health check for uptime monitors and Prometheus metrics.
  *
+ * @phpstan-import-type Check from HealthQueries
+ *
  * @internal
  */
 class MonitoringController
 {
-    public function __construct(protected Spyglass $spyglass) {}
-
     /** Set by a proxy: a scrape from inside the cluster reaches the service directly, internet traffic never does. */
     protected const array PROXY_HEADERS = ['X-Forwarded-For', 'Forwarded', 'X-Real-IP'];
 
+    /** Seconds the health checks are shared between requests: each run can take seconds. */
+    protected const int CHECKS_FOR = 5;
+
+    public function __construct(protected Spyglass $spyglass) {}
+
+    /**
+     * The token of the endpoint, null when it is off: anything but a non-blank string.
+     */
+    public static function token(string $endpoint): ?string
+    {
+        $token = config("spyglass.{$endpoint}.token");
+
+        return is_string($token) && trim($token) !== '' ? $token : null;
+    }
+
     public function metrics(Request $request): Response
     {
-        // The raw headers, not `ip()`: trusted proxies would replace the address with the client's.
-        abort_if(config('spyglass.metrics.internal_only') && collect(self::PROXY_HEADERS)->contains(fn (string $header) => $request->headers->has($header)), 403);
-        $this->authenticate(config('spyglass.metrics.token'), $request->bearerToken());
+        // The raw headers, not `ip()`: trusted proxies would replace the address with the client's. Defaults to on when
+        // a published config predates the option: it is merged only at the top level.
+        $proxied = config('spyglass.metrics.internal_only', true) && collect(self::PROXY_HEADERS)->contains(fn (string $header) => $request->headers->has($header));
 
-        return response($this->spyglass->ignore($this->render(...)), 200, ['Content-Type' => 'text/plain; version=0.0.4; charset=utf-8']);
+        return $this->denial('metrics', $request->bearerToken(), $proxied)
+            ?? response($this->spyglass->ignore($this->render(...)), 200, ['Content-Type' => 'text/plain; version=0.0.4; charset=utf-8']);
     }
 
     /**
      * 200 when everything is fine, 503 with the failing checks: only their key and status, as it is reachable from the
      * internet.
      */
-    public function health(Request $request): JsonResponse
+    public function health(Request $request): Response
     {
         $token = $request->bearerToken() ?? $request->query('token');
-        $this->authenticate(config('spyglass.health.token'), is_string($token) ? $token : null);
+        $denial = $this->denial('health', is_string($token) ? $token : null);
+
+        if ($denial !== null) {
+            return $denial;
+        }
 
         $failing = [];
+        $failures = [];
 
         try {
             $age = app(Heartbeats::class)->schedulerAge();
@@ -53,25 +73,44 @@ class MonitoringController
                 $failing[] = ['key' => 'scheduler', 'status' => $age === null ? 'unknown' : 'late'];
             }
         } catch (Throwable $e) {
-            $this->spyglass->report('Spyglass could not read the scheduler heartbeat', $e);
+            $failures['scheduler heartbeat'] = $e;
             $failing[] = ['key' => 'scheduler', 'status' => 'unavailable'];
         }
 
         if ($this->spyglass->enabled('health')) {
             try {
-                foreach (app(HealthQueries::class)->checks() as $check) {
+                foreach ($this->checks() as $check) {
                     if ($check['status'] === 'error') {
                         $failing[] = ['key' => $check['key'], 'status' => 'error'];
                     }
                 }
             } catch (Throwable $e) {
                 // Not a 500: with debug mode on, its page would show the exception on a public URL.
-                $this->spyglass->report('Spyglass could not run the health checks', $e);
+                $failures['health checks'] = $e;
                 $failing[] = ['key' => 'health', 'status' => 'unavailable'];
             }
         }
 
+        $this->report($failures, 'for the health endpoint');
+
         return response()->json(['status' => $failing === [] ? 'ok' : 'failing', 'failing' => $failing], $failing === [] ? 200 : 503);
+    }
+
+    /**
+     * Plain answers, not `abort()`: with debug mode on, the exception rendering would show a trace to anyone.
+     */
+    protected function denial(string $endpoint, ?string $given, bool $proxied = false): ?Response
+    {
+        $token = self::token($endpoint);
+        $plain = fn (int $status, string $text, array $headers = []) => response($text, $status, ['Content-Type' => 'text/plain; charset=utf-8', ...$headers]);
+
+        return match (true) {
+            // Cached routes outlive the removal of the token.
+            $token === null => $plain(404, 'Not Found'),
+            $proxied => $plain(403, 'Forbidden'),
+            $given === null || ! hash_equals($token, $given) => $plain(401, 'Unauthorized', ['WWW-Authenticate' => 'Bearer']),
+            default => null,
+        };
     }
 
     /**
@@ -98,34 +137,75 @@ class MonitoringController
                     'spyglass_queue_oldest_pending_job_age_available',
                     'Whether the driver reports the age of the oldest pending job of the queue.',
                     array_map(fn (array $queue) => [$labels($queue), $queue['oldest_pending_seconds'] === null ? 0 : 1], $queues),
+                ).$this->family(
+                    'spyglass_queue_stuck_after_seconds',
+                    'Seconds the oldest pending job of the queue can wait before the queue is stuck.',
+                    array_map(fn (array $queue) => [$labels($queue), $queue['stuck_after_seconds']], $queues),
                 );
             }],
-            'failed jobs' => ['queue', fn () => $this->family('spyglass_queue_failed_jobs', 'Failed jobs kept until retried, forgotten or pruned.', [[[], app(QueueQueries::class)->failedJobs(perPage: 1)->total()]])],
+            'failed jobs' => ['queue', fn () => $this->family('spyglass_queue_failed_jobs', 'Failed jobs kept until retried, forgotten or pruned.', [[[], app(QueueQueries::class)->countFailedJobs()]])],
             'exceptions' => ['exceptions', fn () => $this->family('spyglass_exception_groups_unresolved', 'Unresolved exception groups.', [[[], app(ExceptionQueries::class)->countUnresolved()]])],
             'schedule' => ['schedule', fn () => $this->family('spyglass_schedule_failing_tasks', 'Scheduled tasks whose last run failed or was interrupted, or with a missed run.', [[[], app(Reports::class)->schedule(failed: true)['total']]])],
-            'health' => ['health', fn () => $this->family(
-                'spyglass_health_check_status',
-                'Status of each health check, 1 for the current one. Checks that only inform, such as versions, are left out.',
-                array_merge(...array_map(
-                    fn (array $check) => array_map(fn (string $status) => [['check' => $check['key'], 'status' => $status], $check['status'] === $status ? 1 : 0], ['ok', 'warning', 'error']),
-                    array_values(array_filter(app(HealthQueries::class)->checks(), fn (array $check) => $check['status'] !== 'info')),
-                )),
-            )],
+            'health' => ['health', $this->healthFamily(...)],
         ];
 
         $body = '';
+        $failures = [];
 
         foreach ($metrics as $name => [$module, $metric]) {
             if ($module === null || $this->spyglass->enabled($module)) {
                 try {
                     $body .= $metric();
                 } catch (Throwable $e) {
-                    $this->spyglass->report("Spyglass could not read the {$name} metrics", $e);
+                    $failures[$name] = $e;
                 }
             }
         }
 
+        $this->report($failures, 'metrics');
+
         return $body;
+    }
+
+    protected function healthFamily(): string
+    {
+        $samples = [];
+
+        foreach ($this->checks() as $check) {
+            foreach (['ok', 'info', 'warning', 'error'] as $status) {
+                $samples[] = [['check' => $check['key'], 'status' => $status], $check['status'] === $status ? 1 : 0];
+            }
+        }
+
+        return $this->family('spyglass_health_check_status', 'Status of each health check, 1 for the current one.', $samples);
+    }
+
+    /**
+     * The health checks, shared by the requests within a few seconds. Run live when the cache is down.
+     *
+     * @return list<Check>
+     */
+    protected function checks(): array
+    {
+        $key = 'spyglass:monitoring:health-checks';
+
+        try {
+            $checks = $this->spyglass->cache()->get($key);
+        } catch (Throwable) {
+            $checks = null;
+        }
+
+        if (! is_array($checks)) {
+            $checks = app(HealthQueries::class)->checks();
+
+            try {
+                $this->spyglass->cache()->put($key, $checks, self::CHECKS_FOR);
+            } catch (Throwable) {
+            }
+        }
+
+        /** @var list<Check> $checks */
+        return $checks;
     }
 
     /**
@@ -138,7 +218,8 @@ class MonitoringController
         $text = "# HELP {$name} {$help}\n# TYPE {$name} gauge\n";
 
         foreach ($samples as [$labels, $value]) {
-            $pairs = array_map(fn (string $label, string $text) => $label.'="'.str_replace(['\\', '"', "\n"], ['\\\\', '\\"', '\\n'], $text).'"', array_keys($labels), $labels);
+            // Valid UTF-8: Prometheus rejects the whole scrape otherwise.
+            $pairs = array_map(fn (string $label, string $labelValue) => $label.'="'.str_replace(['\\', '"', "\n"], ['\\\\', '\\"', '\\n'], mb_scrub($labelValue, 'UTF-8')).'"', array_keys($labels), $labels);
             $text .= $name.($pairs === [] ? '' : '{'.implode(',', $pairs).'}')." {$value}\n";
         }
 
@@ -146,11 +227,14 @@ class MonitoringController
     }
 
     /**
-     * 404 without a configured token: cached routes outlive its removal.
+     * One report for the request: they are throttled to one a minute, so a second one would be lost.
+     *
+     * @param  array<string, Throwable>  $failures
      */
-    protected function authenticate(mixed $expected, ?string $given): void
+    protected function report(array $failures, string $what): void
     {
-        abort_unless(is_string($expected) && $expected !== '', 404);
-        abort_unless($given !== null && hash_equals($expected, $given), 401);
+        if ($failures !== []) {
+            $this->spyglass->report('Spyglass could not read the '.implode(', ', array_keys($failures))." {$what}", reset($failures));
+        }
     }
 }

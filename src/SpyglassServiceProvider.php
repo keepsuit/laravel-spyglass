@@ -227,7 +227,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
         // host name, and the endpoints check their token themselves, statelessly.
         Route::prefix(trim((string) config('spyglass.path'), '/').'/monitoring')->name('spyglass.monitoring.')->group(function () {
             foreach (['metrics', 'health'] as $endpoint) {
-                if (filled(config("spyglass.{$endpoint}.token"))) {
+                if (MonitoringController::token($endpoint) !== null) {
                     Route::get($endpoint, [MonitoringController::class, $endpoint])->name($endpoint);
                 }
             }

@@ -37,7 +37,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
 | **Health** | Database and cache latency, pending jobs per queue, debug mode in production, PHP, Laravel and package versions, the deployed version |
 
-Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. Not available yet: monitoring endpoints and on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
+Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. [Monitoring endpoints](#monitoring-endpoints) give uptime monitors a health check and Prometheus metrics to scrape. Not available yet: on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
 
 ## Requirements
 
@@ -249,7 +249,7 @@ SPYGLASS_HEALTH_TOKEN=another-long-random-string
 | Health | `/spyglass/monitoring/health` | `Authorization: Bearer <token>`, or `?token=<token>` |
 | Prometheus metrics | `/spyglass/monitoring/metrics` | `Authorization: Bearer <token>` only |
 
-The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any host: an in-cluster scrape reaches the pod by its own address. They skip the dashboard's `middleware` and gate, with no session, cookie or CSRF check; the application's global middleware still runs. The tokens are compared in constant time. In maintenance mode Laravel answers both with 503, while the scheduler heartbeat keeps running: to keep them up during a deploy, exclude them in `bootstrap/app.php` with `$middleware->preventRequestsDuringMaintenance(except: ['spyglass/monitoring/*'])`. With `route:cache`, set the tokens before caching the routes: a route cached without its token stays unregistered, and one whose token is removed answers 404.
+The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any host: an in-cluster scrape reaches the pod by its own address. They skip the dashboard's `middleware` and gate, with no session, cookie or CSRF check; the application's global middleware still runs. The tokens are compared in constant time, and a token that is not a non-blank string leaves its endpoint off. Laravel reads a bearer token up to its first comma: use one without commas, such as `openssl rand -hex 32`. In maintenance mode Laravel answers both with 503, while the scheduler heartbeat keeps running: to keep them up during a deploy, exclude them in `bootstrap/app.php` with `$middleware->preventRequestsDuringMaintenance(except: ['spyglass/monitoring/*'])`. With `route:cache`, set the tokens before caching the routes: a route cached without its token stays unregistered, and one whose token is removed answers 404.
 
 **Health** answers `200` with `{"status": "ok", "failing": []}` when everything is fine, and `503` with the failing checks otherwise, by key and status only, never their message: it is meant for uptime monitors on the internet.
 
@@ -258,7 +258,7 @@ The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any hos
 ```
 
 - `scheduler` is `late` when the [scheduler heartbeat](#heartbeats) is older than `health.scheduler_late_after` seconds (default 300), `unknown` when `spyglass:monitor` never ran, and `unavailable` when it cannot be read. Unknown fails: a scheduler that never started is not fine.
-- Each health check in `error` fails, with the health module enabled. A warning, such as a check skipped for the time budget, does not.
+- Each health check in `error` fails, with the health module enabled. A warning, such as a check skipped for the time budget, does not. The keys name the application's connections, stores and queues, such as `database:mysql` or `queue:redis:emails`, as the configuration does.
 - Stuck queues do not fail it: on redis a delayed job reaching the head of the queue reads stuck for a moment, and the endpoint has no state to confirm it over two reads as the alerts do. Watch the queue age with the metrics or the `queues` alert.
 
 The query form suits uptime monitors that cannot set headers, but the token then ends up in access logs, proxies' included: prefer the header where you can, and keep this token apart from the metrics one.
@@ -270,12 +270,13 @@ The query form suits uptime monitors that cannot set headers, but the token then
 | `spyglass_scheduler_heartbeat_age_seconds` | | Seconds since the last run of `spyglass:monitor`. Absent when it never ran |
 | `spyglass_queue_oldest_pending_job_age_seconds` | `connection`, `queue` | Age of the oldest pending job, 0 without one. Absent when the driver cannot report it |
 | `spyglass_queue_oldest_pending_job_age_available` | `connection`, `queue` | 1 when the driver reports the age, else 0 |
+| `spyglass_queue_stuck_after_seconds` | `connection`, `queue` | The queue's `stuck_after` threshold |
 | `spyglass_queue_failed_jobs` | | Failed jobs kept until retried, forgotten or pruned |
 | `spyglass_exception_groups_unresolved` | | Unresolved exception groups |
 | `spyglass_schedule_failing_tasks` | | Tasks whose last run failed or was interrupted, or with a missed run |
-| `spyglass_health_check_status` | `check`, `status` | 1 for the current status (`ok`, `warning` or `error`) of each health check, 0 for the others. Checks that only inform, such as versions, are left out |
+| `spyglass_health_check_status` | `check`, `status` | 1 for the current status (`ok`, `info`, `warning` or `error`) of each health check, 0 for the others |
 
-The queues are those of the [heartbeats](#heartbeats). The metrics of a disabled module are left out, and so is a metric that cannot be read, such as one stored in an unreachable database: its error is logged, and the others are still served. Every pod reads the same application-wide values, apart from the health checks, run by the pod scraped, which can take up to 8 seconds.
+The queues are those of the [heartbeats](#heartbeats): every queue seen within the aggregates retention, each costing two calls to its queue backend (the pending size and the oldest pending job) and three series per scrape. The metrics of a disabled module are left out, and so is a metric that cannot be read, such as one stored in an unreachable database: the failing ones are logged together, and the others are still served. Every pod reads the same application-wide values, apart from the health checks, run by the pod scraped, which can take up to 8 seconds. Both endpoints share one run of the health checks for 5 seconds, through the cache, and run them live while the cache is down.
 
 With `metrics.internal_only` (`SPYGLASS_METRICS_INTERNAL_ONLY`, on by default), a request carrying `X-Forwarded-For`, `Forwarded` or `X-Real-IP` gets a 403, whatever the trusted proxies: internet traffic always comes through the ingress, which sets them, while an in-cluster scrape reaches the service directly. Turn it off when the scraper itself goes through a proxy.
 
@@ -287,6 +288,8 @@ kind: ServiceMonitor
 metadata:
   name: app
 spec:
+  # The `job` label of the rules below.
+  jobLabel: app.kubernetes.io/name
   selector:
     matchLabels:
       app.kubernetes.io/name: app
@@ -303,7 +306,9 @@ spec:
           key: metrics-token
 ```
 
-A `PrometheusRule` then alerts on the scheduler heartbeat and the queue age. `absent()` covers a scheduler that never ran, and `max` the same value read from several pods:
+The token comes from the Secret at runtime: with `route:cache` run while building the image, the route is cached without it and stays unregistered. Cache the routes when the container starts instead, with the environment in place.
+
+A `PrometheusRule` then alerts on the scheduler heartbeat and the queue age, against each queue's own threshold. `absent()` covers a scheduler that never ran and missing queue metrics, and `max` the same value read from several pods:
 
 ```yaml
 apiVersion: monitoring.coreos.com/v1
@@ -319,11 +324,14 @@ spec:
           for: 2m
           annotations:
             summary: The scheduler of app has not run for over 5 minutes.
-        - alert: QueueOldestPendingJobTooOld
-          expr: max by (connection, queue) (spyglass_queue_oldest_pending_job_age_seconds{job="app"}) > 600
+        - alert: QueueStuck
+          expr: |
+            max by (connection, queue) (spyglass_queue_oldest_pending_job_age_seconds{job="app"})
+              > max by (connection, queue) (spyglass_queue_stuck_after_seconds{job="app"})
+            or absent(spyglass_queue_oldest_pending_job_age_available{job="app"})
           for: 5m
           annotations:
-            summary: "The oldest pending job of {{ $labels.connection }} / {{ $labels.queue }} has waited over 10 minutes."
+            summary: "Queue {{ $labels.connection }} / {{ $labels.queue }} of app is stuck, or its queue metrics are missing."
 ```
 
 ## Stored data

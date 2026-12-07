@@ -87,6 +87,11 @@ class QueueQueries
             ->paginate($this->clamp($perPage, 100), page: $page);
     }
 
+    public function countFailedJobs(): int
+    {
+        return $this->spyglass->connection()->table(QueueModule::FAILED_JOBS)->count();
+    }
+
     /**
      * Job classes with failed jobs since `$since`: those among `$jobs`, and up to `$limit` others, latest failure first.
      * Each with `count`, `last_failed_at` and the `uuid` of its latest failed job.
@@ -139,7 +144,7 @@ class QueueQueries
             ->map(fn (string $connection) => ['connection' => $connection, 'queue' => app(QueueModule::class)->queueName($connection, null)])
             ->all());
 
-        return array_values($this->sizes($since, null, $defaults)->map(fn (array $queue) => array_intersect_key($queue, $keys))->all());
+        return array_values($this->sizes($since, null, $defaults, heartbeatOnly: true)->map(fn (array $queue) => array_intersect_key($queue, $keys))->all());
     }
 
     /**
@@ -189,16 +194,17 @@ class QueueQueries
     /**
      * Current sizes of the queues seen since `$since`, at most `$limit` of them (null: all), plus the `$include` ones,
      * with the age in seconds of the oldest pending job (0 without one) and whether it waited longer than
-     * `stuck_after`. A value is null when the driver cannot report it.
+     * `stuck_after`. A value is null when the driver cannot report it. `$heartbeatOnly` leaves `running` and `delayed`
+     * null, unread.
      *
      * @param  list<array{connection: string, queue: string}>  $include
      * @return Collection<int, QueueSize>
      */
-    public function sizes(CarbonInterface $since, ?int $limit = self::MAX_QUEUES, array $include = []): Collection
+    public function sizes(CarbonInterface $since, ?int $limit = self::MAX_QUEUES, array $include = [], bool $heartbeatOnly = false): Collection
     {
         // Each size is a call to the queue backend, repeated by every dashboard refresh. Live when the cache is down: the
         // stuck-queue alert must not depend on it.
-        $key = 'spyglass:queue:sizes:v2:'.sha1(serialize([intdiv($since->getTimestamp(), 300), $limit, $include]));
+        $key = 'spyglass:queue:sizes:v2:'.sha1(serialize([intdiv($since->getTimestamp(), 300), $limit, $include, $heartbeatOnly]));
 
         try {
             $sizes = $this->spyglass->cache()->get($key);
@@ -211,7 +217,7 @@ class QueueQueries
                 ->concat($include)
                 ->unique(fn (array $queue) => $queue['connection']."\0".$queue['queue'])
                 ->sortBy([['connection', 'asc'], ['queue', 'asc']])
-                ->map(fn (array $queue) => $this->queueSizes($queue['connection'], $queue['queue']))
+                ->map(fn (array $queue) => $this->queueSizes($queue['connection'], $queue['queue'], $heartbeatOnly))
                 ->values()
                 ->all();
 
@@ -245,7 +251,7 @@ class QueueQueries
     /**
      * @return QueueSize
      */
-    protected function queueSizes(string $connection, string $queue): array
+    protected function queueSizes(string $connection, string $queue, bool $heartbeatOnly = false): array
     {
         $thresholds = (array) QueueModule::config('stuck_after', []);
         $stuckAfter = (int) $this->failoverAliases($connection)
@@ -259,8 +265,8 @@ class QueueQueries
             'connection' => $connection,
             'queue' => $queue,
             'pending' => $pending,
-            'running' => $this->size(fn () => Queue::connection($connection)->reservedSize($queue)),
-            'delayed' => $this->size(fn () => Queue::connection($connection)->delayedSize($queue)),
+            'running' => $heartbeatOnly ? null : $this->size(fn () => Queue::connection($connection)->reservedSize($queue)),
+            'delayed' => $heartbeatOnly ? null : $this->size(fn () => Queue::connection($connection)->delayedSize($queue)),
             'oldest_pending_seconds' => $oldest,
             'stuck_after_seconds' => $stuckAfter,
             'stuck' => $oldest === null ? null : $oldest > $stuckAfter,

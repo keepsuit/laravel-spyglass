@@ -1,8 +1,10 @@
 <?php
 
+use Illuminate\Cache\ArrayStore;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -176,8 +178,8 @@ describe('metrics', function () {
             ->toContain("# TYPE spyglass_queue_failed_jobs gauge\nspyglass_queue_failed_jobs 2\n")
             ->toContain("# TYPE spyglass_exception_groups_unresolved gauge\nspyglass_exception_groups_unresolved 2\n")
             ->toContain("# TYPE spyglass_schedule_failing_tasks gauge\nspyglass_schedule_failing_tasks 1\n")
-            ->toContain("spyglass_health_check_status{check=\"debug\",status=\"ok\"} 1\nspyglass_health_check_status{check=\"debug\",status=\"warning\"} 0\nspyglass_health_check_status{check=\"debug\",status=\"error\"} 0\n")
-            ->not->toContain('check="environment"')
+            ->toContain("spyglass_health_check_status{check=\"debug\",status=\"ok\"} 1\nspyglass_health_check_status{check=\"debug\",status=\"info\"} 0\nspyglass_health_check_status{check=\"debug\",status=\"warning\"} 0\nspyglass_health_check_status{check=\"debug\",status=\"error\"} 0\n")
+            ->toContain("spyglass_health_check_status{check=\"environment\",status=\"ok\"} 0\nspyglass_health_check_status{check=\"environment\",status=\"info\"} 1\n")
             ->toEndWith("\n");
     });
 
@@ -193,8 +195,55 @@ describe('metrics', function () {
             ->not->toContain('spyglass_schedule_failing_tasks')
             ->toContain('spyglass_queue_failed_jobs 0')
             ->toContain('spyglass_health_check_status{');
-        expect($this->spyglassErrors)->not->toBeEmpty();
+        // One report for the request: they are throttled to one a minute.
+        expect(array_map(fn ($e) => $e->message, $this->spyglassErrors))->toHaveCount(1)
+            ->and($this->spyglassErrors[0]->message)->toStartWith('Spyglass could not read the scheduler, exceptions metrics');
         $this->spyglassErrors = [];
+    });
+
+    it('scrubs label values that are not UTF-8', function () {
+        DB::table(QueueModule::AGGREGATES)->insert(['bucket' => now()->toDateTimeString(), 'connection' => 'database', 'queue' => "bad\xff", 'job' => 'A', 'queued' => 1]);
+
+        $body = $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()->getContent();
+
+        expect(mb_check_encoding($body, 'UTF-8'))->toBeTrue()
+            ->and($body)->toContain('queue="bad?"');
+    });
+
+    it('exposes the stuck threshold of each queue', function () {
+        config()->set(moduleKey('queue').'.stuck_after', ['*' => 600, 'database:emails' => 60]);
+        DB::table(QueueModule::AGGREGATES)->insert(['bucket' => now()->toDateTimeString(), 'connection' => 'database', 'queue' => 'emails', 'job' => 'A', 'queued' => 1]);
+
+        $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])
+            ->assertSee("# TYPE spyglass_queue_stuck_after_seconds gauge\nspyglass_queue_stuck_after_seconds{connection=\"database\",queue=\"default\"} 600\nspyglass_queue_stuck_after_seconds{connection=\"database\",queue=\"emails\"} 60\n", escape: false);
+    });
+
+    it('reads the health checks once for concurrent requests, and live while the cache is down', function () {
+        $this->artisan('spyglass:monitor')->assertSuccessful();
+        $checks = Mockery::mock(HealthQueries::class);
+        $checks->shouldReceive('checks')->once()->andReturn([['key' => 'debug', 'label' => 'Debug mode', 'status' => 'ok', 'value' => false, 'message' => null]]);
+        app()->instance(HealthQueries::class, $checks);
+
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
+        $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertSee('spyglass_health_check_status{check="debug",status="ok"} 1', escape: false);
+
+        $checks->shouldReceive('checks')->twice()->andReturn([['key' => 'debug', 'label' => 'Debug mode', 'status' => 'error', 'value' => true, 'message' => null]]);
+        Cache::extend('array', fn () => Cache::repository(new class extends ArrayStore
+        {
+            public function get($key)
+            {
+                throw new RuntimeException('Cache down');
+            }
+
+            public function put($key, $value, $seconds)
+            {
+                throw new RuntimeException('Cache down');
+            }
+        }));
+        Cache::forgetDriver('array');
+
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertStatus(503);
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertStatus(503);
     });
 
     it('escapes label values', function () {
@@ -225,3 +274,38 @@ function metricsTask(string $label, string $status): void
     ]);
     DB::table(ScheduleModule::RUNS)->insert(['id' => (string) Str::ulid(), 'task' => sha1($label), 'started_at' => '2026-03-01 12:00:00', 'status' => $status, 'exit_code' => $status === 'failed' ? 1 : 0, 'host' => 'web-1']);
 }
+
+describe('denials', function () {
+    beforeEach(fn () => config()->set('app.debug', true));
+
+    it('answers a plain 404 to a token that is not set, even from cached routes', function (mixed $token) {
+        config()->set(['spyglass.health.token' => $token, 'spyglass.metrics.token' => $token]);
+
+        foreach (['health', 'metrics'] as $endpoint) {
+            $this->getJson("/spyglass/monitoring/{$endpoint}", ['Authorization' => 'Bearer x', 'X-Forwarded-For' => '10.0.0.1'])
+                ->assertNotFound()->assertContent('Not Found')->assertHeader('Content-Type', 'text/plain; charset=utf-8');
+        }
+    })->with(['null' => null, 'empty' => '', 'blank' => '   ', 'integer' => 123, 'array' => [['x']]]);
+
+    it('does not register an endpoint whose token is not set', function (mixed $token) {
+        $app = $this->bootApplication(['spyglass.health.token' => $token, 'spyglass.metrics.token' => $token]);
+
+        expect(routeMatches($app, '/spyglass/monitoring/health'))->toBeFalse()
+            ->and(routeMatches($app, '/spyglass/monitoring/metrics'))->toBeFalse();
+    })->with(['blank' => '   ', 'integer' => 123]);
+
+    it('answers a plain 401 with the bearer challenge', function () {
+        foreach (['health', 'metrics'] as $endpoint) {
+            $this->getJson("/spyglass/monitoring/{$endpoint}", ['Authorization' => 'Bearer wrong'])
+                ->assertUnauthorized()->assertContent('Unauthorized')->assertHeader('WWW-Authenticate', 'Bearer');
+        }
+    });
+
+    it('answers a plain 403 to a proxied scrape, internal only by default', function () {
+        // As a published config that predates the option: the package's own is merged only at the top level.
+        config()->set('spyglass.metrics', ['token' => 'metrics-secret']);
+
+        $this->getJson('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret', 'X-Forwarded-For' => '10.0.0.1'])
+            ->assertForbidden()->assertContent('Forbidden');
+    });
+});
