@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Keepsuit\Spyglass\Http\Controllers\MonitoringController;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
@@ -110,6 +111,28 @@ describe('health', function () {
 
         $response->assertStatus(503)->assertJsonPath('failing.0', ['key' => 'scheduler', 'status' => 'unavailable']);
         expect($this->spyglassErrors)->toHaveCount(1);
+        $this->spyglassErrors = [];
+    });
+
+    it('substitutes a check key that is not UTF-8 rather than failing to encode the answer', function () {
+        $this->artisan('spyglass:monitor')->assertSuccessful();
+        $checks = Mockery::mock(HealthQueries::class);
+        $checks->shouldReceive('checks')->andReturn([['key' => "queue:database:bad\xff", 'label' => 'Queue', 'status' => 'error', 'value' => null, 'message' => null]]);
+        app()->instance(HealthQueries::class, $checks);
+
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertStatus(503)
+            ->assertExactJson(['status' => 'failing', 'failing' => [['key' => "queue:database:bad\u{FFFD}", 'status' => 'error']]]);
+    });
+
+    it('keeps a broken module list from reaching the exception page', function () {
+        $this->artisan('spyglass:monitor')->assertSuccessful();
+        config()->set('app.debug', true);
+        config()->set('spyglass.modules.App\\Missing', ['enabled' => true]);
+
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertStatus(503)
+            ->assertExactJson(['status' => 'failing', 'failing' => [['key' => 'health', 'status' => 'unavailable']]]);
+        $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()
+            ->assertSee('spyglass_scheduler_heartbeat_age_seconds 0');
         $this->spyglassErrors = [];
     });
 
@@ -244,6 +267,43 @@ describe('metrics', function () {
 
         $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertStatus(503);
         $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertStatus(503);
+    });
+
+    it('shares the health checks within one host only: they are facts of the process that runs them', function () {
+        $this->artisan('spyglass:monitor')->assertSuccessful();
+        $onHost = function (string $host, string $status) {
+            $checks = Mockery::mock(HealthQueries::class);
+            $checks->shouldReceive('checks')->once()->andReturn([['key' => 'database:mysql', 'label' => 'Database mysql', 'status' => $status, 'value' => null, 'message' => null]]);
+            app()->instance(HealthQueries::class, $checks);
+            app()->bind(MonitoringController::class, fn () => new class(app(Spyglass::class), $host) extends MonitoringController
+            {
+                public function __construct(Spyglass $spyglass, protected string $name)
+                {
+                    parent::__construct($spyglass);
+                }
+
+                protected function host(): string
+                {
+                    return $this->name;
+                }
+            });
+            // The route keeps the controller it resolved.
+            app('router')->getRoutes()->getByName('spyglass.monitoring.health')->flushController();
+        };
+
+        $onHost('pod-a', 'error');
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertStatus(503);
+
+        $onHost('pod-b', 'ok');
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
+    });
+
+    it('lists a check once, whatever its labels', function () {
+        config()->set(moduleKey('health').'.packages', ['Spyglass' => 'keepsuit/laravel-spyglass', 'Monitoring' => 'keepsuit/laravel-spyglass']);
+
+        $body = $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()->getContent();
+
+        expect(substr_count($body, 'spyglass_health_check_status{check="package:keepsuit/laravel-spyglass",status="info"} 1'))->toBe(1);
     });
 
     it('escapes label values', function () {

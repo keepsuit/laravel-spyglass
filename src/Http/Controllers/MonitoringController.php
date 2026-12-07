@@ -77,23 +77,22 @@ class MonitoringController
             $failing[] = ['key' => 'scheduler', 'status' => 'unavailable'];
         }
 
-        if ($this->spyglass->enabled('health')) {
-            try {
-                foreach ($this->checks() as $check) {
-                    if ($check['status'] === 'error') {
-                        $failing[] = ['key' => $check['key'], 'status' => 'error'];
-                    }
+        // Nothing may reach the exception renderer: with debug mode on, its page would show a trace on a public URL.
+        try {
+            foreach ($this->spyglass->enabled('health') ? $this->checks() : [] as $check) {
+                if ($check['status'] === 'error') {
+                    $failing[] = ['key' => $check['key'], 'status' => 'error'];
                 }
-            } catch (Throwable $e) {
-                // Not a 500: with debug mode on, its page would show the exception on a public URL.
-                $failures['health checks'] = $e;
-                $failing[] = ['key' => 'health', 'status' => 'unavailable'];
             }
+        } catch (Throwable $e) {
+            $failures['health checks'] = $e;
+            $failing[] = ['key' => 'health', 'status' => 'unavailable'];
         }
 
         $this->report($failures, 'for the health endpoint');
 
-        return response()->json(['status' => $failing === [] ? 'ok' : 'failing', 'failing' => $failing], $failing === [] ? 200 : 503);
+        // A key names a connection or a queue as configured, which need not be UTF-8.
+        return response()->json(['status' => $failing === [] ? 'ok' : 'failing', 'failing' => $failing], $failing === [] ? 200 : 503, [], JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     /**
@@ -153,12 +152,12 @@ class MonitoringController
         $failures = [];
 
         foreach ($metrics as $name => [$module, $metric]) {
-            if ($module === null || $this->spyglass->enabled($module)) {
-                try {
+            try {
+                if ($module === null || $this->spyglass->enabled($module)) {
                     $body .= $metric();
-                } catch (Throwable $e) {
-                    $failures[$name] = $e;
                 }
+            } catch (Throwable $e) {
+                $failures[$name] = $e;
             }
         }
 
@@ -181,13 +180,15 @@ class MonitoringController
     }
 
     /**
-     * The health checks, shared by the requests within a few seconds. Run live when the cache is down.
+     * The health checks, once per key, shared by the requests of this host within a few seconds. Run live when the cache
+     * is down.
      *
      * @return list<Check>
      */
     protected function checks(): array
     {
-        $key = 'spyglass:monitoring:health-checks';
+        // Per host: they check the connections of the process, so a healthy pod must not answer for a failing one.
+        $key = 'spyglass:monitoring:health-checks:'.sha1($this->host());
 
         try {
             $checks = $this->spyglass->cache()->get($key);
@@ -196,7 +197,8 @@ class MonitoringController
         }
 
         if (! is_array($checks)) {
-            $checks = app(HealthQueries::class)->checks();
+            // Two package labels can name the same package.
+            $checks = array_values(collect(app(HealthQueries::class)->checks())->unique('key')->all());
 
             try {
                 $this->spyglass->cache()->put($key, $checks, self::CHECKS_FOR);
@@ -206,6 +208,11 @@ class MonitoringController
 
         /** @var list<Check> $checks */
         return $checks;
+    }
+
+    protected function host(): string
+    {
+        return (string) gethostname();
     }
 
     /**

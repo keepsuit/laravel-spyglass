@@ -276,7 +276,7 @@ The query form suits uptime monitors that cannot set headers, but the token then
 | `spyglass_schedule_failing_tasks` | | Tasks whose last run failed or was interrupted, or with a missed run |
 | `spyglass_health_check_status` | `check`, `status` | 1 for the current status (`ok`, `info`, `warning` or `error`) of each health check, 0 for the others |
 
-The queues are those of the [heartbeats](#heartbeats): every queue seen within the aggregates retention, each costing two calls to its queue backend (the pending size and the oldest pending job) and three series per scrape. The metrics of a disabled module are left out, and so is a metric that cannot be read, such as one stored in an unreachable database: the failing ones are logged together, and the others are still served. Every pod reads the same application-wide values, apart from the health checks, run by the pod scraped, which can take up to 8 seconds. Both endpoints share one run of the health checks for 5 seconds, through the cache, and run them live while the cache is down.
+The queues are those of the [heartbeats](#heartbeats): every queue seen within the aggregates retention, each costing two calls to its queue backend (the pending size and the oldest pending job) and three series per scrape. The metrics of a disabled module are left out, and so is a metric that cannot be read, such as one stored in an unreachable database: the failing ones are logged together, and the others are still served. Every pod reads the same application-wide values, apart from the health checks, run by the pod scraped, which can take up to 8 seconds. On each host, both endpoints share one run of the health checks for 5 seconds through the cache: never across hosts, as each pod checks its own connections. They run live while the cache is down.
 
 With `metrics.internal_only` (`SPYGLASS_METRICS_INTERNAL_ONLY`, on by default), a request carrying `X-Forwarded-For`, `Forwarded` or `X-Real-IP` gets a 403, whatever the trusted proxies: internet traffic always comes through the ingress, which sets them, while an in-cluster scrape reaches the service directly. Turn it off when the scraper itself goes through a proxy.
 
@@ -308,7 +308,7 @@ spec:
 
 The token comes from the Secret at runtime: with `route:cache` run while building the image, the route is cached without it and stays unregistered. Cache the routes when the container starts instead, with the environment in place.
 
-A `PrometheusRule` then alerts on the scheduler heartbeat and the queue age, against each queue's own threshold. `absent()` covers a scheduler that never ran and missing queue metrics, and `max` the same value read from several pods:
+A `PrometheusRule` then alerts on the scheduler heartbeat and the queue age, against each queue's own threshold. `absent()` covers a scheduler that never ran and missing queue metrics, and `max` the same value read from several pods. A queue whose age cannot be read, such as a backend that stops answering, has no age sample to compare, so the rule also fires when `spyglass_queue_oldest_pending_job_age_available` is 0. That includes the drivers that never report an age, such as `sqs` or `sync`: leave their connections out by `connection`, as below with a connection named `sqs`:
 
 ```yaml
 apiVersion: monitoring.coreos.com/v1
@@ -328,10 +328,11 @@ spec:
           expr: |
             max by (connection, queue) (spyglass_queue_oldest_pending_job_age_seconds{job="app"})
               > max by (connection, queue) (spyglass_queue_stuck_after_seconds{job="app"})
+            or min by (connection, queue) (spyglass_queue_oldest_pending_job_age_available{job="app", connection!="sqs"}) == 0
             or absent(spyglass_queue_oldest_pending_job_age_available{job="app"})
           for: 5m
           annotations:
-            summary: "Queue {{ $labels.connection }} / {{ $labels.queue }} of app is stuck, or its queue metrics are missing."
+            summary: "Queue {{ $labels.connection }} / {{ $labels.queue }} of app is stuck or cannot be read, or its queue metrics are missing."
 ```
 
 ## Stored data
