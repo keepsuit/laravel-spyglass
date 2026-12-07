@@ -25,9 +25,9 @@ class MonitoringController
      */
     public static function enabled(string $endpoint): bool
     {
-        $token = config("spyglass.monitoring.{$endpoint}.token");
+        $token = config("spyglass.{$endpoint}.token");
 
-        return (bool) config("spyglass.monitoring.{$endpoint}.enabled") && ($token === null || is_string($token));
+        return (bool) config("spyglass.{$endpoint}.enabled") && ($token === null || is_string($token));
     }
 
     /**
@@ -35,7 +35,7 @@ class MonitoringController
      */
     protected static function token(string $endpoint): ?string
     {
-        $token = config("spyglass.monitoring.{$endpoint}.token");
+        $token = config("spyglass.{$endpoint}.token");
 
         return is_string($token) && trim($token) !== '' ? $token : null;
     }
@@ -64,7 +64,7 @@ class MonitoringController
 
         try {
             $age = app(Heartbeats::class)->schedulerAge();
-            $late = config('spyglass.monitoring.health.scheduler_late_after');
+            $late = config('spyglass.health.scheduler_late_after');
 
             if ($age === null || $age > (is_numeric($late) ? (int) $late : 300)) {
                 $failing[] = ['key' => 'scheduler', 'status' => $age === null ? 'unknown' : 'late'];
