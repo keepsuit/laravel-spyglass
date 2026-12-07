@@ -93,6 +93,7 @@ it('rejects a module whose name cannot be its kind or is taken', function (strin
     'reserved for the heartbeats' => 'heartbeat',
     'reserved for the overview' => 'overview',
     'reserved for the module list' => 'modules',
+    'reserved for the monitoring endpoints' => 'monitoring',
     'taken by a registered module' => 'notes',
     'taken by a configured module' => 'test',
     'taken by a package module left out of the config' => 'health',

@@ -190,6 +190,20 @@ _Avoid_: Rule, trigger, monitor
 What an **Alert condition** reports for a failing key: a subject, a few lines of detail and a link to the dashboard. The channels receive it as a notification when the key starts failing, as a reminder while it is still failing, and once when it recovers.
 _Avoid_: Incident, page
 
+### Monitoring endpoints
+
+**Health endpoint**:
+The URL an uptime monitor calls with its token: ok, or failing with the late **Scheduler heartbeat** and the **Health checks** in error.
+_Avoid_: Health check, status page, ping
+
+**Metrics endpoint**:
+The URL Prometheus scrapes with its token, exposing the **Scheduler heartbeat** and the **Metric families** of the enabled modules as gauges.
+_Avoid_: Exporter, stats
+
+**Metric family**:
+A gauge a **Module** declares for the **Metrics endpoint**, exposed as `spyglass_{name}` with one value per set of labels, such as the oldest pending job age of each queue. Read on every scrape.
+_Avoid_: Metric (the overview's figures), series, counter
+
 ### Dashboard and agents
 
 **Report**:

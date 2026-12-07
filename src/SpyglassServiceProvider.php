@@ -39,6 +39,7 @@ use Keepsuit\Spyglass\Commands\RetryCommand;
 use Keepsuit\Spyglass\Commands\ScheduleCommand;
 use Keepsuit\Spyglass\Commands\StatusCommand;
 use Keepsuit\Spyglass\Http\Controllers\DashboardController;
+use Keepsuit\Spyglass\Http\Controllers\MonitoringController;
 use Keepsuit\Spyglass\Http\Controllers\OverviewController;
 use Keepsuit\Spyglass\Http\Middleware\AcceptJson;
 use Keepsuit\Spyglass\Http\Middleware\Authorize;
@@ -222,6 +223,18 @@ class SpyglassServiceProvider extends PackageServiceProvider
             return;
         }
 
+        // Without the dashboard's domain, middleware and gate: an in-cluster scrape reaches the service by its own
+        // host name, and the endpoints check their token themselves, statelessly.
+        Route::prefix(trim((string) config('spyglass.path'), '/').'/monitoring')->name('spyglass.monitoring.')->group(function () {
+            foreach (['metrics', 'health'] as $endpoint) {
+                if (MonitoringController::enabled($endpoint)) {
+                    Route::get($endpoint, [MonitoringController::class, $endpoint])
+                        ->name($endpoint)
+                        ->middleware(config("spyglass.{$endpoint}.middleware", []));
+                }
+            }
+        });
+
         Route::domain(config('spyglass.domain'))
             ->prefix(config('spyglass.path'))
             ->middleware([...config('spyglass.middleware', []), Authorize::class])
@@ -271,7 +284,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
                 });
 
                 // Client-side routes. Unknown API paths stay JSON 404s.
-                Route::get('{view}', [DashboardController::class, 'index'])->where('view', '(?!api(/|$)|assets/).*')->name('view');
+                Route::get('{view}', [DashboardController::class, 'index'])->where('view', '(?!api(/|$)|assets/|monitoring(/|$)).*')->name('view');
             });
     }
 }

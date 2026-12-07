@@ -50,6 +50,26 @@ return [
     'schedule_monitor' => true,
 
     /*
+     * Endpoints for external monitoring, under `{path}/monitoring` on any domain, outside the dashboard middleware:
+     * each runs its own `middleware` instead, e.g. `throttle:60,1` or an IP allowlist. Each endpoint is registered
+     * only once enabled. With a token it requires it, else it is open. `metrics`: Prometheus text format, with the
+     * token as a bearer token. `health`: 200 or 503, with the token as a bearer token or the `token` query parameter.
+     * Its scheduler heartbeat fails when older than `scheduler_late_after` seconds, or unknown.
+     */
+    'metrics' => [
+        'enabled' => env('SPYGLASS_METRICS_ENABLED', false),
+        'token' => env('SPYGLASS_METRICS_TOKEN'),
+        'middleware' => [],
+    ],
+
+    'health' => [
+        'enabled' => env('SPYGLASS_HEALTH_ENABLED', false),
+        'token' => env('SPYGLASS_HEALTH_TOKEN'),
+        'middleware' => [],
+        'scheduler_late_after' => 300,
+    ],
+
+    /*
      * Alerts sent by `spyglass:monitor` when a condition starts failing and when it recovers. `channels` maps each
      * Laravel notification channel to its route, as `Notification::route()`; a channel without a route is skipped, and
      * without any no alert is evaluated. Slack needs `laravel/slack-notification-channel`. Each module turns its own

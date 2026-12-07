@@ -17,6 +17,7 @@ use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ExceptionsController;
+use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\Sources;
@@ -365,6 +366,11 @@ class ExceptionsModule extends Module
         $reports = app(Reports::class);
 
         return $reports->summary('unresolved exceptions', $reports->exceptions($since, unresolved: true, limit: Reports::MAX_LIMIT), 'spyglass:exceptions --unresolved');
+    }
+
+    public function metrics(): array
+    {
+        return [new Family('exception_groups_unresolved', 'Unresolved exception groups.', [[[], app(ExceptionQueries::class)->countUnresolved()]])];
     }
 
     public function alerts(): array

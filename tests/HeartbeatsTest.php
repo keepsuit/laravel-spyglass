@@ -273,3 +273,45 @@ it('shows the oldest pending job age of each queue on the queue page', function 
             ['default', null, 'Unavailable'],
         ]);
 });
+
+it('reads only the pending size and the oldest pending job of each queue, not the dashboard sizes', function () {
+    $calls = new ArrayObject;
+    config()->set('queue.connections.counting', ['driver' => 'counting']);
+    Queue::extend('counting', fn () => new class($calls) implements ConnectorInterface
+    {
+        public function __construct(public ArrayObject $calls) {}
+
+        public function connect(array $config)
+        {
+            return new class($this->calls, DB::connection(), 'jobs') extends DatabaseQueue
+            {
+                public function __construct(public ArrayObject $calls, ...$arguments)
+                {
+                    parent::__construct(...$arguments);
+                }
+
+                public function reservedSize($queue = null)
+                {
+                    $this->calls[] = 'reserved';
+
+                    return parent::reservedSize($queue);
+                }
+
+                public function delayedSize($queue = null)
+                {
+                    $this->calls[] = 'delayed';
+
+                    return parent::delayedSize($queue);
+                }
+            };
+        }
+    });
+    heartbeatQueue('counting', 'default');
+
+    expect(collect(app(QueueQueries::class)->heartbeats())->firstWhere('connection', 'counting'))->toMatchArray(['pending' => 0])
+        ->and($calls->getArrayCopy())->toBe([]);
+
+    app(QueueQueries::class)->sizes(now()->subDay());
+
+    expect($calls->getArrayCopy())->toBe(['reserved', 'delayed']);
+});

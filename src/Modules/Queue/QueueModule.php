@@ -28,6 +28,7 @@ use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\QueueController;
+use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\JobName;
@@ -498,6 +499,46 @@ class QueueModule extends Module
             'count' => $status['count'] + $stuck,
             'queues' => $queues,
         ];
+    }
+
+    public function metrics(): array
+    {
+        $families = [];
+
+        // Apart: the failed jobs stay exposed when the queue ages cannot be read, and the reverse.
+        try {
+            $queues = app(QueueQueries::class)->heartbeats();
+            $labels = fn (array $queue) => ['connection' => $queue['connection'], 'queue' => $queue['queue']];
+
+            array_push(
+                $families,
+                new Family(
+                    'queue_oldest_pending_job_age_seconds',
+                    'Age in seconds of the oldest pending job of the queue, 0 without one. Absent when the driver cannot report it.',
+                    array_values(array_map(fn (array $queue) => [$labels($queue), (int) $queue['oldest_pending_seconds']], array_filter($queues, fn (array $queue) => $queue['oldest_pending_seconds'] !== null))),
+                ),
+                new Family(
+                    'queue_oldest_pending_job_age_available',
+                    'Whether the driver reports the age of the oldest pending job of the queue.',
+                    array_map(fn (array $queue) => [$labels($queue), $queue['oldest_pending_seconds'] === null ? 0 : 1], $queues),
+                ),
+                new Family(
+                    'queue_stuck_after_seconds',
+                    'Seconds the oldest pending job of the queue can wait before the queue is stuck.',
+                    array_map(fn (array $queue) => [$labels($queue), $queue['stuck_after_seconds']], $queues),
+                ),
+            );
+        } catch (Throwable $e) {
+            Spyglass::report('Spyglass could not read the queue ages for the metrics', $e);
+        }
+
+        try {
+            $families[] = new Family('queue_failed_jobs', 'Failed jobs kept until retried, forgotten or pruned.', [[[], app(QueueQueries::class)->countFailedJobs()]]);
+        } catch (Throwable $e) {
+            Spyglass::report('Spyglass could not read the failed jobs for the metrics', $e);
+        }
+
+        return $families;
     }
 
     public function alerts(): array

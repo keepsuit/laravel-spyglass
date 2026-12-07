@@ -130,6 +130,11 @@ class ExceptionQueries
         );
     }
 
+    public function countUnresolved(): int
+    {
+        return $this->whereUnresolved($this->groupsTable())->count();
+    }
+
     /**
      * Where the group came from, most frequent first, with exact counts: occurrences are throttled.
      *
