@@ -50,6 +50,35 @@ return [
     'schedule_monitor' => true,
 
     /*
+     * Alerts sent by `spyglass:monitor` when a condition starts failing and when it recovers. `channels` maps each
+     * Laravel notification channel to its route, as `Notification::route()`; a channel without a route is skipped, and
+     * without any no alert is evaluated. Slack needs `laravel/slack-notification-channel`.
+     */
+    'alerts' => [
+        'channels' => [
+            'mail' => env('SPYGLASS_ALERTS_MAIL'),
+            'slack' => env('SPYGLASS_SLACK_WEBHOOK'),
+        ],
+        // Hours between reminders while a condition is still failing. Null: no reminder.
+        'remind_after' => null,
+        // Each needs its module enabled.
+        'conditions' => [
+            // A new exception group, or one reopened by a new occurrence.
+            'exceptions' => true,
+            // A scheduled task failed, interrupted or missed.
+            'schedule' => true,
+            // A queue stuck on two runs in a row.
+            'queues' => true,
+            // A health check in error.
+            'health' => true,
+            // Failed jobs per job class, over the last hour.
+            'failed_jobs' => false,
+            // Log messages at `critical` and above, over the last hour.
+            'logs' => false,
+        ],
+    ],
+
+    /*
      * Modules, in dashboard order. A module left out is disabled. Retention values are in days.
      */
     'modules' => [

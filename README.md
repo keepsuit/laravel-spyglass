@@ -37,7 +37,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
 | **Health** | Database and cache latency, pending jobs per queue, debug mode in production, PHP, Laravel and package versions, the deployed version |
 
-Not available yet: alerts, monitoring endpoints and on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
+Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. Not available yet: monitoring endpoints and on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
 
 ## Requirements
 
@@ -53,12 +53,14 @@ Install the package with Composer:
 composer require keepsuit/laravel-spyglass
 ```
 
-Publish and run the migration, which creates every Spyglass table:
+Publish and run the migrations, which create every Spyglass table:
 
 ```bash
 php artisan vendor:publish --tag="spyglass-migrations"
 php artisan migrate
 ```
+
+When upgrading from 0.2, publish only the new migration, `create_spyglass_alerts_table`, which creates `spyglass_alerts`: copy it from `vendor/keepsuit/laravel-spyglass/database/migrations` into `database/migrations` with a timestamp prefix, as `vendor:publish` would, and run `php artisan migrate`. Publishing the tag again would also publish `create_spyglass_tables` a second time.
 
 The tables are created on the `SPYGLASS_DB_CONNECTION` connection, or on the default connection when it is not set. In a multi-tenant application, keep the migration with the central migrations (for example `database/migrations`, not a tenant migrations path): Spyglass stores the entries of every tenant in one place, filterable by scope.
 
@@ -188,6 +190,38 @@ A stopped scheduler or a stuck queue produces no event, so Spyglass reads them a
 | `redis` | Supported, from the `createdAt` of the job at the head of the queue, set when the job is dispatched: a delayed or released job counts from its dispatch, so it can read as stuck as soon as it becomes pending |
 | `failover` | As the connection that stores the jobs, the first one while it works. If an existing connection is turned into a `failover` wrapper, its retained `<old connection>:<queue>` aggregates can count a stuck queue twice until they age out of `retention.aggregates` |
 | `sqs`, `beanstalkd`, `sync`, `null` and other drivers | Unavailable: Laravel does not report it, and Spyglass shows it as unavailable |
+
+### Alerts
+
+`spyglass:monitor` also evaluates the alert conditions on every run and notifies the `alerts.channels` when a condition starts failing and when it recovers. Each channel is a Laravel notification channel with its route, and the notification is sent on demand, as `Notification::route()` does:
+
+```php
+'alerts' => [
+    'channels' => [
+        'mail' => ['ops@example.com'],
+        'slack' => env('SPYGLASS_SLACK_WEBHOOK'),
+    ],
+],
+```
+
+A channel without a route is skipped, and without any channel no condition is evaluated: the heartbeat is still recorded. Mail and Slack are built in; Slack needs `laravel/slack-notification-channel` (`composer require laravel/slack-notification-channel`), with a webhook URL or, with a bot token in `services.slack.notifications`, a channel name as the route. Another installed channel works by adding its key when it builds its message from the notification's `toArray()`: `subject`, `state` (`failing`, `reminder` or `resolved`), `lines`, `url` and `prompt_url`.
+
+| Condition | Key | Failing | Recovers | Default |
+|---|---|---|---|---|
+| `exceptions` | Fingerprint | A new exception group, or one reopened by a new occurrence, seen in the last hour | Resolved | On |
+| `schedule` | Task | The last run failed or was interrupted, or a run was missed | The task is no longer failing, or is removed | On |
+| `queues` | `connection:queue` | Stuck on two runs in a row | Not stuck | On |
+| `health` | Check | A health check in error | Ok or info | On |
+| `failed_jobs` | Job class | A failed job in the last hour | No failed job for an hour | Off |
+| `logs` | Log level and message | An entry at `critical` or above in the last hour | No entry for an hour | Off |
+
+Turn each one on or off under `alerts.conditions`; a condition needs its module enabled. Notifications are sent when a condition key starts failing and when it recovers, once per channel. With `alerts.remind_after` set to a number of hours, a key still failing is notified again every that many hours (off by default). The state is kept in `spyglass_alerts`, not in the cache, so a cache flush does not send everything again.
+
+- **Unknown is not ok.** A queue whose age is unavailable and a health check with a warning, such as one skipped for the time budget, neither start nor end an alert.
+- **Queues.** On redis the age counts from the dispatch, so a delayed job reaching the head of the queue reads as stuck for a moment: a queue must be stuck on two runs of `spyglass:monitor` in a row.
+- **The first run.** Exceptions, failed jobs and logs only start an alert from what happened in the last hour, at most 100 per condition and run, so enabling alerts does not send the whole backlog.
+- **Failures.** A channel that throws is logged at most once a minute and retried on the next run; the channels that succeeded are not sent the same alert again. A condition that throws does not stop the others. Alerts are sent right away, never queued: an alert for a stuck queue must not wait in it.
+- **Content.** The application name, the condition and a few lines of detail, a link to the dashboard page and, for exceptions and failed or interrupted tasks, to the Markdown report that the page's "Copy prompt" button copies. Never a trace, a log context or the Context keys: alerts end up in mailboxes and chats.
 
 ## Stored data
 

@@ -70,13 +70,13 @@ it('keeps the application working when the storage server is unreachable', funct
     DB::connection($name)->setPdo($pdo);
 });
 
-it('publishes a single migration for every table', function () {
+it('publishes the migrations, in order', function () {
     $this->artisan('vendor:publish', ['--tag' => 'spyglass-migrations'])->assertSuccessful();
 
-    $published = glob(database_path('migrations/*_create_spyglass_tables.php'));
+    $published = glob(database_path('migrations/*_create_spyglass_*.php'));
 
     try {
-        expect($published)->toHaveCount(1);
+        expect(array_map(fn (string $file) => substr(basename($file), 18), $published))->toBe(['create_spyglass_tables.php', 'create_spyglass_alerts_table.php']);
     } finally {
         array_map(unlink(...), $published);
     }

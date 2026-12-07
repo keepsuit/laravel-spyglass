@@ -97,6 +97,30 @@ class ExceptionQueries
     }
 
     /**
+     * Unresolved groups last seen since `$since`, at most `$limit`, last seen first, or among `$fingerprints`, all of them.
+     * `resolved_at` is kept: set, the group was reopened.
+     *
+     * @param  list<string>  $fingerprints
+     * @return list<object>
+     */
+    public function unresolved(CarbonInterface $since, array $fingerprints = [], int $limit = 100): array
+    {
+        $groups = $this->whereUnresolved($this->groupsTable())
+            ->where(ExceptionsModule::GROUPS.'.last_seen_at', '>=', $since->copy()->utc()->format('Y-m-d H:i:s.v'))
+            ->orderByDesc(ExceptionsModule::GROUPS.'.last_seen_at')
+            ->limit($this->clamp($limit))
+            ->get()
+            ->all();
+
+        // Chunked: SQLite binds at most 999 parameters in older builds.
+        foreach (array_chunk($fingerprints, 500) as $chunk) {
+            array_push($groups, ...$this->whereUnresolved($this->groupsTable())->whereIn(ExceptionsModule::GROUPS.'.signature', $chunk)->get()->all());
+        }
+
+        return array_values($groups);
+    }
+
+    /**
      * Where the group came from, most frequent first, with exact counts: occurrences are throttled.
      *
      * @return array<int, stdClass>
