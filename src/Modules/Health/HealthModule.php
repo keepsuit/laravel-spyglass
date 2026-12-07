@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Http\Controllers\HealthController;
+use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\Text;
 
@@ -38,6 +39,19 @@ class HealthModule extends Module
             'has_more' => false,
             'items' => array_map(fn (array $check) => array_intersect_key($check, array_flip(['key', 'label', 'status', 'value', 'message'])), $checks),
         ];
+    }
+
+    public function metrics(): array
+    {
+        $samples = [];
+
+        foreach (app(SharedChecks::class)->checks() as $check) {
+            foreach (['ok', 'info', 'warning', 'error'] as $status) {
+                $samples[] = [['check' => $check['key'], 'status' => $status], $check['status'] === $status ? 1 : 0];
+            }
+        }
+
+        return [new Family('health_check_status', 'Status of each health check, 1 for the current one.', $samples)];
     }
 
     public function alerts(): array

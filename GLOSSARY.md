@@ -197,8 +197,12 @@ The URL an uptime monitor calls with its token: ok, or failing with the late **S
 _Avoid_: Health check, status page, ping
 
 **Metrics endpoint**:
-The URL Prometheus scrapes with its token, exposing the heartbeats and the counts of the modules as gauges.
+The URL Prometheus scrapes with its token, exposing the **Scheduler heartbeat** and the **Metric families** of the enabled modules as gauges.
 _Avoid_: Exporter, stats
+
+**Metric family**:
+A gauge a **Module** declares for the **Metrics endpoint**, exposed as `spyglass_{name}` with one value per set of labels, such as the oldest pending job age of each queue. Read on every scrape.
+_Avoid_: Metric (the overview's figures), series, counter
 
 ### Dashboard and agents
 

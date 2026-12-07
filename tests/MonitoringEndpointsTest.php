@@ -9,12 +9,14 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
-use Keepsuit\Spyglass\Http\Controllers\MonitoringController;
+use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
+use Keepsuit\Spyglass\Modules\Health\SharedChecks;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Sources;
+use Keepsuit\Spyglass\Tests\Fixtures\MeteredModule;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
 use Keepsuit\Spyglass\Tests\Fixtures\WithMonitoringEndpoints;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -275,7 +277,7 @@ describe('metrics', function () {
             $checks = Mockery::mock(HealthQueries::class);
             $checks->shouldReceive('checks')->once()->andReturn([['key' => 'database:mysql', 'label' => 'Database mysql', 'status' => $status, 'value' => null, 'message' => null]]);
             app()->instance(HealthQueries::class, $checks);
-            app()->bind(MonitoringController::class, fn () => new class(app(Spyglass::class), $host) extends MonitoringController
+            app()->bind(SharedChecks::class, fn () => new class(app(Spyglass::class), $host) extends SharedChecks
             {
                 public function __construct(Spyglass $spyglass, protected string $name)
                 {
@@ -287,8 +289,6 @@ describe('metrics', function () {
                     return $this->name;
                 }
             });
-            // The route keeps the controller it resolved.
-            app('router')->getRoutes()->getByName('spyglass.monitoring.health')->flushController();
         };
 
         $onHost('pod-a', 'error');
@@ -303,14 +303,13 @@ describe('metrics', function () {
         $checks = Mockery::mock(HealthQueries::class);
         $checks->shouldReceive('checks')->twice()->andReturn([['key' => 'database:mysql', 'label' => 'Database mysql', 'status' => 'ok', 'value' => null, 'message' => null]]);
         app()->instance(HealthQueries::class, $checks);
-        app()->bind(MonitoringController::class, fn () => new class(app(Spyglass::class)) extends MonitoringController
+        app()->bind(SharedChecks::class, fn () => new class(app(Spyglass::class)) extends SharedChecks
         {
             protected function host(): ?string
             {
                 return null;
             }
         });
-        app('router')->getRoutes()->getByName('spyglass.monitoring.health')->flushController();
 
         $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
         $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
@@ -329,6 +328,96 @@ describe('metrics', function () {
 
         $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])
             ->assertSee('spyglass_queue_oldest_pending_job_age_seconds{connection="database",queue="we\"ird\\\\q\nx"} 0', escape: false);
+    });
+});
+
+describe('module metrics', function () {
+    beforeEach(function () {
+        config()->set('spyglass.modules.'.MeteredModule::class, ['enabled' => true]);
+        MeteredModule::$families = fn () => [];
+    });
+
+    it('exposes the families of a custom module under the spyglass_ prefix', function () {
+        MeteredModule::$families = fn () => [
+            new Family('metered_deploys', "Deploys, by\\ \"stage\"\nper app.", [[['stage' => "pro\"d\\x\ny"], 3], [['stage' => 'staging'], 1.5]]),
+            new Family('metered_up', 'Up.', [[[], 1]]),
+        ];
+
+        $body = $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()->getContent();
+
+        expect($body)->toContain(<<<'TEXT'
+            # HELP spyglass_metered_deploys Deploys, by\\ "stage"\nper app.
+            # TYPE spyglass_metered_deploys gauge
+            spyglass_metered_deploys{stage="pro\"d\\x\ny"} 3
+            spyglass_metered_deploys{stage="staging"} 1.5
+            # HELP spyglass_metered_up Up.
+            # TYPE spyglass_metered_up gauge
+            spyglass_metered_up 1
+
+            TEXT);
+    });
+
+    it('leaves out a module whose metrics cannot be read, and renders the others', function () {
+        MeteredModule::$families = fn () => throw new RuntimeException('Metered down');
+
+        $body = $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()->getContent();
+
+        expect($body)->not->toContain('spyglass_metered')
+            ->toContain('spyglass_queue_failed_jobs 0')
+            ->toContain('spyglass_health_check_status{');
+        expect($this->spyglassErrors)->toHaveCount(1)
+            ->and($this->spyglassErrors[0]->message)->toStartWith('Spyglass could not read the metered metrics: Metered down');
+        $this->spyglassErrors = [];
+    });
+
+    it('keeps the first family of a name and leaves out the later ones', function () {
+        MeteredModule::$families = fn () => [
+            new Family('queue_failed_jobs', 'Shadowing the queue module.', [[[], 99]]),
+            new Family('scheduler_heartbeat_age_seconds', 'Shadowing the heartbeat.', [[[], 99]]),
+            new Family('metered_up', 'Up.', [[[], 1]]),
+        ];
+
+        $body = $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()->getContent();
+
+        expect($body)->toContain("# TYPE spyglass_queue_failed_jobs gauge\nspyglass_queue_failed_jobs 0\n")
+            ->toContain('spyglass_metered_up 1')
+            ->not->toContain(' 99')
+            ->and(substr_count($body, '# TYPE spyglass_queue_failed_jobs '))->toBe(1)
+            ->and(substr_count($body, '# TYPE spyglass_scheduler_heartbeat_age_seconds '))->toBe(1);
+        expect($this->spyglassErrors)->toHaveCount(1)
+            ->and($this->spyglassErrors[0]->message)->toStartWith('Spyglass could not read the spyglass_queue_failed_jobs, spyglass_scheduler_heartbeat_age_seconds metrics: Spyglass metric [spyglass_queue_failed_jobs] of [metered] is already exposed by [queue].');
+        $this->spyglassErrors = [];
+    });
+
+    it('rejects a name or a label name Prometheus would refuse, and the spyglass_ prefix', function (string $name, array $labels) {
+        expect(fn () => new Family($name, 'Help.', [[$labels, 1]]))->toThrow(InvalidArgumentException::class);
+    })->with([
+        'prefixed' => ['spyglass_metered_up', []],
+        'dash' => ['metered-up', []],
+        'leading digit' => ['1metered', []],
+        'colon' => ['metered:up', []],
+        'empty' => ['', []],
+        'label with a dash' => ['metered_up', ['the-stage' => 'x']],
+        'reserved label' => ['metered_up', ['__name__' => 'x']],
+    ]);
+
+    it('leaves out a module declaring an invalid name', function () {
+        MeteredModule::$families = fn () => [new Family('metered-up', 'Up.', [[[], 1]])];
+
+        $body = $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()->getContent();
+
+        expect($body)->not->toContain('metered')
+            ->toContain('spyglass_queue_failed_jobs 0');
+        expect($this->spyglassErrors)->toHaveCount(1)
+            ->and($this->spyglassErrors[0]->message)->toContain('Spyglass metric [metered-up] must be');
+        $this->spyglassErrors = [];
+    });
+
+    it('spells the special float values as Prometheus does', function () {
+        MeteredModule::$families = fn () => [new Family('metered_ratio', 'Ratio.', [[['v' => 'nan'], NAN], [['v' => 'up'], INF], [['v' => 'down'], -INF], [['v' => 'big'], 1.0e25]])];
+
+        $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])
+            ->assertSee("spyglass_metered_ratio{v=\"nan\"} NaN\nspyglass_metered_ratio{v=\"up\"} +Inf\nspyglass_metered_ratio{v=\"down\"} -Inf\nspyglass_metered_ratio{v=\"big\"} 1.0E+25\n", escape: false);
     });
 });
 

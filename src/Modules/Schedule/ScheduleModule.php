@@ -30,6 +30,7 @@ use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ScheduleController;
+use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\Sources;
@@ -781,6 +782,11 @@ class ScheduleModule extends Module
         $reports = app(Reports::class);
 
         return $reports->summary('failing tasks', $reports->schedule(failed: true, limit: Reports::LISTED), 'spyglass:schedule --failed');
+    }
+
+    public function metrics(): array
+    {
+        return [new Family('schedule_failing_tasks', 'Scheduled tasks whose last run failed or was interrupted, or with a missed run.', [[[], app(Reports::class)->schedule(failed: true)['total']]])];
     }
 
     public function alerts(): array

@@ -4,6 +4,7 @@ namespace Keepsuit\Spyglass\Modules;
 
 use Carbon\CarbonInterface;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Metrics\Family;
 
 /**
  * One area of the dashboard with its own entries, configuration and retention. Extend it to add a custom module.
@@ -69,6 +70,17 @@ abstract class Module
      * @return list<Condition>
      */
     public function alerts(): array
+    {
+        return [];
+    }
+
+    /**
+     * Gauges of the metrics endpoint while the module is enabled, read on every scrape: keep them cheap. Each is
+     * exposed as `spyglass_{name}`; prefix the names with the module name. A name already exposed is left out.
+     *
+     * @return list<Family>
+     */
+    public function metrics(): array
     {
         return [];
     }
