@@ -563,6 +563,18 @@ describe('denials', function () {
         }
     })->with(['null' => null, 'empty' => '', 'blank' => '   ', 'integer' => 123, 'array' => [['x']]]);
 
+    it('turns both endpoints off while disabled, even from cached routes', function () {
+        $app = $this->bootApplication(['spyglass.monitoring.enabled' => false]);
+
+        expect(routeMatches($app, '/spyglass/monitoring/health'))->toBeFalse()
+            ->and(routeMatches($app, '/spyglass/monitoring/metrics'))->toBeFalse();
+
+        config()->set('spyglass.monitoring.enabled', false);
+
+        $this->getJson('/spyglass/monitoring/health', ['Authorization' => 'Bearer health-secret'])->assertNotFound();
+        $this->getJson('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertNotFound();
+    });
+
     it('does not register an endpoint whose token is not set', function (mixed $token) {
         $app = $this->bootApplication(['spyglass.monitoring.health.token' => $token, 'spyglass.monitoring.metrics.token' => $token]);
 

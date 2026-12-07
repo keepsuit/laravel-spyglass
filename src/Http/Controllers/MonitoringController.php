@@ -21,10 +21,14 @@ class MonitoringController
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * The token of the endpoint, null when it is off: anything but a non-blank string.
+     * The token of the endpoint, null when it is off: monitoring disabled, or anything but a non-blank string.
      */
     public static function token(string $endpoint): ?string
     {
+        if (! config('spyglass.monitoring.enabled', true)) {
+            return null;
+        }
+
         $token = config("spyglass.monitoring.{$endpoint}.token");
 
         return is_string($token) && trim($token) !== '' ? $token : null;

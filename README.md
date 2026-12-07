@@ -237,7 +237,7 @@ Modules\Logs\LogsModule::class => [
 
 ### Monitoring endpoints
 
-Two endpoints let external monitoring check the application, including a stopped scheduler, which `spyglass:monitor` cannot report on its own. Each is registered only once its token is set: without it, its URL answers 404.
+Two endpoints let external monitoring check the application, including a stopped scheduler, which `spyglass:monitor` cannot report on its own. Each is registered only once its token is set, and neither while `monitoring.enabled` (`SPYGLASS_MONITORING_ENABLED`) is `false`: an endpoint that is off answers 404.
 
 ```dotenv
 SPYGLASS_METRICS_TOKEN=a-long-random-string

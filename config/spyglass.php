@@ -51,12 +51,14 @@ return [
 
     /*
      * Endpoints for external monitoring, under `{path}/monitoring` on any domain, outside the dashboard middleware:
-     * `middleware` runs instead, e.g. `throttle:60,1` or an IP allowlist. Each route is registered only once its token
-     * is set. `metrics`: Prometheus text format, with the token as a bearer token. `health`: 200 or 503, with the token
+     * `middleware` runs instead, e.g. `throttle:60,1` or an IP allowlist. Each route is registered only while
+     * `enabled` and once its token is set. `metrics`: Prometheus text format, with the token as a bearer token. `health`: 200 or 503, with the token
      * as a bearer token or the `token` query parameter. Its scheduler heartbeat fails when older than
      * `scheduler_late_after` seconds, or unknown.
      */
     'monitoring' => [
+        'enabled' => env('SPYGLASS_MONITORING_ENABLED', true),
+
         'middleware' => [],
 
         'metrics' => [
