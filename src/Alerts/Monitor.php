@@ -2,14 +2,17 @@
 
 namespace Keepsuit\Spyglass\Alerts;
 
+use Carbon\CarbonInterface;
+use Closure;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
-use Keepsuit\Spyglass\Modules\Logs\LogsModule;
-use Keepsuit\Spyglass\Modules\Queue\QueueModule;
+use Keepsuit\Spyglass\Modules\Logs\LogQueries;
+use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
@@ -18,27 +21,22 @@ use stdClass;
 use Throwable;
 
 /**
- * Evaluates the alert conditions and notifies the `alerts.channels` when one starts failing, is still failing after
+ * Evaluates the alert conditions and notifies the `alerts.channels` when a key starts failing, is still failing after
  * `alerts.remind_after` hours, and recovers. Each condition reports its keys as an alert (failing) or `false` (ok); a key
  * it leaves out is unknown and keeps its state.
  *
- * @phpstan-type Alert array{subject: string, resolved: string, lines: list<string>, path: string, prompt: ?string}
+ * An alert's `episode` changes when the failure is a new one even though the key never read ok in between, such as an
+ * exception resolved and reopened between two runs. Its `active_at`, when set, is the last time the failure showed:
+ * no reminder without a new one.
+ *
+ * @phpstan-type Alert array{subject: string, resolved: string, lines: list<string>, path: string, prompt: ?string, episode?: ?string, active_at?: ?string}
+ * @phpstan-type Condition array{module: string, evaluate: Closure(list<string>): array<string, Alert|false>, confirm?: bool}
  *
  * @internal
  */
 class Monitor
 {
     public const string TABLE = 'spyglass_alerts';
-
-    /** Conditions, with the module each one needs. */
-    public const array CONDITIONS = [
-        'exceptions' => 'exceptions',
-        'schedule' => 'schedule',
-        'queues' => 'queue',
-        'health' => 'health',
-        'failed_jobs' => 'queue',
-        'logs' => 'logs',
-    ];
 
     /**
      * Minutes back a new exception, failed job or log entry is looked for, and without a new failed job or log entry
@@ -49,43 +47,89 @@ class Monitor
     /** Alerts a condition starts at most per run: the first run after an outage must not flood the channels. */
     protected const int LIMIT = 100;
 
+    /** Seconds the run lock lasts, and the seconds a run sends for, well within it. */
+    protected const int LOCK = 300;
+
+    protected const int SEND_FOR = 240;
+
+    /** Hours after which a key its condition no longer reports is forgotten. */
+    protected const int FORGET_AFTER = 24;
+
+    protected ?CarbonInterface $deadline = null;
+
     public function __construct(protected Spyglass $spyglass) {}
+
+    public function run(): void
+    {
+        $channels = $this->channels();
+
+        if ($channels === []) {
+            return;
+        }
+
+        $this->deadline = Date::now()->addSeconds(self::SEND_FOR);
+        $lock = $this->lock();
+
+        if ($lock === false) {
+            return;
+        }
+
+        try {
+            // Its own failures must not feed the exceptions and logs conditions.
+            $this->spyglass->ignore(fn () => $this->evaluate($channels));
+        } catch (Throwable $e) {
+            $this->spyglass->report('Spyglass could not evaluate the alerts', $e);
+        } finally {
+            try {
+                $lock?->release();
+            } catch (Throwable) {
+                // It expires on its own.
+            }
+        }
+    }
+
+    /**
+     * @return array<string, Condition>
+     */
+    protected function conditions(): array
+    {
+        return [
+            'exceptions' => ['module' => 'exceptions', 'evaluate' => $this->exceptions(...)],
+            'schedule' => ['module' => 'schedule', 'evaluate' => $this->schedule(...)],
+            // On redis a delayed job reaching the head reads stuck for a moment: stuck on two runs in a row.
+            'queues' => ['module' => 'queue', 'evaluate' => $this->queues(...), 'confirm' => true],
+            'health' => ['module' => 'health', 'evaluate' => $this->health(...)],
+            'failed_jobs' => ['module' => 'queue', 'evaluate' => $this->failedJobs(...)],
+            'logs' => ['module' => 'logs', 'evaluate' => $this->logs(...)],
+        ];
+    }
 
     /**
      * The configured channels with a route: `env()` leaves the unset ones null.
      *
      * @return array<string, mixed>
      */
-    protected static function channels(): array
+    protected function channels(): array
     {
         return array_filter((array) config('spyglass.alerts.channels', []), fn ($route) => filled($route));
     }
 
-    public function run(): void
+    /**
+     * The lock against an overlapping run, which would send the same alerts. Null without one, false when another run
+     * holds it.
+     */
+    protected function lock(): Lock|false|null
     {
-        $channels = self::channels();
-
-        if ($channels === []) {
-            return;
-        }
-
         try {
-            // An overlapping run would send its alerts twice. Expires on its own if the process dies.
             $store = $this->spyglass->cache()->getStore();
-            $lock = $store instanceof LockProvider ? $store->lock('spyglass:monitor', 300) : null;
+            $lock = $store instanceof LockProvider ? $store->lock('spyglass:monitor', self::LOCK) : null;
 
-            if ($lock !== null && ! $lock->get()) {
-                return;
-            }
-
-            try {
-                // Its own failures must not feed the exceptions and logs conditions.
-                $this->spyglass->ignore(fn () => $this->evaluate($channels));
-            } finally {
-                $lock?->release();
-            }
+            return $lock === null || $lock->get() ? $lock : false;
         } catch (Throwable $e) {
-            $this->spyglass->report('Spyglass could not evaluate the alerts', $e);
+            // A duplicate during a cache outage beats no alert, such as the one for the cache itself.
+            $this->spyglass->report('Spyglass could not lock the alerts, evaluated without the lock', $e);
+
+            return null;
         }
     }
 
@@ -94,38 +138,47 @@ class Monitor
      */
     protected function evaluate(array $channels): void
     {
-        foreach (self::CONDITIONS as $condition => $module) {
-            if (! config("spyglass.alerts.conditions.{$condition}") || ! $this->spyglass->enabled($module)) {
+        $evaluated = [];
+
+        foreach ($this->conditions() as $condition => $definition) {
+            if (! config("spyglass.alerts.conditions.{$condition}") || ! $this->spyglass->enabled($definition['module'])) {
                 continue;
             }
 
+            $evaluated[] = $condition;
+
             try {
-                $this->update($condition, $channels);
+                $this->update($condition, $definition, $channels);
             } catch (Throwable $e) {
                 $this->spyglass->report("Spyglass could not evaluate the {$condition} alerts", $e);
             }
         }
+
+        // Without an evaluation there is no recovery to tell, and a key coming back long after is a new failure.
+        $this->table()
+            ->where(fn (Builder $query) => $query
+                ->whereNotIn('condition', $evaluated)
+                ->orWhere('evaluated_at', '<', $this->stamp(Date::now()->subHours(self::FORGET_AFTER))))
+            ->delete();
     }
 
     /**
-     * @param  key-of<self::CONDITIONS>  $condition
+     * @param  Condition  $definition
      * @param  array<string, mixed>  $channels
      */
-    protected function update(string $condition, array $channels): void
+    protected function update(string $condition, array $definition, array $channels): void
     {
         $rows = $this->table()->where('condition', $condition)->get()->keyBy('key');
-        $keys = array_values(array_map(strval(...), $rows->keys()->all()));
-        $remind = config('spyglass.alerts.remind_after');
-        $now = Date::now('UTC');
+        $now = Date::now();
 
-        $results = match ($condition) {
-            'exceptions' => $this->exceptions($keys),
-            'schedule' => $this->schedule($keys),
-            'queues' => $this->queues(),
-            'health' => $this->health(),
-            'failed_jobs' => $this->failedJobs($keys),
-            'logs' => $this->logs($keys),
-        };
+        try {
+            $results = $definition['evaluate'](array_values(array_map(strval(...), $rows->keys()->all())));
+        } catch (Throwable $e) {
+            // A pending key is confirmed only by the next evaluation.
+            $this->table()->where('condition', $condition)->where('status', 'pending')->delete();
+
+            throw $e;
+        }
 
         foreach ($results as $key => $alert) {
             $key = (string) $key;
@@ -139,32 +192,48 @@ class Monitor
                 continue;
             }
 
-            // On redis a delayed job reaching the head reads stuck for a moment: stuck on two runs in a row.
-            if ($row === null && $condition === 'queues') {
-                $this->save($condition, $key, 'pending', $alert, [], $now->format('Y-m-d H:i:s.v'));
+            /** @var Alert|null $stored */
+            $stored = $row === null ? null : json_decode($row->alert, true);
+            // Its failure supersedes a recovery still owed.
+            $fresh = $row === null || $row->status === 'resolved' || ($stored['episode'] ?? null) !== ($alert['episode'] ?? null);
+
+            if ($fresh && ($definition['confirm'] ?? false)) {
+                $this->save($condition, $key, 'pending', $alert, []);
 
                 continue;
             }
 
             /** @var array<string, string> $notified */
-            $notified = $row === null ? [] : (array) json_decode($row->notified, true);
+            $notified = $fresh ? [] : (array) json_decode($row->notified, true);
 
             foreach ($channels as $channel => $route) {
                 $last = $notified[$channel] ?? null;
-                $due = $last === null || (is_numeric($remind) && $remind > 0 && Date::parse($last, 'UTC')->addHours((float) $remind)->lte($now));
 
-                if ($due && $this->send($channel, $route, $alert, $last === null ? 'failing' : 'reminder')) {
-                    $notified[$channel] = $now->format('Y-m-d H:i:s.v');
+                if (($last === null || $this->remind($last, $alert, $now)) && $this->send($channel, $route, $alert, $last === null ? 'failing' : 'reminder')) {
+                    $notified[$channel] = $this->stamp($now);
                 }
             }
 
-            $this->save($condition, $key, 'failing', $alert, $notified, $row->failing_since ?? $now->format('Y-m-d H:i:s.v'));
+            $this->save($condition, $key, 'failing', $alert, $notified);
         }
 
-        // Unknown on this run: two runs in a row are no longer certain.
+        // Unknown on this run: a pending key is confirmed only by the next evaluation.
         foreach ($rows->where('status', 'pending') as $row) {
             $this->table()->where('id', $row->id)->delete();
         }
+    }
+
+    /**
+     * @param  Alert  $alert
+     */
+    protected function remind(string $last, array $alert, CarbonInterface $now): bool
+    {
+        $hours = config('spyglass.alerts.remind_after');
+        $last = Date::parse($last, 'UTC');
+
+        return is_numeric($hours) && $hours > 0
+            && $last->copy()->addHours((float) $hours)->lte($now)
+            && (($alert['active_at'] ?? null) === null || Date::parse($alert['active_at'], 'UTC')->gt($last));
     }
 
     /**
@@ -188,18 +257,23 @@ class Monitor
         if ($notified === []) {
             $this->table()->where('id', $row->id)->delete();
         } else {
-            $this->table()->where('id', $row->id)->update(['status' => 'resolved', 'notified' => json_encode($notified)]);
+            $this->table()->where('id', $row->id)->update(['status' => 'resolved', 'notified' => json_encode($notified), 'evaluated_at' => $this->stamp(Date::now())]);
         }
     }
 
     /**
-     * One channel at a time: a channel that throws must not keep the others from being told.
+     * One channel at a time: a channel that throws must not keep the others from being told. Past the deadline, the
+     * next run sends instead: the lock would expire first.
      *
      * @param  Alert  $alert
      * @param  'failing'|'reminder'|'resolved'  $state
      */
     protected function send(string $channel, mixed $route, array $alert, string $state): bool
     {
+        if ($this->deadline !== null && Date::now()->gt($this->deadline)) {
+            return false;
+        }
+
         try {
             (new AnonymousNotifiable)->route($channel, $route)->notifyNow(new AlertNotification($alert, $state));
 
@@ -215,7 +289,7 @@ class Monitor
      * @param  Alert  $alert
      * @param  array<string, string>  $notified
      */
-    protected function save(string $condition, string $key, string $status, array $alert, array $notified, string $failingSince): void
+    protected function save(string $condition, string $key, string $status, array $alert, array $notified): void
     {
         $this->table()->upsert([
             'condition' => $condition,
@@ -224,8 +298,8 @@ class Monitor
             'status' => $status,
             'alert' => json_encode($alert),
             'notified' => json_encode((object) $notified),
-            'failing_since' => $failingSince,
-        ], ['condition', 'key_hash'], ['status', 'alert', 'notified']);
+            'evaluated_at' => $this->stamp(Date::now()),
+        ], ['condition', 'key_hash'], ['status', 'alert', 'notified', 'evaluated_at']);
     }
 
     protected function table(): Builder
@@ -247,18 +321,22 @@ class Monitor
             $fingerprint = (string) data_get($group, 'fingerprint');
             $class = (string) data_get($group, 'class');
             $file = data_get($group, 'file');
+            $resolvedAt = data_get($group, 'resolved_at');
 
             $results[$fingerprint] = [
-                'subject' => (data_get($group, 'resolved_at') === null ? 'New' : 'Reopened')." exception: {$class}",
+                'subject' => ($resolvedAt === null ? 'New' : 'Reopened')." exception: {$class}",
                 'resolved' => "Exception resolved: {$class}",
                 'lines' => array_values(array_filter([
-                    $this->clip(data_get($group, 'message')),
+                    $this->message(data_get($group, 'message')),
                     $file === null ? null : 'Location: '.$file.':'.data_get($group, 'line'),
                     'Occurrences: '.data_get($group, 'count'),
                     'Last seen: '.$this->datetime(data_get($group, 'last_seen_at')),
                 ])),
                 'path' => 'exceptions/'.rawurlencode($fingerprint),
                 'prompt' => 'exceptions/'.rawurlencode($fingerprint).'?format=agent-markdown',
+                // The resolution it reopened: another one means it was resolved and reopened again.
+                'episode' => $resolvedAt === null ? null : (string) $resolvedAt,
+                'active_at' => (string) data_get($group, 'last_seen_at'),
             ];
         }
 
@@ -266,7 +344,8 @@ class Monitor
     }
 
     /**
-     * Tasks whose last run failed or was interrupted, or with a missed run. A task no longer listed is ok.
+     * Tasks whose last run failed or was interrupted, or with a missed run. A task no longer listed is ok; one whose
+     * last run is still running is unknown.
      *
      * @param  list<string>  $tasks  failing so far
      * @return array<string, Alert|false>
@@ -276,21 +355,30 @@ class Monitor
         $results = array_fill_keys($tasks, false);
 
         foreach (app(ScheduleQueries::class)->tasks() as $task) {
+            $status = $task['last_run']['status'] ?? null;
+
+            if (! $task['removed'] && ! $task['missed'] && $status === 'running') {
+                unset($results[$task['key']]);
+
+                continue;
+            }
+
             if ($task['removed'] || ! ScheduleQueries::failing($task)) {
                 $results[$task['key']] = false;
 
                 continue;
             }
 
-            $status = $task['missed'] ? 'missed' : (string) $task['last_run']['status'];
+            // The arguments of a command can hold secrets.
+            $name = in_array($task['type'], ['command', 'exec'], true) ? (string) strtok((string) $task['label'], ' ') : (string) $task['label'];
+            $status = $task['missed'] ? 'missed' : (string) $status;
 
             $results[$task['key']] = [
-                'subject' => "Scheduled task {$status}: {$task['label']}",
-                'resolved' => "Scheduled task recovered: {$task['label']}",
+                'subject' => "Scheduled task {$status}: {$name}",
+                'resolved' => "Scheduled task recovered: {$name}",
                 'lines' => array_values(array_filter([
-                    $task['command'] === null ? null : 'Command: '.$this->clip($task['command']),
                     $task['missed'] ? null : 'Started: '.$this->datetime($task['last_run']['started_at']),
-                    isset($task['last_run']['exit_code']) ? 'Exit code: '.$task['last_run']['exit_code'] : null,
+                    isset($task['last_run']['exit_code']) && ! $task['missed'] ? 'Exit code: '.$task['last_run']['exit_code'] : null,
                 ])),
                 'path' => 'schedule/'.rawurlencode($task['key']),
                 'prompt' => $task['missed'] ? null : 'schedule/'.rawurlencode($task['key']).'?format=agent-markdown',
@@ -345,7 +433,7 @@ class Monitor
                 $results[$check['key']] = $check['status'] === 'error' ? [
                     'subject' => "Health check in error: {$check['label']}",
                     'resolved' => "Health check recovered: {$check['label']}",
-                    'lines' => array_filter([$this->clip($check['message'])]),
+                    'lines' => array_filter([$this->message($check['message'])]),
                     'path' => 'health',
                     'prompt' => null,
                 ] : false;
@@ -363,22 +451,24 @@ class Monitor
      */
     protected function failedJobs(array $jobs): array
     {
-        $query = fn () => $this->spyglass->connection()->table(QueueModule::FAILED_JOBS)
-            ->select('job')
-            ->selectRaw('count(*) as count, max(failed_at) as last_failed_at')
-            ->where('failed_at', '>=', Spyglass::utc(Date::now()->subMinutes(self::WINDOW)))
-            ->groupBy('job');
+        $results = array_fill_keys($jobs, false);
 
-        return $this->recent($jobs, $query, 'job', fn (stdClass $row) => [
-            'subject' => "Failed jobs: {$row->job}",
-            'resolved' => 'No failed jobs for '.self::WINDOW." minutes: {$row->job}",
-            'lines' => [
-                'Failed in the last '.self::WINDOW.' minutes: '.$row->count,
-                'Last failed: '.$this->datetime($row->last_failed_at),
-            ],
-            'path' => 'queue?'.http_build_query(['job' => $row->job]),
-            'prompt' => null,
-        ]);
+        foreach (app(QueueQueries::class)->failedJobClasses(Date::now()->subMinutes(self::WINDOW), $jobs, self::LIMIT) as $row) {
+            $job = (string) data_get($row, 'job');
+
+            $results[$job] = [
+                'subject' => "Failed jobs: {$job}",
+                'resolved' => 'No failed jobs for '.self::WINDOW." minutes: {$job}",
+                'lines' => [
+                    'Failed in the last '.self::WINDOW.' minutes: '.data_get($row, 'count'),
+                    'Last failed: '.$this->datetime(data_get($row, 'last_failed_at')),
+                ],
+                'path' => 'queue?'.http_build_query(['job' => $job]),
+                'prompt' => 'queue/failed-jobs/'.rawurlencode((string) data_get($row, 'uuid')).'?format=agent-markdown',
+            ];
+        }
+
+        return $results;
     }
 
     /**
@@ -389,68 +479,42 @@ class Monitor
      */
     protected function logs(array $fingerprints): array
     {
-        $query = fn () => $this->spyglass->connection()->table(LogsModule::ENTRIES)
-            ->select('signature', 'level')
-            ->selectRaw('count(*) as count, max(id) as id, max(message) as message')
-            ->where('kind', 'log')
-            ->whereIn('level', ['critical', 'alert', 'emergency'])
-            ->where('recorded_at', '>=', Date::now('UTC')->subMinutes(self::WINDOW)->format('Y-m-d H:i:s.v'))
-            ->groupBy('signature', 'level');
+        $results = array_fill_keys($fingerprints, false);
 
-        return $this->recent($fingerprints, $query, 'signature', function (stdClass $row) {
-            $message = $this->clip($row->message, 100);
+        foreach (app(LogQueries::class)->messages(['critical', 'alert', 'emergency'], Date::now()->subMinutes(self::WINDOW), $fingerprints, self::LIMIT) as $row) {
+            $level = ucfirst((string) data_get($row, 'level'));
+            $message = $this->message(data_get($row, 'message'), 100);
 
-            return [
-                'subject' => ucfirst($row->level)." log: {$message}",
-                'resolved' => ucfirst($row->level).' log quiet for '.self::WINDOW." minutes: {$message}",
-                'lines' => [
-                    // Entries are throttled to one a minute per message, scope and source.
-                    'Entries in the last '.self::WINDOW.' minutes: at least '.$row->count,
-                ],
-                'path' => 'logs/'.$row->id,
+            $results[(string) data_get($row, 'fingerprint')] = [
+                'subject' => "{$level} log: {$message}",
+                'resolved' => "{$level} log quiet for ".self::WINDOW." minutes: {$message}",
+                // Entries are throttled to one a minute per message, scope and source.
+                'lines' => ['Entries in the last '.self::WINDOW.' minutes: at least '.data_get($row, 'count')],
+                'path' => 'logs/'.data_get($row, 'id'),
                 'prompt' => null,
             ];
-        });
-    }
-
-    /**
-     * The groups of `$query`: the most recent ones up to the limit, and those of the keys failing so far, which are ok
-     * when not found.
-     *
-     * @param  list<string>  $keys
-     * @param  callable(): Builder  $query
-     * @param  callable(stdClass): Alert  $alert
-     * @return array<string, Alert|false>
-     */
-    protected function recent(array $keys, callable $query, string $column, callable $alert): array
-    {
-        // Past the known keys: a new one must not wait behind them.
-        $known = array_flip($keys);
-        $rows = $query()->orderByDesc('count')->limit(self::LIMIT + count($keys))->get()
-            ->reject(fn (stdClass $row) => isset($known[(string) $row->{$column}]))
-            ->take(self::LIMIT)
-            ->all();
-
-        foreach (array_chunk($keys, 500) as $chunk) {
-            array_push($rows, ...$query()->whereIn($column, $chunk)->get()->all());
-        }
-
-        $results = array_fill_keys($keys, false);
-
-        foreach ($rows as $row) {
-            $results[(string) $row->{$column}] = $alert($row);
         }
 
         return $results;
     }
 
-    protected function clip(mixed $value, int $length = 200): ?string
+    /**
+     * The first line, clipped: a message can embed a stack trace.
+     */
+    protected function message(mixed $value, int $length = 200): ?string
     {
-        return $value === null || $value === '' ? null : Text::clip((string) $value, $length).(mb_strlen((string) $value) > $length ? '…' : '');
+        $line = trim(preg_split('/\R/', trim((string) $value), 2)[0] ?? '');
+
+        return $line === '' ? null : Text::clip($line, $length).(mb_strlen($line) > $length ? '…' : '');
     }
 
     protected function datetime(mixed $value): string
     {
         return Date::parse((string) $value, 'UTC')->format('Y-m-d H:i:s').' UTC';
+    }
+
+    protected function stamp(CarbonInterface $time): string
+    {
+        return $time->copy()->utc()->format('Y-m-d H:i:s.v');
     }
 }

@@ -204,24 +204,25 @@ A stopped scheduler or a stuck queue produces no event, so Spyglass reads them a
 ],
 ```
 
-A channel without a route is skipped, and without any channel no condition is evaluated: the heartbeat is still recorded. Mail and Slack are built in; Slack needs `laravel/slack-notification-channel` (`composer require laravel/slack-notification-channel`), with a webhook URL or, with a bot token in `services.slack.notifications`, a channel name as the route. Another installed channel works by adding its key when it builds its message from the notification's `toArray()`: `subject`, `state` (`failing`, `reminder` or `resolved`), `lines`, `url` and `prompt_url`.
+`SPYGLASS_ALERTS_MAIL` takes a comma-separated list of addresses. A channel without a route is skipped, and without any channel no condition is evaluated: the heartbeat is still recorded. Mail and Slack are built in; Slack needs `laravel/slack-notification-channel` (`composer require laravel/slack-notification-channel`), with a webhook URL or, with a bot token in `services.slack.notifications`, a channel name as the route. Another installed channel works by adding its key when it builds its message from the notification's `toArray()`: `subject`, `state` (`failing`, `reminder` or `resolved`), `lines`, `url` and `prompt_url`.
 
 | Condition | Key | Failing | Recovers | Default |
 |---|---|---|---|---|
-| `exceptions` | Fingerprint | A new exception group, or one reopened by a new occurrence, seen in the last hour | Resolved | On |
-| `schedule` | Task | The last run failed or was interrupted, or a run was missed | The task is no longer failing, or is removed | On |
+| `exceptions` | Fingerprint | A group first seen in the last hour, or a resolved group seen again in the last hour (reopened) | Resolved | On |
+| `schedule` | Task | The last run failed or was interrupted, or a run was missed | The task is no longer failing, or is removed; not while a run is still running | On |
 | `queues` | `connection:queue` | Stuck on two runs in a row | Not stuck | On |
 | `health` | Check | A health check in error | Ok or info | On |
 | `failed_jobs` | Job class | A failed job in the last hour | No failed job for an hour | Off |
 | `logs` | Log level and message | An entry at `critical` or above in the last hour | No entry for an hour | Off |
 
-Turn each one on or off under `alerts.conditions`; a condition needs its module enabled. Notifications are sent when a condition key starts failing and when it recovers, once per channel. With `alerts.remind_after` set to a number of hours, a key still failing is notified again every that many hours (off by default). The state is kept in `spyglass_alerts`, not in the cache, so a cache flush does not send everything again.
+Turn each one on or off under `alerts.conditions`; a condition needs its module enabled. Notifications are sent when a condition key starts failing and when it recovers, once per channel. With `alerts.remind_after` set to a number of hours, a key still failing is notified again every that many hours (off by default); an exception only when it occurred again since the last notification. A failure that comes back while a recovery is still owed to a channel is a new one: every channel is told of it, and the owed recovery is dropped. The state is kept in `spyglass_alerts`, not in the cache, so a cache flush does not send everything again.
 
-- **Unknown is not ok.** A queue whose age is unavailable and a health check with a warning, such as one skipped for the time budget, neither start nor end an alert.
-- **Queues.** On redis the age counts from the dispatch, so a delayed job reaching the head of the queue reads as stuck for a moment: a queue must be stuck on two runs of `spyglass:monitor` in a row.
-- **The first run.** Exceptions, failed jobs and logs only start an alert from what happened in the last hour, at most 100 per condition and run, so enabling alerts does not send the whole backlog.
-- **Failures.** A channel that throws is logged at most once a minute and retried on the next run; the channels that succeeded are not sent the same alert again. A condition that throws does not stop the others. Alerts are sent right away, never queued: an alert for a stuck queue must not wait in it.
-- **Content.** The application name, the condition and a few lines of detail, a link to the dashboard page and, for exceptions and failed or interrupted tasks, to the Markdown report that the page's "Copy prompt" button copies. Never a trace, a log context or the Context keys: alerts end up in mailboxes and chats.
+- **Unknown is not ok.** A queue whose age is unavailable and a health check with a warning, such as one skipped for the time budget, neither start nor end an alert. A key its condition no longer reports for 24 hours, such as a removed connection, and every key of a condition turned off or of a disabled module, is forgotten without a recovery: if it fails again, it is a new failure.
+- **Queues.** On redis the age counts from the dispatch, so a delayed job reaching the head of the queue reads as stuck for a moment: a queue must be stuck on two runs of `spyglass:monitor` in a row, with no failed read in between.
+- **The first run.** Exceptions, failed jobs and logs only start an alert from what happened in the last hour, at most 100 per condition and run, latest first, so enabling alerts does not send the whole backlog. An unresolved exception group first seen before that and never resolved does not alert, even when it occurs again.
+- **Failures.** A channel that throws is logged at most once a minute and retried on the next run; the channels that succeeded are not sent the same alert again. A condition that throws does not stop the others. Alerts are sent right away, never queued: an alert for a stuck queue must not wait in it. A run stops sending after 4 minutes, and the next run sends the rest.
+- **Overlapping runs.** A cache lock keeps two runs from sending the same alerts. With several scheduler hosts, use a cache store they share, as Laravel's `onOneServer()` requires. When the cache cannot lock, the run goes on without the lock: a duplicate during a cache outage beats no alert.
+- **Content.** The application name, the condition and a few lines of detail, a link to the dashboard page and, for exceptions, failed or interrupted tasks and failed jobs, to the Markdown report that the page's "Copy prompt" button copies. Of a message, only its first line. Of a task command, only its name, without arguments. Never a trace, a log context or the Context keys: alerts end up in mailboxes and chats.
 
 ## Stored data
 

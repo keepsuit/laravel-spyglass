@@ -8,6 +8,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Buckets;
+use Keepsuit\Spyglass\Support\Candidates;
 use Keepsuit\Spyglass\Support\Sources;
 use stdClass;
 
@@ -97,32 +98,28 @@ class ExceptionQueries
     }
 
     /**
-     * Unresolved groups last seen since `$since`, at most `$limit` others than `$fingerprints`, last seen first, and those
-     * among `$fingerprints`.
-     * `resolved_at` is kept: set, the group was reopened.
+     * Unresolved groups among `$fingerprints`, and up to `$limit` others last seen since `$since` that are new (first
+     * seen since then) or reopened (resolved once, then seen again), last seen first. `resolved_at` is kept: set, the
+     * group was reopened.
      *
      * @param  list<string>  $fingerprints
      * @return list<object>
      */
     public function unresolved(CarbonInterface $since, array $fingerprints = [], int $limit = 100): array
     {
-        $known = array_flip($fingerprints);
-        $groups = $this->whereUnresolved($this->groupsTable())
-            ->where(ExceptionsModule::GROUPS.'.last_seen_at', '>=', $since->copy()->utc()->format('Y-m-d H:i:s.v'))
-            ->orderByDesc(ExceptionsModule::GROUPS.'.last_seen_at')
-            // Past those of `$fingerprints`: a new group must not wait behind them.
-            ->limit($this->clamp($limit) + count($fingerprints))
-            ->get()
-            ->reject(fn (object $group) => isset($known[(string) data_get($group, 'fingerprint')]))
-            ->take($this->clamp($limit))
-            ->all();
+        $groups = ExceptionsModule::GROUPS;
+        $from = $since->copy()->utc()->format('Y-m-d H:i:s.v');
 
-        // Chunked: SQLite binds at most 999 parameters in older builds.
-        foreach (array_chunk($fingerprints, 500) as $chunk) {
-            array_push($groups, ...$this->whereUnresolved($this->groupsTable())->whereIn(ExceptionsModule::GROUPS.'.signature', $chunk)->get()->all());
-        }
-
-        return array_values($groups);
+        return Candidates::of(
+            fn () => $this->whereUnresolved($this->groupsTable()),
+            fn (Builder $query) => $query->where("{$groups}.last_seen_at", '>=', $from)
+                ->where(fn (Builder $query) => $query->where("{$groups}.first_seen_at", '>=', $from)->orWhereNotNull("{$groups}.resolved_at")),
+            $fingerprints,
+            "{$groups}.signature",
+            'fingerprint',
+            "{$groups}.last_seen_at",
+            $this->clamp($limit),
+        );
     }
 
     /**

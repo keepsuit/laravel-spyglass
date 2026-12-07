@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Queue;
 use Keepsuit\Spyglass\Spyglass;
+use Keepsuit\Spyglass\Support\Candidates;
 use Throwable;
 
 /**
@@ -84,6 +85,33 @@ class QueueQueries
             ->orderByDesc('failed_at')
             ->orderByDesc('id')
             ->paginate($this->clamp($perPage, 100), page: $page);
+    }
+
+    /**
+     * Job classes with failed jobs since `$since`: those among `$jobs`, and up to `$limit` others, latest failure first.
+     * Each with `count`, `last_failed_at` and the `uuid` of its latest failed job.
+     *
+     * @param  list<string>  $jobs
+     * @return list<object>
+     */
+    public function failedJobClasses(CarbonInterface $since, array $jobs = [], int $limit = 100): array
+    {
+        $table = QueueModule::FAILED_JOBS;
+
+        return Candidates::of(
+            fn () => $this->spyglass->connection()->table($table)
+                ->select('job')
+                ->selectRaw('count(*) as count, max(failed_at) as last_failed_at')
+                ->selectSub(fn (Builder $query) => $query->from("{$table} as latest")->select('latest.uuid')->whereColumn('latest.job', "{$table}.job")->orderByDesc('latest.failed_at')->orderByDesc('latest.id')->limit(1), 'uuid')
+                ->where('failed_at', '>=', Spyglass::utc($since))
+                ->groupBy('job'),
+            fn () => null,
+            $jobs,
+            'job',
+            'job',
+            'last_failed_at',
+            $this->clamp($limit, 100),
+        );
     }
 
     /**

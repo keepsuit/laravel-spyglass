@@ -7,6 +7,7 @@ use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Query\Builder;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Buckets;
+use Keepsuit\Spyglass\Support\Candidates;
 use Keepsuit\Spyglass\Support\Sources;
 use stdClass;
 
@@ -55,6 +56,33 @@ class LogQueries
             ->orderByDesc('recorded_at')
             ->orderByDesc('id')
             ->simplePaginate(max(1, min($perPage, 100)), page: $page);
+    }
+
+    /**
+     * Messages logged at one of `$levels` since `$since`, by fingerprint: those among `$fingerprints`, and up to `$limit`
+     * others, latest first. Each with `level`, `message`, `count` and the `id` of its latest entry.
+     *
+     * @param  list<string>  $levels
+     * @param  list<string>  $fingerprints
+     * @return list<object>
+     */
+    public function messages(array $levels, CarbonInterface $since, array $fingerprints = [], int $limit = 100): array
+    {
+        return Candidates::of(
+            fn () => $this->spyglass->connection()->table(LogsModule::ENTRIES)
+                ->select('signature as fingerprint', 'level')
+                ->selectRaw('count(*) as count, max(id) as id, max(message) as message, max(recorded_at) as last_seen_at')
+                ->where('kind', 'log')
+                ->whereIn('level', $levels)
+                ->where('recorded_at', '>=', $since->copy()->utc()->format('Y-m-d H:i:s.v'))
+                ->groupBy('signature', 'level'),
+            fn () => null,
+            $fingerprints,
+            'signature',
+            'fingerprint',
+            'last_seen_at',
+            max(1, min($limit, 100)),
+        );
     }
 
     /**

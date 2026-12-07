@@ -1,7 +1,9 @@
 <?php
 
+use Illuminate\Cache\ArrayStore;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\ChannelManager;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -50,55 +52,203 @@ function sentAlerts(string $channel = 'mail'): array
     return $subjects;
 }
 
+/**
+ * @return list<AlertNotification>
+ */
+function sentNotifications(): array
+{
+    return array_merge(...array_map(
+        fn (array $notifications) => array_column($notifications[AlertNotification::class] ?? [], 'notification'),
+        array_values(Notification::sentNotifications()[AnonymousNotifiable::class] ?? []),
+    ));
+}
+
 function monitor(): void
 {
     test()->artisan('spyglass:monitor')->assertSuccessful();
 }
 
+/**
+ * An exception group first seen a minute ago.
+ *
+ * @param  array<string, mixed>  $group
+ */
+function newExceptionGroup(string $fingerprint, array $group = [], array $scopes = []): void
+{
+    seedExceptionGroup($fingerprint, ['first_seen_at' => '2026-03-01 11:59:00', 'last_seen_at' => '2026-03-01 11:59:00', ...$group], $scopes);
+}
+
+function updateExceptionGroup(string $fingerprint, array $values): void
+{
+    DB::table('spyglass_groups')->where('kind', 'exception')->where('signature', $fingerprint)->update($values);
+}
+
+/**
+ * The `chat` and `pager` channels in place of the fake: each records the subjects it sends, throws while listed in
+ * `broken`, and moves the clock by `travel` seconds per send.
+ */
+function recordingChannels(): ArrayObject
+{
+    $state = new ArrayObject(['broken' => [], 'travel' => 0, 'chat' => [], 'pager' => []]);
+    Notification::swap($manager = new ChannelManager(app()));
+
+    foreach (['chat', 'pager'] as $name) {
+        $manager->extend($name, fn () => new class($state, $name)
+        {
+            public function __construct(public ArrayObject $state, public string $name) {}
+
+            public function send(object $notifiable, AlertNotification $notification): void
+            {
+                throw_if(in_array($this->name, $this->state['broken'], true), new RuntimeException("{$this->name} down"));
+                $this->state[$this->name] = [...$this->state[$this->name], $notification->subject()];
+                Date::setTestNow(Date::now()->addSeconds($this->state['travel']));
+            }
+        });
+    }
+
+    config()->set('spyglass.alerts.channels', ['pager' => 'ops', 'chat' => 'ops']);
+
+    return $state;
+}
+
+/**
+ * Replace the queue heartbeats with the one queue `database:default`, stuck as `$stuck['value']` says, or a throw for
+ * `'throw'`.
+ */
+function fakeQueueHeartbeat(ArrayObject $stuck): void
+{
+    $heartbeats = Mockery::mock(Heartbeats::class, [app(Spyglass::class)])->makePartial();
+    $heartbeats->shouldReceive('queues')->andReturnUsing(function () use ($stuck) {
+        throw_if($stuck['value'] === 'throw', new RuntimeException('Redis down'));
+
+        return $stuck['value'] === 'gone' ? [] : [['connection' => 'database', 'queue' => 'default', 'pending' => 1, 'oldest_pending_seconds' => $stuck['value'] ? 120 : null, 'stuck_after_seconds' => 60, 'stuck' => $stuck['value']]];
+    });
+    app()->instance(Heartbeats::class, $heartbeats);
+}
+
+function alertTask(string $label, string $type = 'command'): void
+{
+    DB::table(ScheduleModule::TASKS)->insert([
+        'key' => sha1($label), 'label' => $label, 'type' => $type, 'command' => "php artisan {$label}",
+        'schedules' => json_encode([['expression' => '0 3 * * *', 'timezone' => 'UTC']]),
+        'first_seen_at' => '2026-01-01 00:00:00', 'last_seen_at' => '2026-03-01 12:00:00',
+    ]);
+}
+
+function alertRun(string $label, string $status, string $at): void
+{
+    DB::table(ScheduleModule::RUNS)->insert(['id' => (string) Str::ulid(), 'task' => sha1($label), 'started_at' => $at, 'status' => $status, 'exit_code' => ['failed' => 1, 'success' => 0][$status] ?? null, 'host' => 'web-1']);
+}
+
+function alertFailedJob(string $uuid, string $job, ?string $at = null): void
+{
+    DB::table(QueueModule::FAILED_JOBS)->insert([
+        'uuid' => $uuid, 'connection' => 'database', 'queue' => 'default', 'job' => $job, 'attempts' => 1,
+        'exception_class' => RuntimeException::class, 'fingerprint' => str_repeat('a', 40), 'failed_at' => $at ?? Date::now('UTC')->toDateTimeString(),
+    ]);
+}
+
 describe('exceptions', function () {
     it('alerts once for a new exception group and again when it is reopened after being resolved', function () {
-        seedExceptionGroup(str_repeat('a', 40), ['first_seen_at' => '2026-03-01 11:59:00', 'last_seen_at' => '2026-03-01 11:59:00']);
+        newExceptionGroup(str_repeat('a', 40));
 
         monitor();
         monitor();
 
         expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException']);
 
-        DB::table('spyglass_groups')->where('signature', str_repeat('a', 40))->update(['resolved_at' => '2026-03-01 12:00:00']);
+        updateExceptionGroup(str_repeat('a', 40), ['resolved_at' => '2026-03-01 12:00:00']);
         monitor();
 
         expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException', '[Shop] Exception resolved: RuntimeException']);
 
-        DB::table('spyglass_groups')->where('signature', str_repeat('a', 40))->update(['last_seen_at' => '2026-03-01 12:00:01']);
+        updateExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 12:00:01']);
         monitor();
 
         expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException', '[Shop] Exception resolved: RuntimeException', '[Shop] Reopened exception: RuntimeException']);
     });
+
+    it('alerts only for exception groups seen within the last hour, so the first run does not send the whole backlog', function () {
+        seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 10:59:59']);
+
+        monitor();
+
+        expect(sentAlerts())->toBe([]);
+    });
+
+    it('does not alert for an old unresolved group that occurs again', function () {
+        seedExceptionGroup(str_repeat('a', 40), ['first_seen_at' => '2026-02-01 10:00:00', 'last_seen_at' => '2026-03-01 11:59:00']);
+
+        monitor();
+
+        expect(sentAlerts())->toBe([]);
+    });
+
+    it('labels an old group resolved then occurring again as reopened', function () {
+        seedExceptionGroup(str_repeat('a', 40), ['first_seen_at' => '2026-02-01 10:00:00', 'resolved_at' => '2026-02-02 10:00:00', 'last_seen_at' => '2026-03-01 11:59:00']);
+
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Reopened exception: RuntimeException']);
+    });
+
+    it('alerts again for a group resolved and reopened between two runs', function () {
+        newExceptionGroup(str_repeat('a', 40));
+        monitor();
+
+        updateExceptionGroup(str_repeat('a', 40), ['resolved_at' => '2026-03-01 12:00:00', 'last_seen_at' => '2026-03-01 12:00:01']);
+        $this->travel(1)->minutes();
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException', '[Shop] Reopened exception: RuntimeException']);
+    });
+
+    it('alerts for a new exception group even behind 100 already alerted', function () {
+        foreach (range(1, 100) as $i) {
+            newExceptionGroup(sha1((string) $i));
+        }
+
+        monitor();
+        newExceptionGroup(str_repeat('a', 40), ['class' => LogicException::class, 'last_seen_at' => '2026-03-01 11:58:00']);
+        monitor();
+
+        expect(sentAlerts())->toHaveCount(101)->toContain('[Shop] New exception: LogicException');
+    });
 });
 
-it('alerts only for exception groups seen within the last hour, so the first run does not send the whole backlog', function () {
-    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 10:59:59']);
+describe('schedule', function () {
+    it('alerts for a failing scheduled task and when it recovers', function () {
+        alertTask('backup:run');
 
-    monitor();
+        alertRun('backup:run', 'failed', '2026-03-01 03:00:00');
+        monitor();
+        monitor();
+        alertRun('backup:run', 'success', '2026-03-01 11:59:00');
+        monitor();
 
-    expect(sentAlerts())->toBe([]);
-});
+        expect(sentAlerts())->toBe(['[Shop] Scheduled task failed: backup:run', '[Shop] Scheduled task recovered: backup:run']);
+    });
 
-it('alerts for a failing scheduled task and when it recovers', function () {
-    DB::table(ScheduleModule::TASKS)->insert([
-        'key' => sha1('backup'), 'label' => 'backup:run', 'type' => 'command', 'command' => 'php artisan backup:run',
-        'schedules' => json_encode([['expression' => '0 3 * * *', 'timezone' => 'UTC']]),
-        'first_seen_at' => '2026-01-01 00:00:00', 'last_seen_at' => '2026-03-01 12:00:00',
-    ]);
-    $run = fn (string $status, string $at) => DB::table(ScheduleModule::RUNS)->insert(['id' => (string) Str::ulid(), 'task' => sha1('backup'), 'started_at' => $at, 'status' => $status, 'exit_code' => $status === 'failed' ? 1 : 0, 'host' => 'web-1']);
+    it('waits for the outcome of a run still running before recovering', function () {
+        alertTask('backup:run');
+        alertRun('backup:run', 'failed', '2026-03-01 03:00:00');
+        monitor();
 
-    $run('failed', '2026-03-01 03:00:00');
-    monitor();
-    monitor();
-    $run('success', '2026-03-01 11:59:00');
-    monitor();
+        alertRun('backup:run', 'running', '2026-03-01 11:59:00');
+        monitor();
 
-    expect(sentAlerts())->toBe(['[Shop] Scheduled task failed: backup:run', '[Shop] Scheduled task recovered: backup:run']);
+        expect(sentAlerts())->toBe(['[Shop] Scheduled task failed: backup:run']);
+    });
+
+    it('names a command task without its arguments', function () {
+        alertTask('backup:run --password=secret');
+        alertRun('backup:run --password=secret', 'failed', '2026-03-01 03:00:00');
+
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Scheduled task failed: backup:run'])
+            ->and(json_encode(sentNotifications()[0]->toArray(new AnonymousNotifiable)))->not->toContain('secret');
+    });
 });
 
 describe('queues', function () {
@@ -140,26 +290,35 @@ describe('queues', function () {
     });
 
     it('neither alerts nor recovers while the age is unavailable', function () {
-        $stuck = true;
-        $heartbeats = Mockery::mock(Heartbeats::class, [app(Spyglass::class)])->makePartial();
-        $heartbeats->shouldReceive('queues')->andReturnUsing(function () use (&$stuck) {
-            return [['connection' => 'database', 'queue' => 'default', 'pending' => 1, 'oldest_pending_seconds' => $stuck ? 120 : null, 'stuck_after_seconds' => 60, 'stuck' => $stuck]];
-        });
-        $this->app->instance(Heartbeats::class, $heartbeats);
+        fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
 
         monitor();
-        $stuck = null;
+        $stuck['value'] = null;
         monitor();
-        $stuck = true;
+        $stuck['value'] = true;
         monitor();
 
         expect(sentAlerts())->toBe([]);
 
         monitor();
-        $stuck = null;
+        $stuck['value'] = null;
         monitor();
 
         expect(sentAlerts())->toBe(['[Shop] Queue stuck: database / default']);
+    });
+
+    it('does not confirm a stuck queue across a failed read', function () {
+        fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
+
+        monitor();
+        $stuck['value'] = 'throw';
+        monitor();
+        $stuck['value'] = true;
+        monitor();
+
+        expect(sentAlerts())->toBe([])
+            ->and($this->spyglassErrors)->toHaveCount(1);
+        $this->spyglassErrors = [];
     });
 });
 
@@ -182,31 +341,62 @@ it('alerts for a health check in error and when it recovers', function () {
     expect(sentAlerts())->toBe(['[Shop] Health check in error: Debug mode', '[Shop] Health check recovered: Debug mode']);
 });
 
-it('alerts per job class with failed jobs in the last hour, once enabled', function () {
-    $fail = fn (string $uuid, string $job) => DB::table(QueueModule::FAILED_JOBS)->insert([
-        'uuid' => $uuid, 'connection' => 'database', 'queue' => 'default', 'job' => $job, 'attempts' => 1,
-        'exception_class' => RuntimeException::class, 'fingerprint' => str_repeat('a', 40), 'failed_at' => Date::now('UTC')->toDateTimeString(),
-    ]);
-    $fail('1', 'App\Jobs\SendInvoice');
+it('sends only the first line of a message, never a stack trace in it', function () {
+    newExceptionGroup(str_repeat('a', 40), ['message' => "Boom\nStack trace:\n#0 /app/Secret.php(12): run()"]);
 
     monitor();
 
-    expect(sentAlerts())->toBe([]);
+    expect(sentNotifications()[0]->lines()[0])->toBe('Boom')
+        ->and(json_encode(sentNotifications()[0]->toArray(new AnonymousNotifiable)))->not->toContain('Secret');
+});
 
-    config()->set('spyglass.alerts.conditions.failed_jobs', true);
-    monitor();
-    $fail('2', 'App\Jobs\SendInvoice');
-    $fail('3', 'App\Jobs\SyncStock');
-    monitor();
-    $this->travel(61)->minutes();
-    monitor();
+describe('failed jobs', function () {
+    beforeEach(fn () => config()->set('spyglass.alerts.conditions.failed_jobs', true));
 
-    expect(sentAlerts())->toBe([
-        '[Shop] Failed jobs: App\Jobs\SendInvoice',
-        '[Shop] Failed jobs: App\Jobs\SyncStock',
-        '[Shop] No failed jobs for 60 minutes: App\Jobs\SendInvoice',
-        '[Shop] No failed jobs for 60 minutes: App\Jobs\SyncStock',
-    ]);
+    it('alerts per job class with failed jobs in the last hour, once enabled', function () {
+        config()->set('spyglass.alerts.conditions.failed_jobs', false);
+        alertFailedJob('1', 'App\Jobs\SendInvoice');
+
+        monitor();
+
+        expect(sentAlerts())->toBe([]);
+
+        config()->set('spyglass.alerts.conditions.failed_jobs', true);
+        monitor();
+        alertFailedJob('2', 'App\Jobs\SendInvoice');
+        alertFailedJob('3', 'App\Jobs\SyncStock');
+        monitor();
+        $this->travel(61)->minutes();
+        monitor();
+
+        expect(sentAlerts())->toBe([
+            '[Shop] Failed jobs: App\Jobs\SendInvoice',
+            '[Shop] Failed jobs: App\Jobs\SyncStock',
+            '[Shop] No failed jobs for 60 minutes: App\Jobs\SendInvoice',
+            '[Shop] No failed jobs for 60 minutes: App\Jobs\SyncStock',
+        ]);
+    });
+
+    it('links the report of the latest failed job of the class', function () {
+        alertFailedJob('old', 'App\Jobs\SendInvoice', '2026-03-01 11:30:00');
+        alertFailedJob('latest', 'App\Jobs\SendInvoice', '2026-03-01 11:59:00');
+
+        monitor();
+
+        expect(sentNotifications()[0]->promptUrl())->toBe('http://localhost/spyglass/api/queue/failed-jobs/latest?format=agent-markdown');
+    });
+
+    it('keeps the latest classes when more than 100 failed in the last hour', function () {
+        foreach (range(1, 100) as $i) {
+            alertFailedJob("a{$i}", "App\\Jobs\\Busy{$i}", '2026-03-01 11:30:00');
+            alertFailedJob("b{$i}", "App\\Jobs\\Busy{$i}", '2026-03-01 11:30:00');
+        }
+        alertFailedJob('new', 'App\Jobs\SendInvoice');
+
+        monitor();
+
+        expect(sentAlerts())->toContain('[Shop] Failed jobs: App\Jobs\SendInvoice');
+    });
 });
 
 it('alerts for log messages at critical and above, once enabled', function () {
@@ -215,7 +405,7 @@ it('alerts for log messages at critical and above, once enabled', function () {
         'kind' => 'log', 'signature' => sha1($level.$message), 'level' => $level, 'message' => $message, 'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v'),
     ]);
     $log('error', 'Payment declined');
-    $log('critical', 'Payment gateway down');
+    $log('critical', "Payment gateway down\nStack trace:\n#0 /app/Secret.php");
 
     monitor();
     $this->travel(61)->minutes();
@@ -224,88 +414,230 @@ it('alerts for log messages at critical and above, once enabled', function () {
     expect(sentAlerts())->toBe(['[Shop] Critical log: Payment gateway down', '[Shop] Critical log quiet for 60 minutes: Payment gateway down']);
 });
 
-it('reminds every remind_after hours while still failing', function () {
-    config()->set('spyglass.alerts.remind_after', 2);
-    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 11:59:00']);
+describe('reminders', function () {
+    beforeEach(fn () => config()->set('spyglass.alerts.remind_after', 2));
 
-    monitor();
-    $this->travel(119)->minutes();
-    monitor();
-    $this->travel(1)->minutes();
-    monitor();
-    monitor();
+    it('reminds every remind_after hours while an exception still occurs', function () {
+        newExceptionGroup(str_repeat('a', 40));
 
-    expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException', '[Shop] Still failing: New exception: RuntimeException']);
-});
+        monitor();
+        $this->travel(119)->minutes();
+        updateExceptionGroup(str_repeat('a', 40), ['last_seen_at' => Date::now('UTC')->format('Y-m-d H:i:s')]);
+        monitor();
+        $this->travel(1)->minutes();
+        monitor();
+        monitor();
 
-it('alerts for a new exception group even behind 100 already alerted', function () {
-    foreach (range(1, 100) as $i) {
-        seedExceptionGroup(sha1((string) $i), ['last_seen_at' => '2026-03-01 11:59:00']);
-    }
-
-    monitor();
-    seedExceptionGroup(str_repeat('a', 40), ['class' => LogicException::class, 'last_seen_at' => '2026-03-01 11:58:00']);
-    monitor();
-
-    expect(sentAlerts())->toHaveCount(101)->toContain('[Shop] New exception: LogicException');
-});
-
-it('sends no reminder with remind_after at 0', function () {
-    config()->set('spyglass.alerts.remind_after', 0);
-    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 11:59:00']);
-
-    monitor();
-    $this->travel(1)->minutes();
-    monitor();
-
-    expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException']);
-});
-
-it('retries a recovery that could not be sent, and resolves silently a failure nobody was told of', function () {
-    $pager = new ArrayObject(['broken' => false, 'sent' => []]);
-    Notification::swap($manager = new ChannelManager(app()));
-    $manager->extend('pager', fn () => new class($pager)
-    {
-        public function __construct(public ArrayObject $pager) {}
-
-        public function send(object $notifiable, AlertNotification $notification): void
-        {
-            throw_if($this->pager['broken'], new RuntimeException('Pager down'));
-            $this->pager['sent'] = [...$this->pager['sent'], $notification->subject()];
-        }
+        expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException', '[Shop] Still failing: New exception: RuntimeException']);
     });
-    config()->set('spyglass.alerts.channels', ['pager' => 'ops']);
-    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 11:59:00']);
 
-    monitor();
-    $pager['broken'] = true;
-    DB::table('spyglass_groups')->where('signature', str_repeat('a', 40))->update(['resolved_at' => '2026-03-01 12:00:00']);
-    monitor();
+    it('does not remind of an exception that no longer occurs', function () {
+        newExceptionGroup(str_repeat('a', 40));
 
-    expect(DB::table('spyglass_alerts')->value('status'))->toBe('resolved');
-    $this->spyglassErrors = [];
+        monitor();
+        $this->travel(3)->hours();
+        monitor();
 
-    $pager['broken'] = false;
-    monitor();
+        expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException']);
+    });
 
-    expect($pager['sent'])->toBe(['[Shop] New exception: RuntimeException', '[Shop] Exception resolved: RuntimeException'])
-        ->and(DB::table('spyglass_alerts')->count())->toBe(0);
+    it('reminds of a failing task', function () {
+        alertTask('backup:run');
+        alertRun('backup:run', 'failed', '2026-03-01 03:00:00');
 
-    $pager['broken'] = true;
-    seedExceptionGroup(str_repeat('b', 40), ['last_seen_at' => '2026-03-01 11:59:00']);
-    monitor();
-    DB::table('spyglass_groups')->where('signature', str_repeat('b', 40))->update(['resolved_at' => '2026-03-01 12:00:00']);
-    $pager['broken'] = false;
-    monitor();
+        monitor();
+        $this->travel(2)->hours();
+        monitor();
 
-    expect($pager['sent'])->toHaveCount(2)
-        ->and(DB::table('spyglass_alerts')->count())->toBe(0);
-    $this->spyglassErrors = [];
+        expect(sentAlerts())->toBe(['[Shop] Scheduled task failed: backup:run', '[Shop] Still failing: Scheduled task failed: backup:run']);
+    });
+
+    it('sends no reminder with remind_after at 0', function () {
+        config()->set('spyglass.alerts.remind_after', 0);
+        newExceptionGroup(str_repeat('a', 40));
+
+        monitor();
+        $this->travel(1)->minutes();
+        updateExceptionGroup(str_repeat('a', 40), ['last_seen_at' => Date::now('UTC')->format('Y-m-d H:i:s')]);
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException']);
+    });
+});
+
+describe('channels', function () {
+    it('sends on every channel even when one throws, and retries only that one', function () {
+        $channels = recordingChannels();
+        $channels['broken'] = ['pager'];
+        newExceptionGroup(str_repeat('a', 40));
+
+        monitor();
+
+        expect($channels['chat'])->toBe(['[Shop] New exception: RuntimeException'])
+            ->and($this->spyglassErrors)->toHaveCount(1)
+            ->and($this->spyglassErrors[0]->message)->toContain('[pager]');
+        $this->spyglassErrors = [];
+
+        $channels['broken'] = [];
+        $this->travel(1)->minutes();
+        monitor();
+
+        expect($channels['chat'])->toBe(['[Shop] New exception: RuntimeException'])
+            ->and($channels['pager'])->toBe(['[Shop] New exception: RuntimeException']);
+    });
+
+    it('retries a recovery that could not be sent, and resolves silently a failure nobody was told of', function () {
+        $channels = recordingChannels();
+        config()->set('spyglass.alerts.channels', ['pager' => 'ops']);
+        newExceptionGroup(str_repeat('a', 40));
+
+        monitor();
+        $channels['broken'] = ['pager'];
+        updateExceptionGroup(str_repeat('a', 40), ['resolved_at' => '2026-03-01 12:00:00']);
+        monitor();
+        $channels['broken'] = [];
+        monitor();
+
+        expect($channels['pager'])->toBe(['[Shop] New exception: RuntimeException', '[Shop] Exception resolved: RuntimeException']);
+
+        $channels['broken'] = ['pager'];
+        newExceptionGroup(str_repeat('b', 40));
+        monitor();
+        updateExceptionGroup(str_repeat('b', 40), ['resolved_at' => '2026-03-01 12:00:00']);
+        $channels['broken'] = [];
+        monitor();
+
+        expect($channels['pager'])->toHaveCount(2)
+            ->and(DB::table('spyglass_alerts')->count())->toBe(0);
+        $this->spyglassErrors = [];
+    });
+
+    it('tells every channel of a relapse, even one still owed the recovery', function () {
+        $channels = recordingChannels();
+        newExceptionGroup(str_repeat('a', 40));
+        monitor();
+
+        $channels['broken'] = ['pager'];
+        updateExceptionGroup(str_repeat('a', 40), ['resolved_at' => '2026-03-01 12:00:00']);
+        monitor();
+        $channels['broken'] = [];
+        updateExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 12:00:01']);
+        monitor();
+
+        expect($channels['chat'])->toBe(['[Shop] New exception: RuntimeException', '[Shop] Exception resolved: RuntimeException', '[Shop] Reopened exception: RuntimeException'])
+            ->and($channels['pager'])->toBe(['[Shop] New exception: RuntimeException', '[Shop] Reopened exception: RuntimeException']);
+        $this->spyglassErrors = [];
+    });
+
+    it('confirms a relapsing queue on two runs again', function () {
+        $channels = recordingChannels();
+        fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
+        monitor();
+        monitor();
+
+        $channels['broken'] = ['pager'];
+        $stuck['value'] = false;
+        monitor();
+        $channels['broken'] = [];
+        $stuck['value'] = true;
+        monitor();
+
+        expect($channels['chat'])->toBe(['[Shop] Queue stuck: database / default', '[Shop] Queue no longer stuck: database / default']);
+
+        monitor();
+
+        expect($channels['chat'])->toHaveCount(3)
+            ->and($channels['pager'])->toBe(['[Shop] Queue stuck: database / default', '[Shop] Queue stuck: database / default']);
+        $this->spyglassErrors = [];
+    });
+
+    it('stops sending before the lock expires and sends the rest on the next run', function () {
+        $channels = recordingChannels();
+        config()->set('spyglass.alerts.channels', ['chat' => 'ops']);
+        $channels['travel'] = 300;
+        newExceptionGroup(str_repeat('a', 40));
+        newExceptionGroup(str_repeat('b', 40), ['class' => LogicException::class]);
+
+        monitor();
+
+        expect($channels['chat'])->toHaveCount(1);
+
+        monitor();
+
+        expect($channels['chat'])->toHaveCount(2);
+    });
+
+    it('parses a comma-separated list of mail addresses', function () {
+        $_ENV['SPYGLASS_ALERTS_MAIL'] = 'ops@example.com, dev@example.com';
+
+        try {
+            $config = require __DIR__.'/../config/spyglass.php';
+        } finally {
+            unset($_ENV['SPYGLASS_ALERTS_MAIL']);
+        }
+
+        expect($config['alerts']['channels']['mail'])->toBe(['ops@example.com', 'dev@example.com']);
+    });
+});
+
+describe('state', function () {
+    it('forgets silently a key no longer reported for a day, so its return is a new failure', function () {
+        fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
+        monitor();
+        monitor();
+
+        $stuck['value'] = 'gone';
+        $this->travel(23)->hours();
+        monitor();
+
+        expect(DB::table('spyglass_alerts')->count())->toBe(1);
+
+        $this->travel(2)->hours();
+        monitor();
+
+        expect(DB::table('spyglass_alerts')->count())->toBe(0)
+            ->and(sentAlerts())->toBe(['[Shop] Queue stuck: database / default']);
+
+        $stuck['value'] = true;
+        monitor();
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Queue stuck: database / default', '[Shop] Queue stuck: database / default']);
+    });
+
+    it('forgets silently the alerts of a condition turned off', function () {
+        newExceptionGroup(str_repeat('a', 40));
+        monitor();
+
+        config()->set('spyglass.alerts.conditions.exceptions', false);
+        monitor();
+
+        expect(DB::table('spyglass_alerts')->count())->toBe(0)
+            ->and(sentAlerts())->toBe(['[Shop] New exception: RuntimeException']);
+    });
+
+    it('still alerts while the cache cannot lock', function () {
+        Cache::extend('array', fn () => Cache::repository(new class extends ArrayStore
+        {
+            public function lock($name, $seconds = 0, $owner = null)
+            {
+                throw new RuntimeException('Cache down');
+            }
+        }));
+        Cache::forgetDriver('array');
+        newExceptionGroup(str_repeat('a', 40));
+
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException'])
+            ->and($this->spyglassErrors)->toHaveCount(1);
+        $this->spyglassErrors = [];
+    });
 });
 
 it('evaluates nothing without a channel route, and still records the heartbeat', function () {
     config()->set('spyglass.alerts.channels', ['mail' => null, 'slack' => '']);
-    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 11:59:00']);
+    newExceptionGroup(str_repeat('a', 40));
 
     monitor();
 
@@ -316,7 +648,7 @@ it('evaluates nothing without a channel route, and still records the heartbeat',
 
 it('skips a condition turned off', function () {
     config()->set('spyglass.alerts.conditions.exceptions', false);
-    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 11:59:00']);
+    newExceptionGroup(str_repeat('a', 40));
 
     monitor();
 
@@ -325,7 +657,7 @@ it('skips a condition turned off', function () {
 
 it('keeps evaluating the other conditions when one fails', function () {
     $this->app->instance(ScheduleQueries::class, Mockery::mock(ScheduleQueries::class)->shouldReceive('tasks')->andThrow(new RuntimeException('Schedule down'))->getMock());
-    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 11:59:00']);
+    newExceptionGroup(str_repeat('a', 40));
 
     monitor();
 
@@ -333,49 +665,6 @@ it('keeps evaluating the other conditions when one fails', function () {
         ->and($this->spyglassErrors)->toHaveCount(1)
         ->and($this->spyglassErrors[0]->message)->toContain('schedule');
     $this->spyglassErrors = [];
-});
-
-it('sends on every channel even when one throws, and retries only that one', function () {
-    $sent = new ArrayObject;
-    $pager = new ArrayObject(['broken' => true]);
-    Notification::swap($manager = new ChannelManager(app()));
-    $manager->extend('chat', fn () => new class($sent)
-    {
-        public function __construct(public ArrayObject $sent) {}
-
-        public function send(object $notifiable, AlertNotification $notification): void
-        {
-            $this->sent[] = $notification->subject();
-        }
-    });
-    $manager->extend('pager', fn () => new class($pager)
-    {
-        public function __construct(public ArrayObject $pager) {}
-
-        public function send(object $notifiable, AlertNotification $notification): void
-        {
-            throw_if($this->pager['broken'], new RuntimeException('Pager down'));
-            $this->pager['sent'] = true;
-        }
-    });
-    config()->set('spyglass.alerts.channels', ['pager' => 'ops', 'chat' => 'ops']);
-    seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 11:59:00']);
-
-    monitor();
-
-    expect($sent->getArrayCopy())->toBe(['[Shop] New exception: RuntimeException'])
-        ->and(json_decode(DB::table('spyglass_alerts')->value('notified'), true))->toHaveKeys(['chat'])->not->toHaveKey('pager')
-        ->and($this->spyglassErrors)->toHaveCount(1)
-        ->and($this->spyglassErrors[0]->message)->toContain('[pager]');
-    $this->spyglassErrors = [];
-
-    $pager['broken'] = false;
-    $this->travel(1)->minutes();
-    monitor();
-
-    expect($sent->getArrayCopy())->toBe(['[Shop] New exception: RuntimeException'])
-        ->and($pager['sent'] ?? false)->toBeTrue()
-        ->and(json_decode(DB::table('spyglass_alerts')->value('notified'), true))->toHaveKeys(['pager', 'chat']);
 });
 
 describe('content', function () {
@@ -419,7 +708,7 @@ describe('content', function () {
     });
 
     it('never puts a trace or a context in an alert', function () {
-        seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 11:59:00'], ['tenant:acme']);
+        newExceptionGroup(str_repeat('a', 40), scopes: ['tenant:acme']);
         DB::table('spyglass_entries')->update(['body' => json_encode([['file' => 'app/Secret.php']]), 'context' => json_encode(['token' => 'secret'])]);
 
         monitor();

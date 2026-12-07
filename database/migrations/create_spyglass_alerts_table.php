@@ -28,7 +28,8 @@ return new class extends Migration
             $table->json('alert');
             // When each channel was last told of the failure.
             $table->json('notified');
-            $table->dateTime('failing_since', 3);
+            // The last run whose condition reported the key: a key no longer reported is forgotten after a day.
+            $table->dateTime('evaluated_at', 3);
 
             $table->unique(['condition', 'key_hash']);
         });

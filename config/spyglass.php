@@ -56,7 +56,8 @@ return [
      */
     'alerts' => [
         'channels' => [
-            'mail' => env('SPYGLASS_ALERTS_MAIL'),
+            // Comma-separated.
+            'mail' => array_values(array_filter(array_map('trim', explode(',', (string) env('SPYGLASS_ALERTS_MAIL', ''))))),
             'slack' => env('SPYGLASS_SLACK_WEBHOOK'),
         ],
         // Hours between reminders while a condition is still failing. Null: no reminder.
