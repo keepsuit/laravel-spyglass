@@ -298,6 +298,24 @@ describe('metrics', function () {
         $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
     });
 
+    it('runs the health checks on every request when the host is unknown: replicas would share one cache key', function () {
+        $this->artisan('spyglass:monitor')->assertSuccessful();
+        $checks = Mockery::mock(HealthQueries::class);
+        $checks->shouldReceive('checks')->twice()->andReturn([['key' => 'database:mysql', 'label' => 'Database mysql', 'status' => 'ok', 'value' => null, 'message' => null]]);
+        app()->instance(HealthQueries::class, $checks);
+        app()->bind(MonitoringController::class, fn () => new class(app(Spyglass::class)) extends MonitoringController
+        {
+            protected function host(): ?string
+            {
+                return null;
+            }
+        });
+        app('router')->getRoutes()->getByName('spyglass.monitoring.health')->flushController();
+
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
+    });
+
     it('lists a check once, whatever its labels', function () {
         config()->set(moduleKey('health').'.packages', ['Spyglass' => 'keepsuit/laravel-spyglass', 'Monitoring' => 'keepsuit/laravel-spyglass']);
 

@@ -181,14 +181,20 @@ class MonitoringController
 
     /**
      * The health checks, once per key, shared by the requests of this host within a few seconds. Run live when the cache
-     * is down.
+     * is down or the host is unknown.
      *
      * @return list<Check>
      */
     protected function checks(): array
     {
         // Per host: they check the connections of the process, so a healthy pod must not answer for a failing one.
-        $key = 'spyglass:monitoring:health-checks:'.sha1($this->host());
+        $host = $this->host();
+
+        if ($host === null || $host === '') {
+            return app(HealthQueries::class)->checks();
+        }
+
+        $key = 'spyglass:monitoring:health-checks:'.sha1($host);
 
         try {
             $checks = $this->spyglass->cache()->get($key);
@@ -209,9 +215,9 @@ class MonitoringController
         return $checks;
     }
 
-    protected function host(): string
+    protected function host(): ?string
     {
-        return (string) gethostname();
+        return gethostname() ?: null;
     }
 
     /**
