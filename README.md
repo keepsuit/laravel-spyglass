@@ -259,7 +259,7 @@ The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any hos
 
 - `scheduler` is `late` when the [scheduler heartbeat](#heartbeats) is older than `health.scheduler_late_after` seconds (default 300), `unknown` when `spyglass:monitor` never ran, and `unavailable` when it cannot be read. Unknown fails: a scheduler that never started is not fine.
 - Each health check in `error` fails, with the health module enabled. A warning, such as a check skipped for the time budget, does not. The keys name the application's connections, stores and queues, such as `database:mysql` or `queue:redis:emails`, as the configuration does.
-- Stuck queues do not fail it: on redis a delayed job reaching the head of the queue reads stuck for a moment, and the endpoint has no state to confirm it over two reads as the alerts do. Watch the queue age with the metrics or the `queues` alert.
+- Stuck queues do not fail it: on redis a delayed job reaching the head of the queue reads stuck for a moment, and the endpoint has no state to confirm it over two reads as the alerts do. Watch the queue age with the metrics or the `queue.stuck` alert.
 
 The query form suits uptime monitors that cannot set headers, but the token then ends up in access logs, proxies' included: prefer the header where you can, and keep this token apart from the metrics one.
 
