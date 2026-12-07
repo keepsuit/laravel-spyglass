@@ -69,6 +69,15 @@ function sentNotifications(): array
     ));
 }
 
+function failAlertDeletes(): void
+{
+    app(Spyglass::class)->connection()->beforeExecuting(function (string $query) {
+        if (str_starts_with($query, 'delete') && str_contains($query, 'spyglass_alerts')) {
+            throw new RuntimeException('Lock timeout');
+        }
+    });
+}
+
 function monitor(): void
 {
     test()->artisan('spyglass:monitor')->assertSuccessful();
@@ -461,6 +470,10 @@ it('alerts for a health check in error and when it recovers', function () {
 });
 
 it('keeps the first line of a message whatever its line breaks and encoding', function (string $message, ?string $line) {
+    if (! mb_check_encoding($message, 'UTF-8') && DB::getDriverName() !== 'sqlite') {
+        $this->markTestSkipped('Only SQLite stores invalid UTF-8.');
+    }
+
     newExceptionGroup(str_repeat('a', 40), ['message' => $message]);
 
     monitor();
@@ -899,7 +912,7 @@ describe('state', function () {
         newExceptionGroup(str_repeat('a', 40));
         monitor();
 
-        DB::unprepared("CREATE TRIGGER no_delete BEFORE DELETE ON spyglass_alerts BEGIN SELECT RAISE(ABORT, 'Lock timeout'); END");
+        failAlertDeletes();
         updateExceptionGroup(str_repeat('a', 40), ['resolved_at' => '2026-03-01 11:59:30']);
         newExceptionGroup(str_repeat('b', 40), ['class' => LogicException::class]);
         monitor();
@@ -915,7 +928,7 @@ describe('state', function () {
 
     it('keeps evaluating the conditions when the expired keys cannot be pruned', function () {
         DB::table('spyglass_alerts')->insert(['condition' => 'logs.critical', 'key_hash' => sha1('x'), 'key' => 'x', 'status' => 'failing', 'alert' => '{}', 'notified' => '{}', 'evaluated_at' => '2026-02-01 00:00:00.000']);
-        DB::unprepared("CREATE TRIGGER no_delete BEFORE DELETE ON spyglass_alerts BEGIN SELECT RAISE(ABORT, 'Lock timeout'); END");
+        failAlertDeletes();
         newExceptionGroup(str_repeat('a', 40));
 
         monitor();
