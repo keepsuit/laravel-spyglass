@@ -63,10 +63,7 @@ class Monitor
 
     public function __construct(protected Spyglass $spyglass) {}
 
-    /**
-     * @param  ?int  $schedulerAge  seconds since the previous run of `spyglass:monitor`, null when it never ran
-     */
-    public function run(?int $schedulerAge): void
+    public function run(): void
     {
         $channels = $this->channels();
 
@@ -83,7 +80,7 @@ class Monitor
 
         try {
             // Its own failures must not feed the exceptions and logs conditions.
-            $this->spyglass->ignore(fn () => $this->evaluate($channels, $schedulerAge));
+            $this->spyglass->ignore(fn () => $this->evaluate($channels));
         } catch (Throwable $e) {
             $this->spyglass->report('Spyglass could not evaluate the alerts', $e);
         } finally {
@@ -143,7 +140,7 @@ class Monitor
     /**
      * @param  array<string, mixed>  $channels
      */
-    protected function evaluate(array $channels, ?int $schedulerAge): void
+    protected function evaluate(array $channels): void
     {
         $conditions = array_filter(
             $this->conditions(),
@@ -151,13 +148,15 @@ class Monitor
             ARRAY_FILTER_USE_BOTH,
         );
 
-        // After an outage longer than the expiry, the keys are evaluated first: they owe recoveries.
-        if ($schedulerAge !== null && $schedulerAge <= self::FORGET_AFTER * 3600) {
-            try {
-                $this->prune(array_keys($conditions));
-            } catch (Throwable $e) {
-                $this->spyglass->report('Spyglass could not forget the expired alerts', $e);
-            }
+        $heartbeats = app(Heartbeats::class);
+        $pruned = false;
+
+        try {
+            $age = $heartbeats->alertsAge();
+            $this->prune(array_keys($conditions), $age === null || $age > self::FORGET_AFTER * 3600);
+            $pruned = true;
+        } catch (Throwable $e) {
+            $this->spyglass->report('Spyglass could not forget the expired alerts', $e);
         }
 
         foreach ($conditions as $condition => $definition) {
@@ -173,16 +172,26 @@ class Monitor
                 $this->spyglass->report("Spyglass could not evaluate the {$condition} alerts", $e);
             }
         }
+
+        // Not after a failed prune: an outage still has to restamp the keys.
+        if ($pruned) {
+            $heartbeats->recordAlerts();
+        }
     }
 
     /**
      * Before the evaluation, so a key back on this run is a new failure: without an evaluation there is no recovery to
-     * tell.
+     * tell. After an outage longer than the expiry the keys are restamped instead: they owe recoveries, and the expiry
+     * restarts from this run.
      *
      * @param  list<string>  $conditions  enabled
      */
-    protected function prune(array $conditions): void
+    protected function prune(array $conditions, bool $outage): void
     {
+        if ($outage) {
+            $this->table()->whereIn('condition', $conditions)->update(['evaluated_at' => $this->stamp(Date::now())]);
+        }
+
         $this->table()
             ->where(fn (Builder $query) => $query
                 ->whereNotIn('condition', $conditions)
@@ -201,46 +210,51 @@ class Monitor
         $confirmFrom = Date::now()->subSeconds(self::CONFIRM_WITHIN);
 
         foreach ($results as $key => $alert) {
-            $key = (string) $key;
-            $row = $rows->pull($key);
+            try {
+                $key = (string) $key;
+                $row = $rows->pull($key);
 
-            if ($alert === false) {
-                if ($row !== null) {
-                    $this->resolve($row, $channels);
+                if ($alert === false) {
+                    if ($row !== null) {
+                        $this->resolve($row, $channels);
+                    }
+
+                    continue;
                 }
 
-                continue;
-            }
+                /** @var Alert|null $stored */
+                $stored = $row === null ? null : json_decode($row->alert, true);
+                $episode = $alert['episode'] ?? null;
+                // Its failure supersedes a recovery still owed.
+                $fresh = $row === null
+                    || $row->status === 'resolved'
+                    || ($row->status === 'pending' && Date::parse($row->evaluated_at, 'UTC')->lt($confirmFrom))
+                    // Not to null: that is a resolution undone, with no occurrence since.
+                    || ($episode !== null && $episode !== ($stored['episode'] ?? null));
 
-            /** @var Alert|null $stored */
-            $stored = $row === null ? null : json_decode($row->alert, true);
-            $episode = $alert['episode'] ?? null;
-            // Its failure supersedes a recovery still owed.
-            $fresh = $row === null
-                || $row->status === 'resolved'
-                || ($row->status === 'pending' && Date::parse($row->evaluated_at, 'UTC')->lt($confirmFrom))
-                // Not to null: that is a resolution undone, with no occurrence since.
-                || ($episode !== null && $episode !== ($stored['episode'] ?? null));
+                if ($fresh && ($definition['confirm'] ?? false)) {
+                    $this->save($condition, $key, 'pending', $alert, []);
 
-            if ($fresh && ($definition['confirm'] ?? false)) {
-                $this->save($condition, $key, 'pending', $alert, []);
-
-                continue;
-            }
-
-            /** @var array<string, string> $notified */
-            $notified = $fresh ? [] : (array) json_decode($row->notified, true);
-
-            foreach ($channels as $channel => $route) {
-                $last = $notified[$channel] ?? null;
-
-                if (($last === null || $this->remind($last, $alert)) && $this->send($channel, $route, $alert, $last === null ? 'failing' : 'reminder')) {
-                    // At the send: an occurrence during a slow run is not news to it.
-                    $notified[$channel] = $this->stamp(Date::now());
+                    continue;
                 }
-            }
 
-            $this->save($condition, $key, 'failing', $alert, $notified);
+                /** @var array<string, string> $notified */
+                $notified = $fresh ? [] : (array) json_decode($row->notified, true);
+
+                foreach ($channels as $channel => $route) {
+                    $last = $notified[$channel] ?? null;
+
+                    if (($last === null || $this->remind($last, $alert)) && $this->send($channel, $route, $alert, $last === null ? 'failing' : 'reminder')) {
+                        // At the send: an occurrence during a slow run is not news to it.
+                        $notified[$channel] = $this->stamp(Date::now());
+                    }
+                }
+
+                $this->save($condition, $key, 'failing', $alert, $notified);
+            } catch (Throwable $e) {
+                // The next keys must still be told.
+                $this->spyglass->report("Spyglass could not update an alert of the {$condition} condition", $e);
+            }
         }
 
         // Unknown on this run: a pending key is confirmed only by the next evaluation.
@@ -292,7 +306,16 @@ class Monitor
         }
 
         if ($notified === []) {
-            $this->table()->where('id', $row->id)->delete();
+            try {
+                $this->table()->where('id', $row->id)->delete();
+            } catch (Throwable $e) {
+                $this->spyglass->report('Spyglass could not forget a recovered alert', $e);
+                // Told already: marked, so the next run does not send the recovery again.
+                try {
+                    $this->table()->where('id', $row->id)->update(['status' => 'resolved', 'notified' => '{}', 'evaluated_at' => $this->stamp(Date::now())]);
+                } catch (Throwable) {
+                }
+            }
         } else {
             $this->table()->where('id', $row->id)->update(['status' => 'resolved', 'notified' => json_encode($notified), 'evaluated_at' => $this->stamp(Date::now())]);
         }

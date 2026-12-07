@@ -9,7 +9,7 @@ use Keepsuit\Spyglass\Spyglass;
 
 /**
  * Signals that something stopped without producing any event: the scheduler heartbeat, the last run of
- * `spyglass:monitor`, and the queue heartbeats, the age of the oldest pending job of each queue.
+ * `spyglass:monitor`, the last evaluation of the alerts, and the queue heartbeats, the age of the oldest pending job of each queue.
  *
  * @phpstan-import-type QueueHeartbeat from QueueQueries
  *
@@ -24,11 +24,7 @@ class Heartbeats
 
     public function recordScheduler(): void
     {
-        $this->spyglass->connection()->table(Sources::GROUPS)->upsert(
-            ['kind' => self::KIND, 'signature' => sha1('scheduler'), 'source_type' => '', 'source_hash' => '', 'last_seen_at' => Date::now('UTC')->format('Y-m-d H:i:s.v')],
-            ['kind', 'signature', 'source_type', 'source_hash'],
-            ['last_seen_at'],
-        );
+        $this->record('scheduler');
     }
 
     /**
@@ -36,9 +32,36 @@ class Heartbeats
      */
     public function schedulerAge(): ?int
     {
+        return $this->age('scheduler');
+    }
+
+    public function recordAlerts(): void
+    {
+        $this->record('alerts');
+    }
+
+    /**
+     * Seconds since the alerts were last evaluated. Null when never.
+     */
+    public function alertsAge(): ?int
+    {
+        return $this->age('alerts');
+    }
+
+    protected function record(string $name): void
+    {
+        $this->spyglass->connection()->table(Sources::GROUPS)->upsert(
+            ['kind' => self::KIND, 'signature' => sha1($name), 'source_type' => '', 'source_hash' => '', 'last_seen_at' => Date::now('UTC')->format('Y-m-d H:i:s.v')],
+            ['kind', 'signature', 'source_type', 'source_hash'],
+            ['last_seen_at'],
+        );
+    }
+
+    protected function age(string $name): ?int
+    {
         $last = $this->spyglass->connection()->table(Sources::GROUPS)
             ->where('kind', self::KIND)
-            ->where('signature', sha1('scheduler'))
+            ->where('signature', sha1($name))
             ->value('last_seen_at');
 
         return $last === null ? null : max(0, (int) Date::parse($last, 'UTC')->diffInSeconds(Date::now('UTC')));

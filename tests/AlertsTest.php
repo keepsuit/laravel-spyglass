@@ -798,7 +798,7 @@ describe('state', function () {
             ->and(DB::table('spyglass_alerts')->count())->toBe(0);
     });
 
-    it('resumes forgetting expired keys on the run after the outage', function () {
+    it('restarts the expiry of the keys left out by the first run after an outage', function () {
         fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
         monitor();
         monitor();
@@ -806,32 +806,83 @@ describe('state', function () {
         $stuck['value'] = 'gone';
         $this->travel(25)->hours();
         monitor();
+        $this->travel(23)->hours();
+        monitor();
 
         expect(DB::table('spyglass_alerts')->count())->toBe(1);
 
-        $this->travel(1)->minutes();
+        $this->travel(2)->hours();
         monitor();
 
         expect(DB::table('spyglass_alerts')->count())->toBe(0);
     });
 
-    it('keeps expired keys while the previous scheduler run is unknown', function () {
+    it('restarts the expiry when the last evaluation is unknown', function () {
         fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
         monitor();
         monitor();
 
         $stuck['value'] = 'gone';
-        $this->travel(25)->hours();
-        DB::table('spyglass_groups')->where('kind', 'heartbeat')->delete();
+        $this->travel(2)->hours();
+        DB::table('spyglass_groups')->where('kind', 'heartbeat')->where('signature', sha1('alerts'))->delete();
+        monitor();
+        $this->travel(23)->hours();
         monitor();
 
         expect(DB::table('spyglass_alerts')->count())->toBe(1);
     });
 
+    it('sends the recovery of a task still running on the first run after an outage', function () {
+        alertTask('backup:run');
+        alertRun('backup:run', 'failed', '2026-03-01 03:00:00');
+        monitor();
+
+        $this->travel(25)->hours();
+        alertRun('backup:run', 'running', '2026-03-02 12:59:00');
+        monitor();
+        $this->travel(1)->minutes();
+        alertRun('backup:run', 'success', '2026-03-02 13:00:00');
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Scheduled task failed: backup:run', '[Shop] Scheduled task recovered: backup:run']);
+    });
+
+    it('sends the owed recoveries when the channels come back after a day without them', function () {
+        newExceptionGroup(str_repeat('a', 40));
+        monitor();
+
+        config()->set('spyglass.alerts.channels', []);
+        $this->travel(25)->hours();
+        monitor();
+
+        config()->set('spyglass.alerts.channels', ['mail' => 'ops@example.com']);
+        updateExceptionGroup(str_repeat('a', 40), ['resolved_at' => Date::now('UTC')->toDateTimeString()]);
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException', '[Shop] Exception resolved: RuntimeException']);
+    });
+
+    it('sends a recovery once and keeps alerting when its state cannot be deleted', function () {
+        newExceptionGroup(str_repeat('a', 40));
+        monitor();
+
+        DB::unprepared("CREATE TRIGGER no_delete BEFORE DELETE ON spyglass_alerts BEGIN SELECT RAISE(ABORT, 'Lock timeout'); END");
+        updateExceptionGroup(str_repeat('a', 40), ['resolved_at' => '2026-03-01 11:59:30']);
+        newExceptionGroup(str_repeat('b', 40), ['class' => LogicException::class]);
+        monitor();
+        monitor();
+
+        expect(sentAlerts())->toBe([
+            '[Shop] New exception: RuntimeException',
+            '[Shop] Exception resolved: RuntimeException',
+            '[Shop] New exception: LogicException',
+        ]);
+        $this->spyglassErrors = [];
+    });
+
     it('keeps evaluating the conditions when the expired keys cannot be pruned', function () {
         DB::table('spyglass_alerts')->insert(['condition' => 'logs', 'key_hash' => sha1('x'), 'key' => 'x', 'status' => 'failing', 'alert' => '{}', 'notified' => '{}', 'evaluated_at' => '2026-02-01 00:00:00.000']);
         DB::unprepared("CREATE TRIGGER no_delete BEFORE DELETE ON spyglass_alerts BEGIN SELECT RAISE(ABORT, 'Lock timeout'); END");
-        app(Heartbeats::class)->recordScheduler();
         newExceptionGroup(str_repeat('a', 40));
 
         monitor();

@@ -14,10 +14,9 @@ class MonitorCommand extends Command
 
     public function handle(Heartbeats $heartbeats, Monitor $monitor): int
     {
-        $previous = $heartbeats->schedulerAge();
-        // Before the alerts: a failing alert must not stop the heartbeat.
+        // First: a failing alert must not stop the heartbeat.
         $heartbeats->recordScheduler();
-        $monitor->run($previous);
+        $monitor->run();
 
         return self::SUCCESS;
     }
