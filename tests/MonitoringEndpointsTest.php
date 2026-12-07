@@ -16,6 +16,7 @@ use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Sources;
+use Keepsuit\Spyglass\Tests\Fixtures\CheckedModule;
 use Keepsuit\Spyglass\Tests\Fixtures\MeteredModule;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
 use Keepsuit\Spyglass\Tests\Fixtures\WithMonitoringEndpoints;
@@ -341,6 +342,26 @@ describe('metrics', function () {
 
         $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])
             ->assertSee('spyglass_queue_oldest_pending_job_age_seconds{connection="database",queue="we\"ird\\\\q\nx"} 0', escape: false);
+    });
+});
+
+describe('module health checks', function () {
+    beforeEach(function () {
+        config()->set('spyglass.modules.'.CheckedModule::class, ['enabled' => true]);
+        CheckedModule::$checks = fn () => ['payments' => ['Payments', fn () => ['error', null, 'Gateway secret-host down.']]];
+    });
+
+    it('fails the health endpoint and exposes the status of a custom module check, by its key only', function () {
+        $this->artisan('spyglass:monitor')->assertSuccessful();
+
+        $response = $this->getJson('/spyglass/monitoring/health?token=health-secret');
+
+        $response->assertStatus(503)->assertExactJson(['status' => 'failing', 'failing' => [['key' => 'checked:payments', 'status' => 'error']]]);
+        expect($response->getContent())->not->toContain('secret-host');
+        Cache::flush();
+
+        $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])
+            ->assertSee("spyglass_health_check_status{check=\"checked:payments\",status=\"error\"} 1\n", escape: false);
     });
 });
 

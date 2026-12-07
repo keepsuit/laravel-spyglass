@@ -177,7 +177,7 @@ _Avoid_: Stalled, blocked, late
 ### Health
 
 **Health check**:
-One live probe of the application, such as a database, a cache store, a queue or a version, with a status of ok, info, warning or error.
+One live probe of the application, such as a database, a cache store, a queue or a version, with a status of ok, info, warning or error. Any **Module** can declare its own, keyed `{module}:{key}`; the Health module's keep bare keys.
 _Avoid_: Test, monitor, probe
 
 ### Alerts

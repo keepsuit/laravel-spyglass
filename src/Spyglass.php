@@ -120,6 +120,23 @@ class Spyglass
     }
 
     /**
+     * False while the storage is known not to answer: during a health check run after its database check failed or
+     * was not run, or after a flush lost the connection. Check it before reading the Spyglass tables in a health check.
+     */
+    public function storageAvailable(): bool
+    {
+        return ! $this->unavailable;
+    }
+
+    /**
+     * @internal
+     */
+    public function setStorageAvailable(bool $available): void
+    {
+        $this->unavailable = ! $available;
+    }
+
+    /**
      * @param  Closure(Request): bool  $callback
      */
     public function auth(Closure $callback): static

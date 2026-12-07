@@ -23,6 +23,7 @@ use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
 use Keepsuit\Spyglass\Tests\Fixtures\AlertingModule;
+use Keepsuit\Spyglass\Tests\Fixtures\CheckedModule;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
 use Keepsuit\Spyglass\Tests\Fixtures\WithAllModules;
 
@@ -486,6 +487,21 @@ it('alerts for a health check in error and when it recovers', function () {
     }
 
     expect(sentAlerts())->toBe(['[Shop] Health check in error: Debug mode', '[Shop] Health check recovered: Debug mode']);
+});
+
+it('alerts for a custom module health check in error and when it recovers', function () {
+    config()->set(moduleKey('health').'.alerts.error', true);
+    config()->set(moduleKey('health').'.connections', []);
+    config()->set(moduleKey('health').'.cache_stores', []);
+    config()->set('spyglass.modules.'.CheckedModule::class, ['enabled' => true]);
+    CheckedModule::$checks = fn () => ['payments' => ['Payments', fn () => ['error', null, "Gateway down\n#0 /app/Secret.php"]]];
+
+    monitor();
+    CheckedModule::$checks = fn () => ['payments' => ['Payments', fn () => ['ok', null]]];
+    monitor();
+
+    expect(sentAlerts())->toBe(['[Shop] Health check in error: Payments', '[Shop] Health check recovered: Payments'])
+        ->and(sentNotifications()[0]->lines())->toBe(['Gateway down']);
 });
 
 it('keeps the first line of a message whatever its line breaks and encoding', function (string $message, ?string $line) {

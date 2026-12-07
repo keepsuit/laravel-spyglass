@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Modules;
 
 use Carbon\CarbonInterface;
+use Closure;
 use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Metrics\Family;
 
@@ -83,6 +84,18 @@ abstract class Module
      * @return list<Family>
      */
     public function metrics(): array
+    {
+        return [];
+    }
+
+    /**
+     * Health checks of the module, keyed by a key unique in the module and exposed as `{name}:{key}`, each a label and a
+     * closure returning the status (`ok`, `info`, `warning` or `error`), a value and optionally a message. Called once
+     * per run of the checks, after the database and cache checks; the closures run one by one within the time budget.
+     *
+     * @return array<string, array{string, Closure(): array{0: 'ok'|'info'|'warning'|'error', 1: mixed, 2?: ?string}}>
+     */
+    public function healthChecks(): array
     {
         return [];
     }

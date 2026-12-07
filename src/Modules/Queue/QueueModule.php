@@ -18,6 +18,8 @@ use Illuminate\Queue\Failed\FailedJobProviderInterface;
 use Illuminate\Queue\Failed\FileFailedJobProvider;
 use Illuminate\Queue\Failed\NullFailedJobProvider;
 use Illuminate\Queue\Jobs\SyncJob;
+use Illuminate\Queue\NullQueue;
+use Illuminate\Queue\SyncQueue;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
@@ -529,6 +531,52 @@ class QueueModule extends Module
         }
 
         return $families;
+    }
+
+    /**
+     * Pending jobs of the queues seen in the last day, or of the default queue.
+     */
+    public function healthChecks(): array
+    {
+        $queues = [];
+
+        if (app(\Keepsuit\Spyglass\Spyglass::class)->storageAvailable()) {
+            try {
+                foreach (app(QueueQueries::class)->queues(now()->subDay()) as $queue) {
+                    $queues[] = [$queue['connection'], $queue['queue']];
+                }
+            } catch (Throwable) {
+                // The database check already reports a storage that does not answer.
+            }
+        }
+
+        if ($queues === []) {
+            $connection = (string) config('queue.default');
+            $queues[] = [$connection, (string) (config("queue.connections.{$connection}.queue") ?? 'default')];
+        }
+
+        $checks = [];
+
+        foreach ($queues as [$connection, $queue]) {
+            $checks["{$connection}:{$queue}"] = ["Queue {$connection} / {$queue}", fn () => $this->pendingJobs($connection, $queue)];
+        }
+
+        return $checks;
+    }
+
+    /**
+     * @return array{0: 'ok'|'info', 1: ?int, 2?: string}
+     */
+    protected function pendingJobs(string $connection, string $queue): array
+    {
+        $backend = Queue::connection($connection);
+
+        // Also the deferred and background drivers, which extend the sync one.
+        if ($backend instanceof SyncQueue || $backend instanceof NullQueue) {
+            return ['info', null, 'Jobs on this connection are not queued.'];
+        }
+
+        return ['ok', $backend->pendingSize($queue)];
     }
 
     public function alerts(): array

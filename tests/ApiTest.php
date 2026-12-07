@@ -17,6 +17,7 @@ use Keepsuit\Spyglass\Modules\Logs\LogsModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Support\Sources;
+use Keepsuit\Spyglass\Tests\Fixtures\CheckedModule;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
 use Keepsuit\Spyglass\Tests\Fixtures\WithAllModules;
 
@@ -567,6 +568,15 @@ it('describes health checks, with the unit of each measure', function () {
         ->and($value('Database '))->toMatch('/^\d+(\.\d)? ms$/')
         ->and($value('Cache '))->toMatch('/^\d+(\.\d)? ms$/')
         ->and($value('Queue '))->toBe('0 pending');
+});
+
+it('lists the health checks of a custom module after the built-in ones', function () {
+    config()->set('spyglass.modules.'.CheckedModule::class, ['enabled' => true]);
+    CheckedModule::$checks = fn () => ['payments' => ['Payments', fn () => ['warning', 3, 'Slow gateway.']]];
+
+    $rows = apiWidget($this->getJson('/spyglass/api/health')->assertOk()->json(), 'checks')['rows'];
+
+    expect(end($rows))->toMatchArray(['label' => 'Payments', 'status' => 'warning', 'value' => 3, 'message' => 'Slow gateway.']);
 });
 
 it('suggests known values for the free text filters', function () {

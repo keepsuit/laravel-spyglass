@@ -5,19 +5,16 @@ namespace Keepsuit\Spyglass\Modules\Health;
 use Closure;
 use Composer\InstalledVersions;
 use Generator;
-use Illuminate\Queue\NullQueue;
-use Illuminate\Queue\SyncQueue;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
-use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Text;
 use PDO;
 use Throwable;
+use UnexpectedValueException;
 
 /**
  * Checks of the application's services, run on demand: nothing is stored or cached.
@@ -37,11 +34,11 @@ class HealthQueries
 
     protected const string CONNECTION = 'spyglass-health';
 
-    public function __construct(protected Spyglass $spyglass, protected QueueQueries $queues) {}
+    public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * Environment and versions first, then databases, caches and queues. Database and cache values are
-     * latencies in milliseconds, queue values pending jobs.
+     * Environment and versions first, then databases, caches and the checks of the modules. Database and cache values
+     * are latencies in milliseconds.
      *
      * @return list<Check>
      */
@@ -52,6 +49,8 @@ class HealthQueries
             $deadline = hrtime(true) + static::BUDGET * 1_000_000_000;
             $databaseFailed = false;
             $storageAnswers = false;
+            $storageAvailable = $this->spyglass->storageAvailable();
+            $keys = array_fill_keys(array_column($checks, 'key'), true);
 
             // Connect and read timeouts of phpredis and mysqlnd connections opened from here on.
             $ini = [];
@@ -61,6 +60,12 @@ class HealthQueries
 
             try {
                 foreach ($this->checksToRun($storageAnswers) as $key => [$label, $check, $usesDatabase]) {
+                    // A module named like a built-in prefix could repeat a key, which the metrics endpoint rejects.
+                    if (isset($keys[$key])) {
+                        continue;
+                    }
+
+                    $keys[$key] = true;
                     $check = match (true) {
                         hrtime(true) > $deadline => $this->check($key, $label, 'warning', message: 'Skipped: time budget exhausted.'),
                         // It would reach the database through a connection without the timeouts above.
@@ -77,6 +82,8 @@ class HealthQueries
                     $checks[] = $check;
                 }
             } finally {
+                $this->spyglass->setStorageAvailable($storageAvailable);
+
                 foreach (array_filter($ini, fn ($value) => $value !== false) as $option => $value) {
                     ini_set($option, $value);
                 }
@@ -124,10 +131,10 @@ class HealthQueries
     }
 
     /**
-     * Each check with whether it uses an application database connection. The queue list is read from the
-     * storage only once `$storageAnswers` is set, by the time the queue checks start.
+     * Each check with whether it uses an application database connection. The modules get their checks once
+     * `$storageAnswers` is final, so they can read the Spyglass tables only when the storage answered.
      *
-     * @return Generator<string, array{string, Closure(): array{0: Status, 1: mixed, 2?: string}, bool}>
+     * @return Generator<string, array{string, Closure(): array{0: Status, 1: mixed, 2?: ?string}, bool}>
      */
     protected function checksToRun(bool &$storageAnswers): Generator
     {
@@ -139,8 +146,21 @@ class HealthQueries
             yield "cache:{$name}" => ["Cache {$name}", fn () => $this->cache($name), config("cache.stores.{$name}.driver") === 'database'];
         }
 
-        foreach ($this->queueNames($storageAnswers) as [$connection, $queue]) {
-            yield "queue:{$connection}:{$queue}" => ["Queue {$connection} / {$queue}", fn () => $this->queue($connection, $queue), config("queue.connections.{$connection}.driver") === 'database'];
+        // The storage connection has none of the timeouts of the checks: it must have just answered.
+        $this->spyglass->setStorageAvailable($storageAnswers);
+
+        foreach ($this->spyglass->moduleClasses() as $name => $class) {
+            try {
+                $checks = app($class)->healthChecks();
+            } catch (Throwable $e) {
+                yield $name => [Str::headline($name), fn () => throw $e, false];
+
+                continue;
+            }
+
+            foreach ($checks as $key => [$label, $check]) {
+                yield "{$name}:{$key}" => [$label, $check, false];
+            }
         }
     }
 
@@ -181,33 +201,6 @@ class HealthQueries
             ?? [config('cache.default'), $this->spyglass->cacheStore()];
 
         return array_values(array_unique($names));
-    }
-
-    /**
-     * Queues seen in the last day, or the default queue.
-     *
-     * @return list<array{string, string}>
-     */
-    protected function queueNames(bool $fromStorage): array
-    {
-        $queues = [];
-
-        if ($fromStorage && isset($this->spyglass->modules()['queue'])) {
-            try {
-                foreach ($this->queues->queues(now()->subDay()) as $queue) {
-                    $queues[] = [$queue['connection'], $queue['queue']];
-                }
-            } catch (Throwable) {
-                // The database check already reports a storage that does not answer.
-            }
-        }
-
-        if ($queues === []) {
-            $connection = (string) config('queue.default');
-            $queues[] = [$connection, (string) (config("queue.connections.{$connection}.queue") ?? 'default')];
-        }
-
-        return $queues;
     }
 
     /**
@@ -254,30 +247,17 @@ class HealthQueries
     }
 
     /**
-     * @return array{0: Status, 1: ?int, 2?: string}
-     */
-    protected function queue(string $connection, string $queue): array
-    {
-        $backend = Queue::connection($connection);
-
-        // Also the deferred and background drivers, which extend the sync one.
-        if ($backend instanceof SyncQueue || $backend instanceof NullQueue) {
-            return ['info', null, 'Jobs on this connection are not queued.'];
-        }
-
-        return ['ok', $backend->pendingSize($queue)];
-    }
-
-    /**
-     * @param  Closure(): array{0: Status, 1: mixed, 2?: string}  $check
+     * @param  Closure(): array{0: string, 1: mixed, 2?: ?string}  $check
      * @return Check
      */
     protected function run(string $key, string $label, Closure $check): array
     {
         try {
             $result = $check();
+            // A custom check returning another status must not read as healthy.
+            $status = in_array($result[0], ['ok', 'info', 'warning', 'error'], true) ? $result[0] : throw new UnexpectedValueException('Unknown health check status.');
 
-            return $this->check($key, $label, $result[0], $result[1], $result[2] ?? null);
+            return $this->check($key, $label, $status, $result[1], $result[2] ?? null);
         } catch (Throwable $e) {
             return $this->check($key, $label, 'error', message: Text::clip($e::class.': '.ExceptionsModule::safeMessage($e), 1024));
         }
