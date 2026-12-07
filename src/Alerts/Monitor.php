@@ -138,6 +138,12 @@ class Monitor
             $kept = $failed === [] ? [] : $this->table()->distinct()->pluck('condition')
                 ->filter(fn (string $condition) => Str::startsWith($condition, $failed))
                 ->values()->all();
+
+            if ($kept !== []) {
+                // Unknown on this run: a pending key is confirmed only by the next evaluation.
+                $this->table()->whereIn('condition', $kept)->where('status', 'pending')->delete();
+            }
+
             $this->prune([...array_keys($conditions), ...$kept], $age === null || $age > self::FORGET_AFTER * 3600);
             $pruned = true;
         } catch (Throwable $e) {

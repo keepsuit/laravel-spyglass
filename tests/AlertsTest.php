@@ -1275,4 +1275,22 @@ describe('custom modules', function () {
             ->and($this->spyglassErrors[0]->message)->toContain('alerting.down');
         $this->spyglassErrors = [];
     });
+
+    it('does not confirm a custom condition across a run whose module could not declare its conditions', function () {
+        AlertingModule::$confirm = true;
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        monitor();
+
+        $this->travel(1)->minutes();
+        AlertingModule::$failure = new RuntimeException('Broken module');
+        monitor();
+
+        $this->travel(1)->minutes();
+        AlertingModule::$failure = null;
+        monitor();
+
+        expect(sentAlerts())->toBe([])
+            ->and($this->spyglassErrors)->toHaveCount(1);
+        $this->spyglassErrors = [];
+    });
 });
