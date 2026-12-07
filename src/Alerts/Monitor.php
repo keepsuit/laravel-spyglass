@@ -539,7 +539,7 @@ class Monitor
         // Valid UTF-8 first: the pattern fails on anything else.
         $line = trim((preg_split('/\R/u', mb_scrub((string) $value, 'UTF-8'), 2) ?: [''])[0]);
 
-        return $line === '' ? null : (mb_strlen($line) > $length ? Text::clip($line, $length).'…' : $line);
+        return $line === '' ? null : (mb_strlen($line, 'UTF-8') > $length ? Text::clip($line, $length).'…' : $line);
     }
 
     protected function datetime(mixed $value): string
