@@ -7,16 +7,18 @@ use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
 
 /**
- * A custom module exposing the families `$families` returns.
+ * A custom module named `$name`, exposing the families `$families` returns.
  */
 class MeteredModule extends Module
 {
     /** @var Closure(): list<Family> */
     public static Closure $families;
 
+    public static string $name = 'metered';
+
     public static function name(): string
     {
-        return 'metered';
+        return static::$name;
     }
 
     public function metrics(): array

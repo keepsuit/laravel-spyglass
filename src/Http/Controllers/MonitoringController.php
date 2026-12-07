@@ -107,51 +107,58 @@ class MonitoringController
     }
 
     /**
-     * Every metric read live: the scheduler heartbeat, then the families of the enabled modules. A module that cannot be
+     * Every metric family read live: the scheduler heartbeat, then those of the enabled modules. A module that cannot be
      * read is left out, as a gauge must not read 0 when its value is unknown, and so is a name already exposed.
      */
     protected function render(): string
     {
+        // Labelled apart from the module names, which have no spaces: a module named `scheduler` is not the heartbeat.
         $sources = [];
         $failures = [];
 
         try {
             $age = app(Heartbeats::class)->schedulerAge();
-            $sources['scheduler'] = [new Family('scheduler_heartbeat_age_seconds', 'Seconds since the last run of spyglass:monitor. Absent when it never ran.', $age === null ? [] : [[[], $age]])];
+            $sources[] = ['scheduler heartbeat', [new Family('scheduler_heartbeat_age_seconds', 'Seconds since the last run of spyglass:monitor. Absent when it never ran.', $age === null ? [] : [[[], $age]])]];
         } catch (Throwable $e) {
-            $failures['scheduler'] = $e;
+            $failures['scheduler heartbeat'] = $e;
         }
 
         try {
-            foreach ($this->spyglass->modules() as $module => $instance) {
+            foreach ($this->spyglass->moduleClasses() as $module => $class) {
                 try {
-                    $sources[$module] = $instance->metrics();
+                    $sources[] = [$module, app($class)->metrics()];
                 } catch (Throwable $e) {
                     $failures[$module] = $e;
                 }
             }
         } catch (Throwable $e) {
-            $failures['modules'] = $e;
+            $failures['module list'] = $e;
         }
 
         $body = '';
         $exposed = [];
 
-        foreach ($sources as $source => $families) {
+        foreach ($sources as [$source, $families]) {
             foreach ($families as $family) {
-                $name = $source;
+                // Reported as the module's until the family is known to be one.
+                $key = $source;
 
                 try {
-                    $name = 'spyglass_'.$family->name;
-
-                    if (isset($exposed[$name])) {
-                        throw new InvalidArgumentException("Spyglass metric [{$name}] of [{$source}] is already exposed by [{$exposed[$name]}].");
+                    if (! $family instanceof Family) {
+                        throw new InvalidArgumentException("Spyglass metric families of [{$source}] must be instances of ".Family::class.'.');
                     }
 
+                    $name = 'spyglass_'.$family->name;
+                    $key = "{$source} {$name}";
+
+                    if (isset($exposed[$name])) {
+                        throw new InvalidArgumentException("Spyglass metric family [{$name}] of [{$source}] is already exposed by [{$exposed[$name]}].");
+                    }
+
+                    $body .= $this->family($family);
                     $exposed[$name] = $source;
-                    $body .= $this->family($name, $family->help, $family->samples);
                 } catch (Throwable $e) {
-                    $failures[$name] = $e;
+                    $failures[$key] = $e;
                 }
             }
         }
@@ -163,22 +170,22 @@ class MonitoringController
 
     /**
      * A gauge in the Prometheus text exposition format.
-     *
-     * @param  list<array{array<string, string>, int|float}>  $samples  labels and value
      */
-    protected function family(string $name, string $help, array $samples): string
+    protected function family(Family $family): string
     {
-        $help = str_replace(['\\', "\n"], ['\\\\', '\\n'], mb_scrub($help, 'UTF-8'));
+        $name = 'spyglass_'.$family->name;
+        $help = str_replace(['\\', "\n"], ['\\\\', '\\n'], mb_scrub($family->help, 'UTF-8'));
         $text = "# HELP {$name} {$help}\n# TYPE {$name} gauge\n";
 
-        foreach ($samples as [$labels, $value]) {
+        foreach ($family->samples as [$labels, $value]) {
             // Valid UTF-8: Prometheus rejects the whole scrape otherwise.
             $pairs = array_map(fn (string $label, string $labelValue) => $label.'="'.str_replace(['\\', '"', "\n"], ['\\\\', '\\"', '\\n'], mb_scrub($labelValue, 'UTF-8')).'"', array_keys($labels), $labels);
             $value = match (true) {
                 is_int($value) => (string) $value,
                 is_nan($value) => 'NaN',
                 is_infinite($value) => $value > 0 ? '+Inf' : '-Inf',
-                default => (string) $value,
+                // Every digit, whatever the `precision` ini setting.
+                default => var_export($value, true),
             };
             $text .= $name.($pairs === [] ? '' : '{'.implode(',', $pairs).'}')." {$value}\n";
         }
