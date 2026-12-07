@@ -211,7 +211,7 @@ A stopped scheduler or a stuck queue produces no event, so Spyglass reads them a
 | `exceptions.new` | Fingerprint | A group first seen in the last hour, or a resolved group first seen again in the last hour (reopened) | Resolved | On |
 | `schedule.failing` | Task | The last run failed or was interrupted, or the task is missed | The task is no longer failing, or is removed; not while a run is still running | On |
 | `queue.stuck` | `connection:queue` | Stuck on two runs in a row | Not stuck | On |
-| `health.error` | Check | A health check in error, by label only: its message can name hosts | Ok or info | On |
+| `health.error` | Check | A health check in error | Ok or info | On |
 | `queue.failed_jobs` | Job class | A failed job in the last hour | No failed job for an hour | Off |
 | `logs.critical` | Log level and message | An entry at `critical` or above in the last hour | No entry for an hour | Off |
 
@@ -547,7 +547,7 @@ public function healthChecks(): array
 }
 ```
 
-- **Where.** The checks appear wherever the shipped ones do while the module is enabled: on the Health page, on the [health endpoint](#monitoring-endpoints) and in the `spyglass_health_check_status` metric family, by key and status only, and in the `health.error` alert condition, by label only: messages stay on the Health page. Each is keyed `{module}:{key}`, such as `deploys:gateway`, apart from another module's. The Queue module's checks, `queue:{connection}:{queue}`, come from this hook too.
+- **Where.** The checks appear wherever the shipped ones do while the module is enabled: on the Health page, on the [health endpoint](#monitoring-endpoints) and in the `spyglass_health_check_status` metric family, by key and status only, and in the `health.error` alert condition, with the first line of the message. Each is keyed `{module}:{key}`, such as `deploys:gateway`, apart from another module's. The Queue module's checks, `queue:{connection}:{queue}`, come from this hook too.
 - **When.** `healthChecks()` is called on every run of the checks, after the database and cache checks; the closures then run one by one. They share the 8 second time budget of the shipped checks: once it is spent, the checks left are a warning, "Skipped: time budget exhausted.", without running. While they run, new phpredis and mysqlnd connections get 2 second connect and read timeouts; any other client, such as an HTTP call, needs a timeout of its own. A connection opened before, such as the application's default database connection, keeps its own timeouts.
 - **Storage.** `Spyglass::storageAvailable()` is false during the run unless the database check of the Spyglass connection just answered ok, within the budget and with no database check failed. The Spyglass connection has none of the timeouts above, so check it in `healthChecks()` and in the closures before reading the Spyglass tables, as the Queue module does for its list of queues: without it, it checks only the default queue.
 - **Failures.** A closure that throws, or returns another status, gives an `error` check with the exception class and message, shown on the Health page only. When `healthChecks()` itself throws, or the module cannot be built, the module gets one `error` check keyed by its name. A key already taken by an earlier check, such as `database:mysql` from a module named `database`, is left out.

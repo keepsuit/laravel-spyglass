@@ -9,6 +9,7 @@ use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Http\Controllers\HealthController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
+use Keepsuit\Spyglass\Support\Text;
 
 /**
  * Stores nothing: checks run when the dashboard asks for them, through `HealthQueries`. Not on the overview: its
@@ -72,6 +73,7 @@ class HealthModule extends Module
                 $results[$check['key']] = $check['status'] === 'error' ? new Alert(
                     subject: "Health check in error: {$check['label']}",
                     resolved: "Health check recovered: {$check['label']}",
+                    lines: array_filter([Text::firstLine($check['message'])]),
                     path: 'health',
                 ) : false;
             }

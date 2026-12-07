@@ -489,7 +489,7 @@ it('alerts for a health check in error and when it recovers', function () {
     expect(sentAlerts())->toBe(['[Shop] Health check in error: Debug mode', '[Shop] Health check recovered: Debug mode']);
 });
 
-it('alerts for a custom module health check in error and when it recovers, without its message', function () {
+it('alerts for a custom module health check in error and when it recovers', function () {
     config()->set(moduleKey('health').'.alerts.error', true);
     config()->set(moduleKey('health').'.connections', []);
     config()->set(moduleKey('health').'.cache_stores', []);
@@ -501,7 +501,7 @@ it('alerts for a custom module health check in error and when it recovers, witho
     monitor();
 
     expect(sentAlerts())->toBe(['[Shop] Health check in error: Payments', '[Shop] Health check recovered: Payments'])
-        ->and(sentNotifications()[0]->lines())->toBe([]);
+        ->and(sentNotifications()[0]->lines())->toBe(['Gateway down']);
 });
 
 it('keeps the first line of a message whatever its line breaks and encoding', function (string $message, ?string $line) {
