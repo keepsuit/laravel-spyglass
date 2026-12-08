@@ -2,6 +2,44 @@
 
 All notable changes to `laravel-spyglass` will be documented in this file.
 
+## v0.3.0 - 2026-12-08
+
+### Upgrade
+
+Publish the migrations again and run them: they add `create_spyglass_alerts_table`, which creates `spyglass_alerts`. The migration already published stays as it is.
+
+```bash
+php artisan vendor:publish --tag="spyglass-migrations"
+php artisan migrate
+
+```
+A published config file keeps working: the new options take their defaults. `spyglass:monitor` is added to the application schedule every minute (`schedule_monitor`).
+
+A custom module that implements `status()` must now return a `Keepsuit\Spyglass\Status\Summary` instead of an array: `Summary::of($label, $count, $items, $hasMore, $next)` builds the same line. See [Status summary](https://github.com/keepsuit/laravel-spyglass#status-summary).
+
+### Added
+
+- **Heartbeats.** The scheduler heartbeat is the last run of `spyglass:monitor`. Each queue's heartbeat is the age of its oldest pending job, read from the queue backend (`database`, `redis`, and `failover` over them), with a stuck threshold per queue (`stuck_after`, default 10 minutes). Stuck queues show in `spyglass:status` and on the Queue page (#24, #48).
+- **Alerts.** `spyglass:monitor` evaluates the alert conditions of the enabled modules every minute and notifies the `alerts.channels` (mail and Slack built in, any Laravel notification channel) when a condition starts failing and when it recovers, with an optional reminder (`remind_after`). On by default: new or reopened exception groups, failing scheduled tasks, stuck queues, health checks in error. Off by default: failed jobs per job class, critical logs. The state is stored in `spyglass_alerts`, so a cache flush does not resend anything (#23, #49).
+- **Monitoring endpoints.** `{path}/monitoring/metrics` (Prometheus) and `{path}/monitoring/health` (200 or 503, by key and status only), off until `enabled`. With a token set they require it; without one they are open on purpose, to restrict with their `middleware` or the network. The README has a `ServiceMonitor` and a `PrometheusRule` example (#25, #50).
+- **Module health checks.** `Module::healthChecks()` lets a module declare checks, keyed `{module}:{key}`, run within the same time budget as the shipped ones and shown wherever they are. The queue checks now come from the Queue module, so they are gone when it is disabled. A check is a `Keepsuit\Spyglass\Health\Check` with an optional unit. `Spyglass::storageAvailable()` tells a check whether the Spyglass tables answered (#51, #53, #60).
+- `Spyglass::stamp()`: a datetime as stored in the shared tables, UTC with milliseconds (#52).
+- `Alert::forKeys()` builds the alerts of a condition from the failing keys of its rows (#60).
+
+### Changed
+
+- `Module::status()` returns a `Summary`, validated like the other hooks: a module that returns anything else is reported as failed (#60).
+- `Spyglass::report()`, `chunkSize()`, `isIgnoring()`, `cache()` and `check()` are now `@internal`. `Spyglass::enabled()` and `Spyglass::utc()` are documented as public (#60).
+
+### Experimental API
+
+`Module::alerts()`, `Module::metrics()`, `Module::healthChecks()`, `Condition`, `Alert`, `Family`, `Check` and `Summary` join the custom module API: they can change in any `0.x` or `1.x` release until a later `1.x` marks them stable.
+
+### Fixed
+
+- A custom module whose `boot()`, `overview()` or `status()` throws no longer breaks the application boot, the overview or `spyglass:status`: it shows as unavailable and the failure is reported (#58).
+- `spyglass:monitor` still evaluates the alerts when the scheduler heartbeat cannot be stored, and then fails (#52).
+
 ## v0.2.1 - 2026-12-06
 
 No migrations to publish.
