@@ -197,6 +197,25 @@ it('leaves a stored advisory untouched when its affected versions is no longer r
         ->and($after['PKSA-bbbb']['last_seen_at'])->not->toBe($stored['PKSA-bbbb']['last_seen_at']);
 });
 
+it('leaves a stored advisory untouched when a copy of it is unreadable, and logs every unreadable copy', function () {
+    $this->freezeSecond();
+    fakePackagist(packagistAdvisory('PKSA-aaaa'));
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+    $stored = app(Advisories::class)->all();
+
+    $this->travel(1)->days();
+    Log::spy();
+    fakePackagist(
+        packagistAdvisory('PKSA-aaaa', 'not a constraint'),
+        packagistAdvisory('PKSA-aaaa', attributes: ['title' => 'Renamed']),
+        packagistAdvisory('PKSA-aaaa', 'nor this one'),
+    );
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+
+    expect(app(Advisories::class)->all())->toBe($stored);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message) => str_contains($message, 'not a constraint') && str_contains($message, 'nor this one'));
+});
+
 /**
  * Install 600 more packages, `zzz/p001` to `zzz/p600`, sorted after every other.
  */

@@ -94,7 +94,7 @@ class Advisories
                         continue;
                     }
                 } catch (UnexpectedValueException) {
-                    $unreadable[sha1($id.$package)] = "{$id} ({$package}: {$advisory['affectedVersions']})";
+                    $unreadable[sha1($id.$package)][] = "{$id} ({$package}: {$advisory['affectedVersions']})";
 
                     continue;
                 }
@@ -126,17 +126,17 @@ class Advisories
         $this->spyglass->connection()->transaction(function () use ($rows, $unreadable) {
             $table = fn () => $this->spyglass->connection()->table(Sources::GROUPS);
 
-            if ($rows !== []) {
-                $table()->upsert(array_values($rows), ['kind', 'signature', 'source_type', 'source_hash'], ['class', 'message', 'source', 'last_seen_at']);
+            // A stored advisory whose constraint is unreadable now keeps its row as it was, even with a readable copy.
+            if (($upserts = array_diff_key($rows, $unreadable)) !== []) {
+                $table()->upsert(array_values($upserts), ['kind', 'signature', 'source_type', 'source_hash'], ['class', 'message', 'source', 'last_seen_at']);
             }
 
-            // A stored advisory whose constraint is unreadable now keeps its row as it was.
             $table()->where('kind', self::KIND)->whereNotIn('signature', [...array_keys($rows), ...array_keys($unreadable)])->delete();
             $this->heartbeats->recordAdvisories();
         });
 
         if ($unreadable !== []) {
-            Log::warning('Spyglass discarded security advisories with unreadable affected versions: '.implode(', ', $unreadable));
+            Log::warning('Spyglass discarded security advisories with unreadable affected versions: '.implode(', ', array_merge(...array_values($unreadable))));
         }
 
         return $this->all();
