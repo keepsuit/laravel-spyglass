@@ -30,6 +30,7 @@ use Keepsuit\Spyglass\Commands\AdvisoriesCommand;
 use Keepsuit\Spyglass\Commands\ExceptionCommand;
 use Keepsuit\Spyglass\Commands\ExceptionsCommand;
 use Keepsuit\Spyglass\Commands\ForgetCommand;
+use Keepsuit\Spyglass\Commands\HealthCommand;
 use Keepsuit\Spyglass\Commands\HttpCallsCommand;
 use Keepsuit\Spyglass\Commands\JobsCommand;
 use Keepsuit\Spyglass\Commands\LogsCommand;
@@ -70,6 +71,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
                 JobsCommand::class,
                 ScheduleCommand::class,
                 LogsCommand::class,
+                HealthCommand::class,
                 HttpCallsCommand::class,
                 ResolveCommand::class,
                 RetryCommand::class,

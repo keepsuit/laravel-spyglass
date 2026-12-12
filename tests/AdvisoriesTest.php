@@ -415,6 +415,26 @@ describe('agents', function () {
             ->and(collect($health['items'])->firstWhere('key', 'advisories'))->toMatchArray(['status' => 'warning', 'value' => 1]);
     });
 
+    it('reports the checks and the stored advisories with spyglass:health, without asking Packagist', function () use ($item) {
+        $sent = count(Http::recorded());
+
+        Artisan::call('spyglass:health', ['--json' => true]);
+        $report = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
+
+        expect($report['advisories'])->toBe([$item])
+            ->and(collect($report['checks'])->firstWhere('key', 'advisories'))->toMatchArray(['status' => 'warning', 'value' => 1])
+            ->and(count(Http::recorded()))->toBe($sent);
+
+        $this->artisan('spyglass:health')->expectsOutputToContain('# Health')->expectsOutputToContain('PKSA-aaaa')->assertSuccessful();
+    });
+
+    it('leaves the advisories out of spyglass:health while the option is off', function () {
+        config()->set(moduleKey('health').'.advisories.enabled', false);
+        Artisan::call('spyglass:health', ['--json' => true]);
+
+        expect(json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR))->not->toHaveKey('advisories');
+    });
+
     it('leaves the advisories out of the status while the option is off', function () {
         config()->set(moduleKey('health').'.advisories.enabled', false);
         Artisan::call('spyglass:status', ['--json' => true]);
@@ -459,6 +479,16 @@ describe('storage failing', function () {
         $fail();
 
         $report = $this->getJson('/spyglass/api/health?format=agent')->assertOk()->json();
+
+        expect($report['advisories'])->toBe('could not be read: see the advisories check')
+            ->and(collect($report['checks'])->firstWhere('key', 'advisories')['status'])->toBe('warning');
+    })->with($failures);
+
+    it('reports the advisories as unreadable with spyglass:health', function (Closure $fail) {
+        $fail();
+
+        Artisan::call('spyglass:health', ['--json' => true]);
+        $report = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
 
         expect($report['advisories'])->toBe('could not be read: see the advisories check')
             ->and(collect($report['checks'])->firstWhere('key', 'advisories')['status'])->toBe('warning');
