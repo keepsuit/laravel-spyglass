@@ -6,10 +6,13 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Metrics\Family;
+use Keepsuit\Spyglass\Modules\Health\Advisories;
+use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\Health\SharedChecks;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
@@ -89,6 +92,19 @@ describe('health', function () {
 
         config()->set('spyglass.health.scheduler_late_after', 600);
 
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
+    });
+
+    it('does not fail for security advisories', function () {
+        config()->set('spyglass.modules.'.HealthModule::class.'.advisories.enabled', true);
+        config()->set('spyglass.modules.'.HealthModule::class.'.connections', null);
+        Http::fake([Advisories::URL => Http::response(['advisories' => ['composer/semver' => [
+            ['advisoryId' => 'PKSA-aaaa', 'title' => 'Everything', 'affectedVersions' => '>=0.0.1', 'cve' => null],
+        ]]])]);
+        $this->artisan('spyglass:advisories')->assertSuccessful();
+        $this->artisan('spyglass:monitor')->assertSuccessful();
+
+        expect(collect(app(HealthQueries::class)->checks())->firstWhere('key', 'advisories'))->toMatchArray(['status' => 'warning', 'value' => 1]);
         $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
     });
 

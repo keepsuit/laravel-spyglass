@@ -1,5 +1,6 @@
 <?php
 
+use Composer\InstalledVersions;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\ChannelManager;
@@ -7,6 +8,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -16,6 +18,7 @@ use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Alerts\Monitor;
 use Keepsuit\Spyglass\Alerts\NotificationKind;
 use Keepsuit\Spyglass\Health\Check;
+use Keepsuit\Spyglass\Modules\Health\Advisories;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
@@ -488,6 +491,44 @@ it('alerts for a health check in error and when it recovers', function () {
     }
 
     expect(sentAlerts())->toBe(['[Shop] Health check in error: Debug mode', '[Shop] Health check recovered: Debug mode']);
+});
+
+it('alerts once for each new security advisory and when it no longer applies', function () {
+    config()->set(moduleKey('health').'.advisories.enabled', true);
+    $advisory = fn (string $id) => ['advisoryId' => $id, 'title' => "Flaw {$id}", 'affectedVersions' => '>=0.0.1', 'severity' => 'high', 'cve' => null];
+    $advisories = [];
+    Http::fake([Advisories::URL => function () use (&$advisories) {
+        return Http::response(['advisories' => ['composer/semver' => $advisories]]);
+    }]);
+    $refresh = function (array ...$list) use (&$advisories) {
+        $advisories = $list;
+        test()->artisan('spyglass:advisories')->assertSuccessful();
+    };
+
+    $refresh($advisory('PKSA-aaaa'), $advisory('PKSA-bbbb'));
+    monitor();
+    monitor();
+    $refresh($advisory('PKSA-aaaa'));
+    monitor();
+
+    expect(sentAlerts())->toBe([
+        '[Shop] Security advisory for composer/semver: Flaw PKSA-aaaa',
+        '[Shop] Security advisory for composer/semver: Flaw PKSA-bbbb',
+        '[Shop] Advisory no longer applies to composer/semver: Flaw PKSA-bbbb',
+    ])
+        ->and(sentNotifications()[0]->lines())->toBe(['Installed version: '.InstalledVersions::getPrettyVersion('composer/semver'), 'Affected versions: >=0.0.1', 'Severity: high'])
+        ->and(sentNotifications()[0]->url())->toEndWith('/spyglass/health');
+});
+
+it('does not evaluate the advisories while the option is off', function () {
+    config()->set(moduleKey('health').'.advisories.enabled', true);
+    Http::fake([Advisories::URL => Http::response(['advisories' => ['composer/semver' => [['advisoryId' => 'PKSA-aaaa', 'title' => 'Flaw', 'affectedVersions' => '>=0.0.1']]]])]);
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+    config()->set(moduleKey('health').'.advisories.enabled', false);
+
+    monitor();
+
+    expect(sentAlerts())->toBe([]);
 });
 
 it('alerts for a custom module health check in error and when it recovers', function () {

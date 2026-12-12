@@ -36,7 +36,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | **Exceptions** | Exceptions grouped by class and location, with their occurrences, sources and trace, first and last seen, whether they are ongoing and how often they occur, resolve, and reopen on a new occurrence |
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
 | **HTTP calls** | Outgoing calls of Laravel's HTTP client that fail, grouped by method, host and status, with their path, duration and sources |
-| **Health** | Database and cache latency, pending jobs per queue (with the Queue module), debug mode in production, PHP, Laravel and package versions, the deployed version, and the checks of custom modules |
+| **Health** | Database and cache latency, pending jobs per queue (with the Queue module), debug mode in production, PHP, Laravel and package versions, the deployed version, the checks of custom modules, and, once enabled, the security advisories of the installed packages |
 
 Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. [Monitoring endpoints](#monitoring-endpoints) give uptime monitors a health endpoint and Prometheus a metrics endpoint to scrape. Not available yet: on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
 
@@ -172,6 +172,29 @@ Calls made with Guzzle or another client directly are not recorded. A call made 
 
 The `http-calls.failing` alert condition, off by default, alerts for each group with failed calls in the last hour: set `alerts.failing` to `true` in the module options. Failed calls and their sources are kept for `retention.calls` days, 7 by default.
 
+### Security advisories
+
+The Health module can show the security advisories published on Packagist for the installed versions of the application's packages. It is off by default, as it sends the names of the installed packages to packagist.org:
+
+```dotenv
+SPYGLASS_ADVISORIES_ENABLED=true
+```
+
+`spyglass:advisories` reads the installed packages from Composer's `InstalledVersions`, leaving out the dev requirements and the metapackages, and posts their names, never their versions, to `https://packagist.org/api/security-advisories/`. The versions are matched locally against each advisory's affected versions, as `composer audit` does: neither the Composer binary nor `composer.lock` is needed in production, only outbound access to packagist.org. The command is scheduled daily while the Health module and the option are on; run it by hand to refresh right away, for example after a deploy. A failed refresh, such as Packagist unreachable, keeps the advisories already stored, is logged, and exits non-zero.
+
+```php
+Modules\Health\HealthModule::class => [
+    // ...
+    'advisories' => [
+        'enabled' => env('SPYGLASS_ADVISORIES_ENABLED', false),
+        // Advisory ids (PKSA-…) or CVE ids never reported.
+        'ignore' => ['PKSA-xxxx-xxxx-xxxx', 'CVE-2026-12345'],
+    ],
+],
+```
+
+The advisories are stored in `spyglass_groups` (kind `health`), so a cache flush does not reset them, and replaced on each successful refresh: an advisory no longer reported is deleted. They show in a "Security advisories" table on the Health page, in the Health section of `spyglass:status` and in the `health.advisories` alert condition, which alerts once for each new advisory and recovers when it no longer applies, such as after an upgrade. The `advisories` health check is `ok` without advisories, and `warning` with their number, or when the last successful refresh is older than 2 days or never happened. It is never `error`: an advisory does not fail the [health endpoint](#monitoring-endpoints) nor trigger `health.error`.
+
 ### Storage and cache
 
 Entries are written through a copy of the storage connection, registered as `spyglass`, so they stay outside the application's transactions: a rollback or a deadlock on either side does not affect the other. On SQLite, which allows a single writer, the connection itself is used. The connection and the cache store are resolved once at boot, so switching the defaults at runtime (for example to per-tenant databases) does not affect them.
@@ -223,6 +246,7 @@ A stopped scheduler or a stuck queue produces no event, so Spyglass reads them a
 | `schedule.failing` | Task | The last run failed or was interrupted, or the task is missed | The task is no longer failing, or is removed; not while a run is still running | On |
 | `queue.stuck` | `connection:queue` | Stuck on two runs in a row | Not stuck | On |
 | `health.error` | Check | A health check in error | Ok or info | On |
+| `health.advisories` | Advisory | A [security advisory](#security-advisories) affects an installed package, with the option on | No longer reported by the last refresh | On |
 | `queue.failed_jobs` | Job class | A failed job in the last hour | No failed job for an hour | Off |
 | `logs.critical` | Log level and message | An entry at `critical` or above in the last hour | No entry for an hour | Off |
 
@@ -382,6 +406,8 @@ spec:
 ## Stored data
 
 Spyglass never stores job payloads, query bindings or the driver message of query errors: only their SQLSTATE, the driver error code and the SQL with placeholders. It masks query string values unless they are allowed by `query_allowlist`, and never stores the bodies or headers of HTTP calls.
+
+With the [security advisories](#security-advisories) on, the names of the installed packages are sent to packagist.org once a day.
 
 It does store exception messages, the authenticated user id of an occurrence, log messages with their context, and the configured Context keys. These can hold personal data, so treat the Spyglass tables like application logs for retention and access.
 
@@ -601,7 +627,7 @@ Spyglass gives a coding agent the same reports as the dashboard, from the consol
 
 | Command | Shows |
 |---|---|
-| `spyglass:status` | What needs attention in each enabled module: unresolved exceptions, failed jobs, warning+ logs and failed HTTP calls in the last 24 hours, failing scheduled tasks and health checks, and the age of the oldest pending job of each queue, with the stuck ones counted in the queue summary |
+| `spyglass:status` | What needs attention in each enabled module: unresolved exceptions, failed jobs, warning+ logs and failed HTTP calls in the last 24 hours, failing scheduled tasks and health checks, the [security advisories](#security-advisories) once enabled, and the age of the oldest pending job of each queue, with the stuck ones counted in the queue summary |
 | `spyglass:exceptions` | Exception groups (`--since`, `--scope`, `--unresolved`, `--limit`) |
 | `spyglass:exception {fingerprint}` | An exception with the first frames of its trace, its application frames, sources and latest occurrences (`--scope`, `--limit`, default 5, `--full` for every stored frame) |
 | `spyglass:jobs --failed` | Failed jobs, or one with `spyglass:jobs {uuid}`, which includes the trace of its exception, shown as in `spyglass:exception` |
@@ -625,7 +651,7 @@ The commands read the database of the environment they run in. Document in the a
 
 The same reports are available from the browser, behind the same authorization:
 
-- **JSON API.** The read endpoints under `/spyglass/api` (`overview`, `exceptions`, `exceptions/{fingerprint}`, `queue`, `queue/failed-jobs/{uuid}`, `schedule`, `schedule/{key}`, `logs`, `http-calls`, `http-calls/{id}`) answer `?format=agent` with the report of the matching command, and `?format=agent-markdown` with its Markdown. They take the command options as query values: `since`, `scope`, `limit`, `unresolved`, `failed`, `level`, `status`, `host`.
+- **JSON API.** The read endpoints under `/spyglass/api` (`overview`, `exceptions`, `exceptions/{fingerprint}`, `queue`, `queue/failed-jobs/{uuid}`, `schedule`, `schedule/{key}`, `logs`, `http-calls`, `http-calls/{id}`, `health`) answer `?format=agent` with the report of the matching command, and `?format=agent-markdown` with its Markdown. They take the command options as query values: `since`, `scope`, `limit`, `unresolved`, `failed`, `level`, `status`, `host`. `health`, which has no command, reports its checks, run on the request, and its [security advisories](#security-advisories) once enabled.
 - **Copy prompt.** The pages of an exception, of a failed job, of a failed HTTP call and of a scheduled task whose last run failed or was interrupted have a "Copy prompt" button. It copies an instruction and the Markdown report of the page, within the page's scope filter, to paste into a coding agent. A failed job missing from the Spyglass index, because it failed before the queue module was enabled, has no report and no "Copy prompt".
 - **WebMCP tools.** When the browser exposes [WebMCP](https://github.com/webmachinelearning/webmcp) (`document.modelContext`), the dashboard registers tools for the enabled modules: `spyglass_status`, `spyglass_list_exceptions`, `spyglass_get_exception`, `spyglass_failed_jobs`, `spyglass_schedule` and `spyglass_search_logs` to read, and `spyglass_resolve_exception`, `spyglass_reopen_exception`, `spyglass_retry_job` and `spyglass_forget_job` to write. Each write asks the user to confirm in the page first. Without WebMCP the dashboard is unchanged.
 

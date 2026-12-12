@@ -190,9 +190,18 @@ return [
             // A Spyglass connection left out is still connected to, without a check, for the checks of the modules.
             'connections' => null,
             'cache_stores' => null,
+            // Security advisories of the installed packages, refreshed daily by `spyglass:advisories`.
+            'advisories' => [
+                // Sends the names of the installed packages to packagist.org once a day.
+                'enabled' => env('SPYGLASS_ADVISORIES_ENABLED', false),
+                // Advisory ids (PKSA-…) or CVE ids never reported.
+                'ignore' => [],
+            ],
             'alerts' => [
                 // A health check in error.
                 'error' => true,
+                // A security advisory affecting an installed package, while `advisories.enabled` is on.
+                'advisories' => true,
             ],
         ],
     ],

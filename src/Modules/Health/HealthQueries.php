@@ -38,7 +38,7 @@ class HealthQueries
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * Environment and versions first, then databases, caches and the checks of the modules. Database and cache values
+     * Environment and versions first, then databases, caches, the security advisories and the checks of the modules. Database and cache values
      * are latencies in milliseconds.
      *
      * @return list<CheckResult>
@@ -165,6 +165,10 @@ class HealthQueries
 
         // The storage connection has none of the timeouts of the checks: it must have just answered.
         $this->spyglass->setStorageAvailable($storageAnswers);
+
+        if (Advisories::enabled()) {
+            yield 'advisories' => [new Check('advisories', 'Security advisories', fn () => app(Advisories::class)->check()), false];
+        }
 
         [$checks, $failures] = app(Modules::class)->healthChecks();
 

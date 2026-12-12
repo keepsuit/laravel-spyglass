@@ -13,8 +13,10 @@ use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\Text;
 
 /**
- * Stores nothing: checks run when the dashboard asks for them, through `HealthQueries`. Not on the overview: its
- * checks can take seconds when a service is down, and the overview refreshes every minute.
+ * Checks run when the dashboard asks for them, through `HealthQueries`. The only thing it stores is the security
+ * advisories of the installed packages, refreshed daily by `spyglass:advisories` while its `advisories.enabled` option
+ * is on. Not on the overview: its checks can take seconds when a service is down, and the overview refreshes every
+ * minute.
  *
  * @internal
  */
@@ -33,8 +35,39 @@ class HealthModule extends Module
     public function status(CarbonInterface $since): Summary
     {
         $checks = array_values(array_filter(app(HealthQueries::class)->checks(), fn (array $check) => in_array($check['status'], ['warning', 'error'], true)));
+        $summary = Summary::of('failing checks', count($checks), array_map(fn (array $check) => array_intersect_key($check, array_flip(['key', 'label', 'status', 'value', 'message'])), $checks));
 
-        return Summary::of('failing checks', count($checks), array_map(fn (array $check) => array_intersect_key($check, array_flip(['key', 'label', 'status', 'value', 'message'])), $checks));
+        if (! Advisories::enabled()) {
+            return $summary;
+        }
+
+        $advisories = app(Advisories::class)->all();
+
+        return new Summary($summary->summary, $summary->count, items: $summary->items, details: ['advisories' => [
+            'count' => count($advisories),
+            'items' => array_map(self::reportItem(...), array_slice($advisories, 0, Summary::LISTED)),
+        ]]);
+    }
+
+    /**
+     * An advisory as the agent reports list it.
+     *
+     * @param  array{package: string, installed_version: string, advisory_id: string, cve: ?string, title: string, affected_versions: string, severity: ?string, link: ?string, first_seen_at: string}  $advisory
+     * @return array<string, mixed>
+     */
+    public static function reportItem(array $advisory): array
+    {
+        return [
+            'package' => $advisory['package'],
+            'installed_version' => $advisory['installed_version'],
+            'advisory_id' => $advisory['advisory_id'],
+            'cve' => $advisory['cve'],
+            'title' => $advisory['title'],
+            'affected_versions' => $advisory['affected_versions'],
+            'severity' => $advisory['severity'],
+            'link' => $advisory['link'],
+            'first_seen_at' => Text::iso($advisory['first_seen_at']),
+        ];
     }
 
     public function metrics(): array
@@ -52,7 +85,37 @@ class HealthModule extends Module
 
     public function alerts(): array
     {
-        return [new Condition('error', $this->checksInError(...))];
+        return [
+            new Condition('error', $this->checksInError(...)),
+            ...(Advisories::enabled() ? [new Condition('advisories', $this->advisories(...))] : []),
+        ];
+    }
+
+    /**
+     * Each stored advisory, by signature.
+     *
+     * @param  list<string>  $signatures  failing so far
+     * @return array<string, Alert|false>
+     */
+    protected function advisories(array $signatures): array
+    {
+        $results = array_fill_keys($signatures, false);
+
+        foreach (app(Advisories::class)->all() as $advisory) {
+            $results[$advisory['signature']] = new Alert(
+                subject: "Security advisory for {$advisory['package']}: {$advisory['title']}",
+                resolved: "Advisory no longer applies to {$advisory['package']}: {$advisory['title']}",
+                // The severity, last, is the only line that can be missing.
+                lines: array_filter([
+                    "Installed version: {$advisory['installed_version']}",
+                    "Affected versions: {$advisory['affected_versions']}",
+                    $advisory['severity'] === null ? null : "Severity: {$advisory['severity']}",
+                ]),
+                path: 'health',
+            );
+        }
+
+        return $results;
     }
 
     /**

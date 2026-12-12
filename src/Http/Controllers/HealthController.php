@@ -2,7 +2,11 @@
 
 namespace Keepsuit\Spyglass\Http\Controllers;
 
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
+use Keepsuit\Spyglass\Modules\Health\Advisories;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Spyglass;
 
@@ -17,10 +21,14 @@ class HealthController extends Controller
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<string, mixed>|Response
      */
-    public function index(): array
+    public function index(Request $request): array|Response
     {
+        if (($report = $this->agent($request, 'Health', fn (Reports $reports) => $reports->health())) !== null) {
+            return $report;
+        }
+
         return Widget::page('Health', [
             Widget::table('checks', 'Checks', [
                 Widget::field('label', 'Check'),
@@ -31,6 +39,26 @@ class HealthController extends Controller
                 ...$check,
                 'value' => $check['unit'] !== null && (is_int($check['value']) || is_float($check['value'])) ? "{$check['value']} {$check['unit']}" : $check['value'],
             ], $this->queries->checks())),
+            ...(Advisories::enabled() ? [$this->advisories()] : []),
         ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function advisories(): array
+    {
+        return Widget::table('advisories', 'Security advisories', [
+            Widget::field('package', 'Package', 'code'),
+            Widget::field('installed_version', 'Installed', 'code'),
+            Widget::field('title', 'Advisory'),
+            Widget::field('affected_versions', 'Affected versions', 'code'),
+            Widget::field('severity', 'Severity', 'tag', ['low' => 'info', 'medium' => 'warning', 'high' => 'error', 'critical' => 'error']),
+            Widget::field('link', 'Link', 'link'),
+            Widget::field('first_seen_at', 'First seen', 'datetime'),
+        ], array_map(fn (array $advisory) => [
+            ...$advisory,
+            'link' => Widget::link($advisory['advisory_id'], $advisory['link']),
+        ], app(Advisories::class)->all()), empty: 'No known security advisory affects the installed packages.');
     }
 }

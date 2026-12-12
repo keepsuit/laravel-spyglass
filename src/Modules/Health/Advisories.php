@@ -1,0 +1,237 @@
+<?php
+
+namespace Keepsuit\Spyglass\Modules\Health;
+
+use Composer\InstalledVersions;
+use Composer\Semver\Semver;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Http;
+use Keepsuit\Spyglass\Modules\Modules;
+use Keepsuit\Spyglass\Spyglass;
+use Keepsuit\Spyglass\Support\Heartbeats;
+use Keepsuit\Spyglass\Support\SafeMessage;
+use Keepsuit\Spyglass\Support\Sources;
+use Keepsuit\Spyglass\Support\Text;
+use Throwable;
+use UnexpectedValueException;
+
+/**
+ * The advisories of the installed packages, read from Packagist by `refresh()` and stored as `health` rows of
+ * `spyglass_groups`, which survive a cache flush. Everything else reads the stored rows, never Packagist.
+ *
+ * @internal
+ *
+ * @phpstan-type Advisory array{signature: string, package: string, title: string, advisory_id: string, installed_version: string, affected_versions: string, link: ?string, cve: ?string, severity: ?string, reported_at: ?string, first_seen_at: string, last_seen_at: string}
+ */
+class Advisories
+{
+    public const string URL = 'https://packagist.org/api/security-advisories/';
+
+    /** Days after the last successful refresh before the check warns. */
+    public const int STALE_AFTER = 2;
+
+    protected const string KIND = 'health';
+
+    protected const int TIMEOUT = 20;
+
+    public function __construct(protected Spyglass $spyglass, protected Heartbeats $heartbeats) {}
+
+    public static function enabled(): bool
+    {
+        return app(Modules::class)->isEnabled(HealthModule::name()) && (bool) HealthModule::config('advisories.enabled', false);
+    }
+
+    /**
+     * Replace the stored advisories with those Packagist reports for the installed versions. Throws, storing nothing,
+     * when Packagist cannot be reached or answers with something else.
+     *
+     * @return list<Advisory>
+     */
+    public function refresh(): array
+    {
+        $installed = $this->installed();
+
+        $response = $this->spyglass->ignore(fn () => Http::timeout(self::TIMEOUT)
+            ->withUserAgent('laravel-spyglass')
+            ->asForm()
+            ->post(self::URL, ['packages' => array_keys($installed)])
+            ->throw());
+
+        $now = Spyglass::stamp(Date::now());
+        $ignore = array_flip(array_map('strval', (array) HealthModule::config('advisories.ignore', [])));
+        $rows = [];
+
+        foreach ($this->payload($response->json()) as $package => $advisories) {
+            foreach ($advisories as $advisory) {
+                $id = $advisory['advisoryId'];
+                $cve = $advisory['cve'] ?? null;
+
+                if (! isset($installed[$package]) || isset($ignore[$id]) || ($cve !== null && isset($ignore[$cve])) || ! $this->affects($installed[$package][1], $advisory['affectedVersions'])) {
+                    continue;
+                }
+
+                $rows[] = [
+                    'kind' => self::KIND,
+                    'signature' => sha1($id.$package),
+                    'source_type' => '',
+                    'source_hash' => '',
+                    'class' => $package,
+                    'message' => $advisory['title'],
+                    'source' => json_encode([
+                        'advisory_id' => $id,
+                        'installed_version' => $installed[$package][0],
+                        'affected_versions' => $advisory['affectedVersions'],
+                        // Rendered as a link on the dashboard: only web addresses.
+                        'link' => preg_match('#^https?://#i', $link = (string) ($advisory['link'] ?? '')) === 1 ? $link : null,
+                        'cve' => $cve,
+                        'severity' => $advisory['severity'] ?? null,
+                        'reported_at' => $advisory['reportedAt'] ?? null,
+                    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                    'first_seen_at' => $now,
+                    'last_seen_at' => $now,
+                ];
+            }
+        }
+
+        $this->spyglass->connection()->transaction(function () use ($rows) {
+            $table = fn () => $this->spyglass->connection()->table(Sources::GROUPS);
+
+            if ($rows !== []) {
+                $table()->upsert($rows, ['kind', 'signature', 'source_type', 'source_hash'], ['class', 'message', 'source', 'last_seen_at']);
+            }
+
+            $table()->where('kind', self::KIND)->whereNotIn('signature', array_column($rows, 'signature'))->delete();
+            $this->heartbeats->recordAdvisories();
+        });
+
+        return $this->all();
+    }
+
+    /**
+     * Warning with advisories or a refresh older than `STALE_AFTER` days, never error: an advisory must not fail the
+     * health endpoint. The value is the number of advisories.
+     *
+     * @return array{0: 'ok'|'warning', 1: ?int, 2?: string}
+     */
+    public function check(): array
+    {
+        // The Spyglass connection has none of the timeouts of the health checks.
+        if (! $this->spyglass->storageAvailable()) {
+            return ['warning', null, 'Skipped: the storage did not answer.'];
+        }
+
+        try {
+            $count = count($this->all());
+            $age = $this->heartbeats->advisoriesAge();
+        } catch (Throwable $e) {
+            return ['warning', null, Text::clip('Could not be read: '.$e::class.': '.SafeMessage::of($e), 1024)];
+        }
+
+        $message = match (true) {
+            $age === null => 'Never refreshed: run spyglass:advisories.',
+            $age > self::STALE_AFTER * 86400 => 'Not refreshed for '.intdiv($age, 86400).' days.',
+            default => null,
+        };
+
+        return [$count === 0 && $message === null ? 'ok' : 'warning', $count, ...($message === null ? [] : [$message])];
+    }
+
+    /**
+     * The stored advisories, by package.
+     *
+     * @return list<Advisory>
+     */
+    public function all(): array
+    {
+        $rows = $this->spyglass->connection()->table(Sources::GROUPS)
+            ->where('kind', self::KIND)
+            ->orderBy('class')
+            ->orderBy('id')
+            ->get(['signature', 'class', 'message', 'source', 'first_seen_at', 'last_seen_at'])
+            ->all();
+
+        return array_values(array_map(function (object $row) {
+            $source = (array) json_decode((string) data_get($row, 'source'), true);
+
+            return [
+                'signature' => (string) data_get($row, 'signature'),
+                'package' => (string) data_get($row, 'class'),
+                'title' => (string) data_get($row, 'message'),
+                'advisory_id' => (string) ($source['advisory_id'] ?? ''),
+                'installed_version' => (string) ($source['installed_version'] ?? ''),
+                'affected_versions' => (string) ($source['affected_versions'] ?? ''),
+                'link' => self::string($source['link'] ?? null),
+                'cve' => self::string($source['cve'] ?? null),
+                'severity' => self::string($source['severity'] ?? null),
+                'reported_at' => self::string($source['reported_at'] ?? null),
+                'first_seen_at' => (string) data_get($row, 'first_seen_at'),
+                'last_seen_at' => (string) data_get($row, 'last_seen_at'),
+            ];
+        }, $rows));
+    }
+
+    protected static function string(mixed $value): ?string
+    {
+        return is_string($value) ? $value : null;
+    }
+
+    /**
+     * The installed packages that are neither dev requirements nor metapackages, the root package left out.
+     *
+     * @return array<string, array{string, string}> pretty and normalized version by name
+     */
+    protected function installed(): array
+    {
+        $packages = [];
+
+        foreach (InstalledVersions::getAllRawData() as $data) {
+            foreach ($data['versions'] as $name => $package) {
+                if ($name !== $data['root']['name'] && ! $package['dev_requirement'] && isset($package['version'], $package['pretty_version']) && ($package['type'] ?? null) !== 'metapackage') {
+                    $packages[$name] ??= [$package['pretty_version'], $package['version']];
+                }
+            }
+        }
+
+        ksort($packages);
+
+        return $packages;
+    }
+
+    /**
+     * @return array<string, list<array{advisoryId: string, title: string, affectedVersions: string, link?: ?string, cve?: ?string, severity?: ?string, reportedAt?: ?string}>>
+     */
+    protected function payload(mixed $json): array
+    {
+        $advisories = is_array($json) ? ($json['advisories'] ?? null) : null;
+
+        if (! is_array($advisories)) {
+            throw new UnexpectedValueException('Packagist answered without a list of security advisories.');
+        }
+
+        foreach ($advisories as $package => $list) {
+            if (! is_string($package) || ! is_array($list) || ! array_is_list($list)) {
+                throw new UnexpectedValueException('Packagist answered with an invalid list of security advisories.');
+            }
+
+            foreach ($list as $advisory) {
+                if (! is_array($advisory) || ! is_string($advisory['advisoryId'] ?? null) || ! is_string($advisory['title'] ?? null) || ! is_string($advisory['affectedVersions'] ?? null)
+                    || array_filter(array_intersect_key($advisory, array_flip(['link', 'cve', 'severity', 'reportedAt'])), fn ($value) => $value !== null && ! is_string($value)) !== []) {
+                    throw new UnexpectedValueException('Packagist answered with an invalid security advisory.');
+                }
+            }
+        }
+
+        /** @var array<string, list<array{advisoryId: string, title: string, affectedVersions: string, link?: ?string, cve?: ?string, severity?: ?string, reportedAt?: ?string}>> $advisories */
+        return $advisories;
+    }
+
+    protected function affects(string $version, string $constraint): bool
+    {
+        try {
+            return Semver::satisfies($version, $constraint);
+        } catch (UnexpectedValueException) {
+            // One unreadable constraint must not fail every refresh: that advisory matches nothing.
+            return false;
+        }
+    }
+}

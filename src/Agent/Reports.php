@@ -7,6 +7,9 @@ use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
+use Keepsuit\Spyglass\Modules\Health\Advisories;
+use Keepsuit\Spyglass\Modules\Health\HealthModule;
+use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\HttpCalls\HttpCallQueries;
 use Keepsuit\Spyglass\Modules\HttpCalls\HttpCallsModule;
 use Keepsuit\Spyglass\Modules\Logs\LogQueries;
@@ -94,6 +97,19 @@ class Reports
         }
 
         return $report;
+    }
+
+    /**
+     * The health checks, run now, and the stored security advisories while they are enabled.
+     *
+     * @return array<string, mixed>
+     */
+    public function health(): array
+    {
+        return [
+            'checks' => array_map(fn (array $check) => array_intersect_key($check, array_flip(['key', 'label', 'status', 'value', 'unit', 'message'])), app(HealthQueries::class)->checks()),
+            ...(Advisories::enabled() ? ['advisories' => array_map(HealthModule::reportItem(...), app(Advisories::class)->all())] : []),
+        ];
     }
 
     /**
