@@ -2,7 +2,9 @@
 
 All notable changes to `laravel-spyglass` will be documented in this file.
 
-## [Unreleased](https://github.com/keepsuit/laravel-spyglass/compare/v0.3.0...HEAD)
+## [Unreleased](https://github.com/keepsuit/laravel-spyglass/compare/v0.4.0...HEAD)
+
+## [v0.4.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.3.0...v0.4.0) - 2026-12-12
 
 ### Upgrade
 
@@ -34,7 +36,6 @@ Publish the migrations again and run them: they add `create_spyglass_alerts_tabl
 php artisan vendor:publish --tag="spyglass-migrations"
 php artisan migrate
 ```
-
 A published config file keeps working: the new options take their defaults. `spyglass:monitor` is added to the application schedule every minute (`schedule_monitor`).
 
 A custom module that implements `status()` must now return a `Keepsuit\Spyglass\Status\Summary` instead of an array: `Summary::of($label, $count, $items, $hasMore, $next)` builds the same line. See [Status summary](https://github.com/keepsuit/laravel-spyglass#status-summary).
