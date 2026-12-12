@@ -14,6 +14,7 @@ A published config file leaves the new HTTP calls module disabled: copy its `Mod
 - **Module labels.** A module can override the static `label()` of `Keepsuit\Spyglass\Modules\Module` to set its text in the menu and in its `Unavailable` metric on the overview, the headline of its name by default. The HTTP calls module reads "HTTP calls" (#66).
 - **Security advisories.** An opt-in part of the Health module (`advisories.enabled`, off by default): `spyglass:advisories`, scheduled daily, sends the names of the installed packages, without dev requirements and metapackages, to Packagist's security advisories API and stores the advisories that affect the installed versions, matched with `composer/semver`, now required. They show on the Health page, in `spyglass:status`, in the new `spyglass:health` command and `?format=agent` report of the Health page and in the `health.advisories` alert condition, on by default. The `advisories` health check warns with their number, or when the last successful refresh is older than 2 days; it never fails the health endpoint. An advisory whose affected versions cannot be read is discarded and logged as a warning, and a stored one keeps its row. `advisories.ignore` lists advisory or CVE ids never reported (#27).
 - A `link` value of a widget whose URL starts with `http://` or `https://` opens that address in a new tab, instead of a dashboard path.
+- `Widget::field()` takes a `width`, in characters, that caps a text column.
 
 ### Fixed
 
