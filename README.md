@@ -424,7 +424,7 @@ The module's static `name()` is its key in URLs and in the API, and the kind of 
 | Method | Purpose |
 |---|---|
 | `static name(): string` | Key of the module. Required |
-| `static label(): string` | Display text of the module in the menu and on the overview. Optional: the headline of the name by default, so `http-calls` reads "Http Calls"; override it for an acronym, as `HTTP calls` |
+| `static label(): string` | Display text of the module in the menu and in its `Unavailable` metric on the overview. Optional: the headline of the name by default, so `http-calls` reads "Http Calls"; override it for an acronym, as `HTTP calls`. Return constant text: like `name()`, it is not isolated |
 | `boot(): void` | Registers event listeners. Called at boot, only while the module is enabled |
 | `routes(): void` | Registers the API routes of its pages (see [Pages](#pages)) |
 | `overview(): array` | `metrics`, a list of one or two `Widget::metric()` with a link to the module's page, joins the overview's metric row. `group`, a `Widget::group()` with a chart or a short table, `width: 'half'` and `more: '{name}'`, joins its cards. Both are optional |
@@ -436,7 +436,7 @@ The module's static `name()` is its key in URLs and in the API, and the kind of 
 | `prune(): array` | Cleanup that a retention cannot express, run by `spyglass:prune`. Returns the outcome by table: a count of deleted rows, or a text |
 | `static config(string $key, mixed $default = null)` | Reads an option from the module's entry in `spyglass.modules` |
 
-Spyglass builds one instance of each module per process, shared by its listeners and its hooks. Every hook but `routes()` runs isolated: when it throws, or the module cannot be built, the failure is logged and the other modules carry on. The module shows as `Unavailable` in the overview's metric row and as `could not be read` in `spyglass:status`, and a failing `boot()` leaves it without listeners. `routes()` is not isolated: a failing declaration fails every request and `route:cache`, so it shows before a deploy rather than leaving the module without pages.
+Spyglass builds one instance of each module per process, shared by its listeners and its hooks. Every hook but `routes()` and the static `name()` and `label()` runs isolated: when it throws, or the module cannot be built, the failure is logged and the other modules carry on. The module shows as `Unavailable` in the overview's metric row and as `could not be read` in `spyglass:status`, and a failing `boot()` leaves it without listeners. `routes()` is not isolated: a failing declaration fails every request and `route:cache`, so it shows before a deploy rather than leaving the module without pages.
 
 ### Recording entries
 
