@@ -2,7 +2,7 @@
 
 All notable changes to `laravel-spyglass` will be documented in this file.
 
-## Unreleased
+## [Unreleased](https://github.com/keepsuit/laravel-spyglass/compare/v0.3.0...HEAD)
 
 ### Upgrade
 
@@ -20,6 +20,10 @@ A published config file leaves the new HTTP calls module disabled: copy its `Mod
 
 - **Health checks with the storage left out.** When `health.connections` leaves the Spyglass connection out, the health checks still connect to it, with the 2 second connect timeout and no check of its own, so the module checks that read the Spyglass tables, such as the Queue module's list of queues, run instead of treating the storage as unavailable (#69).
 
+### Experimental API
+
+`Module::label()` and the `width` of `Widget::field()` join the custom module API: they can change in any `0.x` or `1.x` release until a later `1.x` marks them stable.
+
 ## v0.3.0 - 2026-12-08
 
 ### Upgrade
@@ -29,8 +33,8 @@ Publish the migrations again and run them: they add `create_spyglass_alerts_tabl
 ```bash
 php artisan vendor:publish --tag="spyglass-migrations"
 php artisan migrate
-
 ```
+
 A published config file keeps working: the new options take their defaults. `spyglass:monitor` is added to the application schedule every minute (`schedule_monitor`).
 
 A custom module that implements `status()` must now return a `Keepsuit\Spyglass\Status\Summary` instead of an array: `Summary::of($label, $count, $items, $hasMore, $next)` builds the same line. See [Status summary](https://github.com/keepsuit/laravel-spyglass#status-summary).
