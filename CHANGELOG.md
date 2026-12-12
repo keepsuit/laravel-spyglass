@@ -2,6 +2,16 @@
 
 All notable changes to `laravel-spyglass` will be documented in this file.
 
+## Unreleased
+
+### Upgrade
+
+A published config file leaves the new HTTP calls module disabled: copy its `Modules\HttpCalls\HttpCallsModule` entry from the package config to enable it. No migrations to publish.
+
+### Added
+
+- **HTTP calls module.** Records the outgoing calls of Laravel's HTTP client that fail: a connection failure, or a response at or above `min_status` (500 by default, 400 to include client errors). Each failed call keeps its method, host, path, masked query string (`query_allowlist` of the module), status, duration and source, never a body or a header, and is grouped by method, host and status. Throttled and capped as log entries are. It has its own page, an overview card, a `spyglass:status` section, the `spyglass:http-calls` command and agent report, and an `http-calls.failing` alert condition, off by default (#26).
+
 ## v0.3.0 - 2026-12-08
 
 ### Upgrade
