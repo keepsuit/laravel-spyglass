@@ -6,7 +6,7 @@ import { scaleLinear } from '@tanstack/charts/scales/linear';
 import { scaleOrdinal } from '@tanstack/charts/scales/ordinal';
 import { scaleUtc } from '@tanstack/charts/scales/time';
 import { tooltip } from '@tanstack/charts/tooltip';
-import { createContext, Fragment, useContext, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import {
     api,
     ApiError,
@@ -66,9 +66,9 @@ export function Status({ value, tone, tag = false }: { value: string; tone?: Ton
     );
 }
 
-function Expandable({ summary, children }: { summary: string; children: ReactNode }) {
+function Expandable({ summary, children, width }: { summary: string; children: ReactNode; width?: number }) {
     return (
-        <details className="group max-w-[32ch] open:max-w-[80ch]">
+        <details className="group max-w-[var(--width,32ch)] open:max-w-[80ch]" style={width ? ({ '--width': `${width}ch` } as CSSProperties) : undefined}>
             <summary className="cursor-pointer truncate text-muted group-open:mb-1 hover:text-ink">{summary}</summary>
             {children}
         </details>
@@ -123,8 +123,9 @@ export function Value({ field, value, compact = false }: { field: Field; value: 
             // Elsewhere on the web, such as a security advisory: not a dashboard path.
             if (link.url && /^https?:\/\//i.test(link.url)) {
                 return (
-                    <a href={link.url} target="_blank" rel="noopener noreferrer" title={link.title} className="link break-words text-accent-ink">
-                        {breakable(link.label)}
+                    // Whole: an id such as PKSA-… broken over lines is hard to read.
+                    <a href={link.url} target="_blank" rel="noopener noreferrer" title={link.title} className="link whitespace-nowrap text-accent-ink">
+                        {link.label}
                     </a>
                 );
             }
@@ -168,12 +169,16 @@ export function Value({ field, value, compact = false }: { field: Field; value: 
             const text = String(value);
             if (compact && (text.length > 80 || text.includes('\n'))) {
                 return (
-                    <Expandable summary={text.split('\n')[0]}>
+                    <Expandable summary={text.split('\n')[0]} width={field.width}>
                         <pre className={pre}>{text}</pre>
                     </Expandable>
                 );
             }
-            return compact ? <span className={`block max-w-[48ch] break-words ${text.length > 40 ? 'long' : ''}`}>{breakable(text)}</span> : <span className="break-words whitespace-pre-wrap">{breakable(text)}</span>;
+            return compact ? (
+                <span className={`block max-w-[48ch] break-words ${text.length > 40 ? 'long' : ''}`} style={field.width ? { maxWidth: `${field.width}ch` } : undefined}>
+                    {breakable(text)}
+                </span>
+            ) : <span className="break-words whitespace-pre-wrap">{breakable(text)}</span>;
         }
     }
 }

@@ -51,6 +51,15 @@ describe('Value', () => {
         expect(screen.queryByRole('link')).toBeNull();
     });
 
+    it('caps a text column at its width in characters, folded or not', () => {
+        render(<Value field={field('text', { width: 30 })} value="Response header lines misread" compact />);
+        expect(screen.getByText('Response header lines misread').style.maxWidth).toBe('30ch');
+
+        cleanup();
+        const { container } = render(<Value field={field('text', { width: 30 })} value={'x'.repeat(90)} compact />);
+        expect((container.querySelector('details') as HTMLElement).style.getPropertyValue('--width')).toBe('30ch');
+    });
+
     it('renders a web address as an external link, opened in a new tab', () => {
         render(<Value field={field('link')} value={{ label: 'PKSA-aaaa', url: 'https://github.com/advisories/GHSA-1' }} />);
         const link = screen.getByRole('link', { name: 'PKSA-aaaa' });

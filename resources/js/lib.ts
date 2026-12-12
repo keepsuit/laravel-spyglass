@@ -9,7 +9,7 @@ export const config = {
 
 export type Tone = 'ok' | 'info' | 'warning' | 'error';
 
-export type Field = { key: string; label: string; type: string; tones?: Record<string, Tone>; sortable?: boolean };
+export type Field = { key: string; label: string; type: string; tones?: Record<string, Tone>; sortable?: boolean; width?: number };
 export type Action = { key: string; label: string; url: string };
 export type Choice = { value: string; label: string };
 export type Filter = { key: string; label: string; value: string | null; options: Choice[] | null; suggestions?: Choice[] };

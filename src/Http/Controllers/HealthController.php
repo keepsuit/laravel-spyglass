@@ -54,7 +54,7 @@ class HealthController extends Controller
         return Widget::table('advisories', 'Security advisories', [
             Widget::field('package', 'Package', 'code'),
             Widget::field('installed_version', 'Installed', 'code'),
-            Widget::field('title', 'Advisory'),
+            Widget::field('title', 'Advisory', width: 24),
             Widget::field('affected_versions', 'Affected versions', 'code'),
             Widget::field('severity', 'Severity', 'tag', ['low' => 'info', 'medium' => 'warning', 'high' => 'error', 'critical' => 'error']),
             Widget::field('link', 'Link', 'link'),
