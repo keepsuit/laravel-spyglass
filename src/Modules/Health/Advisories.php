@@ -71,9 +71,10 @@ class Advisories
                     continue;
                 }
 
-                $rows[] = [
+                // By signature: an advisory listed twice would make the upsert touch one row twice, which PostgreSQL rejects.
+                $rows[$signature = sha1($id.$package)] = [
                     'kind' => self::KIND,
-                    'signature' => sha1($id.$package),
+                    'signature' => $signature,
                     'source_type' => '',
                     'source_hash' => '',
                     'class' => $package,
@@ -98,10 +99,10 @@ class Advisories
             $table = fn () => $this->spyglass->connection()->table(Sources::GROUPS);
 
             if ($rows !== []) {
-                $table()->upsert($rows, ['kind', 'signature', 'source_type', 'source_hash'], ['class', 'message', 'source', 'last_seen_at']);
+                $table()->upsert(array_values($rows), ['kind', 'signature', 'source_type', 'source_hash'], ['class', 'message', 'source', 'last_seen_at']);
             }
 
-            $table()->where('kind', self::KIND)->whereNotIn('signature', array_column($rows, 'signature'))->delete();
+            $table()->where('kind', self::KIND)->whereNotIn('signature', array_keys($rows))->delete();
             $this->heartbeats->recordAdvisories();
         });
 

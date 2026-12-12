@@ -13,6 +13,7 @@ use Keepsuit\Spyglass\Modules\Health\Advisories;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Support\Heartbeats;
+use Keepsuit\Spyglass\Support\Sources;
 
 beforeEach(function () {
     $this->enableModule($this->app, HealthModule::class);
@@ -204,6 +205,21 @@ it('has no check while the option is off', function () {
     config()->set(moduleKey('health').'.advisories.enabled', false);
 
     expect(advisoriesCheck())->toBeNull();
+});
+
+it('reports a storage it cannot read as a warning, not an error', function () {
+    $this->dropTable(Sources::GROUPS);
+
+    expect(advisoriesCheck())->toMatchArray(['status' => 'warning', 'value' => null])
+        ->and(advisoriesCheck()['message'])->toStartWith('Could not be read: ');
+});
+
+it('stores an advisory listed twice once', function () {
+    fakePackagist(packagistAdvisory('PKSA-aaaa'), packagistAdvisory('PKSA-aaaa'));
+
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+
+    expect(app(Advisories::class)->all())->toHaveCount(1);
 });
 
 it('skips the check, as a warning, while the storage does not answer', function () {

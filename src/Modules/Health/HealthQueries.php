@@ -18,7 +18,8 @@ use Throwable;
 use UnexpectedValueException;
 
 /**
- * Checks of the application's services, run on demand: nothing is stored or cached.
+ * Checks of the application's services, run on demand: nothing is stored or cached. The security advisories check
+ * reads what `spyglass:advisories` stored.
  *
  * @internal
  *

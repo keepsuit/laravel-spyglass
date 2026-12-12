@@ -489,7 +489,7 @@ A module stores its entries in one of two ways:
 
 ### Pages
 
-`routes()` registers routes with the `Route` facade, with paths relative to `api/{name}`. Spyglass groups them behind the dashboard authorization, names them under `spyglass.api.{name}.` and answers 404 while the module is disabled. The module's menu entry opens the `GET` route at its root, `api/{name}`, which is named `spyglass.api.{name}` unless it has a name of its own. A page returns `Widget::page()` with `Widget::metric()`, `Widget::table()`, `Widget::series()`, `Widget::details()` and `Widget::group()`. Their links and action URLs are relative to the API root, and actions are `POST` requests.
+`routes()` registers routes with the `Route` facade, with paths relative to `api/{name}`. Spyglass groups them behind the dashboard authorization, names them under `spyglass.api.{name}.` and answers 404 while the module is disabled. The module's menu entry opens the `GET` route at its root, `api/{name}`, which is named `spyglass.api.{name}` unless it has a name of its own. A page returns `Widget::page()` with `Widget::metric()`, `Widget::table()`, `Widget::series()`, `Widget::details()` and `Widget::group()`. Their links and action URLs are relative to the API root, and actions are `POST` requests. A `link` value whose URL starts with `http://` or `https://` leads elsewhere on the web, in a new tab.
 
 Requests with unsafe methods, such as the actions, check the CSRF token, whatever the `middleware` option. To exempt a route, for example one called from outside the dashboard, register it `withoutMiddleware()` the framework's CSRF middleware (`PreventRequestForgery` on Laravel 13, `ValidateCsrfToken` on Laravel 12).
 

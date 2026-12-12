@@ -493,8 +493,9 @@ it('alerts for a health check in error and when it recovers', function () {
     expect(sentAlerts())->toBe(['[Shop] Health check in error: Debug mode', '[Shop] Health check recovered: Debug mode']);
 });
 
-it('alerts once for each new security advisory and when it no longer applies', function () {
+it('alerts once for each new security advisory and when it no longer applies, never as a check in error', function () {
     config()->set(moduleKey('health').'.advisories.enabled', true);
+    config()->set(moduleKey('health').'.alerts.error', true);
     $advisory = fn (string $id) => ['advisoryId' => $id, 'title' => "Flaw {$id}", 'affectedVersions' => '>=0.0.1', 'severity' => 'high', 'cve' => null];
     $advisories = [];
     Http::fake([Advisories::URL => function () use (&$advisories) {
