@@ -20,7 +20,7 @@ beforeEach(function () {
     config()->set(moduleKey('health').'.advisories.enabled', true);
     Http::preventStrayRequests();
     // One fake whose answer each test swaps: a second `Http::fake()` would come after the first.
-    Http::fake([Advisories::URL => fn () => ($this->packagist)()]);
+    Http::fake([Advisories::URL => fn (Request $request) => ($this->packagist)($request)]);
 
     $this->installed = InstalledVersions::getRawData();
     $package = fn (string $version, string $type = 'library', bool $dev = false) => ['pretty_version' => $version, 'version' => $version.'.0', 'reference' => null, 'type' => $type, 'install_path' => __DIR__, 'aliases' => [], 'dev_requirement' => $dev];
@@ -148,6 +148,58 @@ it('keeps the stored advisories and the last refresh when Packagist fails', func
     'invalid advisory' => [fn () => Http::response(['advisories' => ['acme/shop' => [['advisoryId' => 'PKSA-x']]]])],
     'unreadable affected versions' => [fn () => Http::response(['advisories' => ['acme/shop' => [packagistAdvisory('PKSA-x', 'not a constraint')]]])],
 ]);
+
+/**
+ * Install 600 more packages, `zzz/p001` to `zzz/p600`, sorted after every other.
+ */
+function installManyPackages(): void
+{
+    $data = InstalledVersions::getRawData();
+    $package = ['pretty_version' => '1.0.0', 'version' => '1.0.0.0', 'reference' => null, 'type' => 'library', 'install_path' => __DIR__, 'aliases' => [], 'dev_requirement' => false];
+
+    InstalledVersions::reload([...$data, 'versions' => [
+        ...$data['versions'],
+        ...array_fill_keys(array_map(fn (int $i) => sprintf('zzz/p%03d', $i), range(1, 600)), $package),
+    ]]);
+}
+
+it('sends the package names in batches of at most 500 and merges the answers', function () {
+    installManyPackages();
+    $this->packagist = fn (Request $request) => Http::response(['advisories' => array_map(
+        fn (string $package) => [packagistAdvisory('PKSA-'.basename($package), '>=1.0.0,<2.2.0')],
+        array_flip(array_intersect($request->data()['packages'], ['acme/shop', 'zzz/p600'])),
+    )]);
+
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+
+    $batches = array_map(fn (array $sent) => $sent[0]->data()['packages'], Http::recorded()->all());
+
+    expect($batches)->toHaveCount(2)
+        ->and(max(array_map('count', $batches)))->toBeLessThanOrEqual(500)
+        ->and(array_merge(...$batches))->toContain('acme/shop', 'zzz/p001', 'zzz/p600')
+        ->and(array_merge(...$batches))->toHaveCount(count(array_unique(array_merge(...$batches))))
+        ->and(array_column(app(Advisories::class)->all(), 'package'))->toBe(['acme/shop', 'zzz/p600']);
+});
+
+it('keeps the stored advisories when a later batch fails', function () {
+    fakePackagist(packagistAdvisory('PKSA-aaaa'));
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+    $this->travel(1)->days();
+
+    installManyPackages();
+    $requests = 0;
+    $this->packagist = function () use (&$requests) {
+        return ++$requests === 1 ? Http::response(['advisories' => ['acme/shop' => []]]) : Http::response('', 500);
+    };
+
+    $this->artisan('spyglass:advisories')->assertFailed();
+
+    expect($requests)->toBe(2)
+        ->and(array_column(app(Advisories::class)->all(), 'advisory_id'))->toBe(['PKSA-aaaa'])
+        ->and(app(Heartbeats::class)->advisoriesAge())->toBeGreaterThanOrEqual(86400)
+        ->and($this->spyglassErrors)->toHaveCount(1);
+    $this->spyglassErrors = [];
+});
 
 it('sends nothing and fails while the option is off', function () {
     config()->set(moduleKey('health').'.advisories.enabled', false);

@@ -35,6 +35,9 @@ class Advisories
 
     protected const int TIMEOUT = 20;
 
+    /** Package names per request: Packagist's PHP drops the form fields past `max_input_vars`, 1000 by default. */
+    protected const int BATCH = 500;
+
     public function __construct(protected Spyglass $spyglass, protected Heartbeats $heartbeats) {}
 
     public static function enabled(): bool
@@ -44,26 +47,31 @@ class Advisories
     }
 
     /**
-     * Replace the stored advisories with those Packagist reports for the installed versions. Throws, storing nothing,
-     * when Packagist cannot be reached or answers with something else.
+     * Replace the stored advisories with those Packagist reports for the installed versions, asked in batches. Throws,
+     * storing nothing, when Packagist cannot be reached or answers any batch with something else.
      *
      * @return list<Advisory>
      */
     public function refresh(): array
     {
         $installed = $this->installed();
+        $answers = [];
 
-        $response = $this->spyglass->ignore(fn () => Http::timeout(self::TIMEOUT)
-            ->withUserAgent('laravel-spyglass')
-            ->asForm()
-            ->post(self::URL, ['packages' => array_keys($installed)])
-            ->throw());
+        foreach (array_chunk(array_keys($installed), self::BATCH) as $names) {
+            $response = $this->spyglass->ignore(fn () => Http::timeout(self::TIMEOUT)
+                ->withUserAgent('laravel-spyglass')
+                ->asForm()
+                ->post(self::URL, ['packages' => $names])
+                ->throw());
+
+            $answers += $this->payload($response->json());
+        }
 
         $now = Spyglass::stamp(Date::now());
         $ignore = array_flip(array_map('strval', (array) HealthModule::config('advisories.ignore', [])));
         $rows = [];
 
-        foreach ($this->payload($response->json()) as $package => $advisories) {
+        foreach ($answers as $package => $advisories) {
             foreach ($advisories as $advisory) {
                 $id = $advisory['advisoryId'];
                 $cve = $advisory['cve'] ?? null;
