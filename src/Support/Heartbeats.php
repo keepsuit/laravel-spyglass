@@ -7,8 +7,7 @@ use Keepsuit\Spyglass\Spyglass;
 
 /**
  * The scheduler heartbeat, the last evaluation of the alerts and the last successful refresh of the advisories:
- * something that stops produces no event. The queue
- * heartbeats are `QueueQueries::heartbeats()`.
+ * something that stops produces no event. The queue heartbeats are `QueueQueries::heartbeats()`.
  *
  * @internal
  */

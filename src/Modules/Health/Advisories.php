@@ -21,6 +21,7 @@ use UnexpectedValueException;
  *
  * @internal
  *
+ * @phpstan-type PackagistAdvisory array{advisoryId: string, title: string, affectedVersions: string, link?: ?string, cve?: ?string, severity?: ?string, reportedAt?: ?string}
  * @phpstan-type Advisory array{signature: string, package: string, title: string, advisory_id: string, installed_version: string, affected_versions: string, link: ?string, cve: ?string, severity: ?string, reported_at: ?string, first_seen_at: string, last_seen_at: string}
  */
 class Advisories
@@ -66,7 +67,7 @@ class Advisories
                 $id = $advisory['advisoryId'];
                 $cve = $advisory['cve'] ?? null;
 
-                if (! isset($installed[$package]) || isset($ignore[$id]) || ($cve !== null && isset($ignore[$cve])) || ! $this->affects($installed[$package][1], $advisory['affectedVersions'])) {
+                if (! isset($installed[$package]) || isset($ignore[$id]) || ($cve !== null && isset($ignore[$cve])) || ! $this->affects($installed[$package]['version'], $advisory['affectedVersions'])) {
                     continue;
                 }
 
@@ -79,7 +80,7 @@ class Advisories
                     'message' => $advisory['title'],
                     'source' => json_encode([
                         'advisory_id' => $id,
-                        'installed_version' => $installed[$package][0],
+                        'installed_version' => $installed[$package]['pretty'],
                         'affected_versions' => $advisory['affectedVersions'],
                         // Rendered as a link on the dashboard: only web addresses.
                         'link' => preg_match('#^https?://#i', $link = (string) ($advisory['link'] ?? '')) === 1 ? $link : null,
@@ -178,7 +179,7 @@ class Advisories
     /**
      * The installed packages that are neither dev requirements nor metapackages, the root package left out.
      *
-     * @return array<string, array{string, string}> pretty and normalized version by name
+     * @return array<string, array{pretty: string, version: string}> by name, `version` normalized
      */
     protected function installed(): array
     {
@@ -187,7 +188,7 @@ class Advisories
         foreach (InstalledVersions::getAllRawData() as $data) {
             foreach ($data['versions'] as $name => $package) {
                 if ($name !== $data['root']['name'] && ! $package['dev_requirement'] && isset($package['version'], $package['pretty_version']) && ($package['type'] ?? null) !== 'metapackage') {
-                    $packages[$name] ??= [$package['pretty_version'], $package['version']];
+                    $packages[$name] ??= ['pretty' => $package['pretty_version'], 'version' => $package['version']];
                 }
             }
         }
@@ -198,7 +199,7 @@ class Advisories
     }
 
     /**
-     * @return array<string, list<array{advisoryId: string, title: string, affectedVersions: string, link?: ?string, cve?: ?string, severity?: ?string, reportedAt?: ?string}>>
+     * @return array<string, list<PackagistAdvisory>>
      */
     protected function payload(mixed $json): array
     {
@@ -221,7 +222,7 @@ class Advisories
             }
         }
 
-        /** @var array<string, list<array{advisoryId: string, title: string, affectedVersions: string, link?: ?string, cve?: ?string, severity?: ?string, reportedAt?: ?string}>> $advisories */
+        /** @var array<string, list<PackagistAdvisory>> $advisories */
         return $advisories;
     }
 

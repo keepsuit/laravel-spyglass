@@ -38,8 +38,8 @@ class HealthQueries
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * Environment and versions first, then databases, caches, the security advisories and the checks of the modules. Database and cache values
-     * are latencies in milliseconds.
+     * Environment and versions first, then databases, caches, the security advisories and the checks of the modules.
+     * Database and cache values are latencies in milliseconds.
      *
      * @return list<CheckResult>
      */
