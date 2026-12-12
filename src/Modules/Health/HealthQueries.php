@@ -133,7 +133,9 @@ class HealthQueries
 
     /**
      * Each check with whether it uses an application database connection. The modules get their checks once
-     * `$storageAnswers` is final, so they can read the Spyglass tables only when the storage answered.
+     * `$storageAnswers` is final, so they can read the Spyglass tables only when the storage answered: its connection
+     * is connected to here when no checked connection is on its server. `$databaseFailed` is read by reference as the
+     * generator resumes, after the database checks ran.
      *
      * @return Generator<string, array{Check, bool}>
      */
@@ -151,7 +153,7 @@ class HealthQueries
             yield "cache:{$name}" => [new Check("cache:{$name}", "Cache {$name}", fn () => $this->cache($name), 'ms'), config("cache.stores.{$name}.driver") === 'database'];
         }
 
-        // A storage left out of the checked connections is probed apart, without a check of its own.
+        // The modules read the Spyglass tables even when the checks leave its connection out: connect to it, unlisted.
         if (! $storageChecked && ! $databaseFailed && hrtime(true) <= $deadline) {
             try {
                 $this->database($this->spyglass->connectionName());

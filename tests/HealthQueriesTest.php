@@ -243,7 +243,10 @@ it('reports a cache error without the query bindings', function () {
 });
 
 it('reports the pending jobs of the default queue when the storage does not answer', function () {
-    config([moduleKey('health').'.connections' => []]);
+    config([
+        'database.connections.down' => ['driver' => 'sqlite', 'database' => '/nonexistent/spyglass.sqlite', 'prefix' => ''],
+        moduleKey('health').'.connections' => ['down'],
+    ]);
     Queue::connection('database')->pushRaw('{}');
 
     expect(healthChecksOf('queue'))->toBe([
@@ -257,7 +260,7 @@ it('checks no queue without the queue module', function () {
     expect(healthChecksOf('queue'))->toBe([]);
 });
 
-it('reads the queue list from the storage only once its database check answered', function (?array $connections, ?string $storage, bool $reads) {
+it('reads the queue list from the storage only once it answered', function (?array $connections, ?string $storage, bool $reads) {
     config([
         'database.connections.down' => ['driver' => 'sqlite', 'database' => '/nonexistent/spyglass.sqlite', 'prefix' => ''],
         moduleKey('health').'.connections' => $connections,
@@ -279,10 +282,14 @@ it('reads the queue list from the storage only once its database check answered'
     'failed' => [null, 'down', false],
     'left out of the checked connections, answering' => [[], null, true],
     'left out of the checked connections, not answering' => [[], 'down', false],
+    'left out of the checked connections, after a failed database check' => [['down'], null, false],
 ]);
 
 it('restores the storage state after the checks, so the buffer still stores', function () {
-    config([moduleKey('health').'.connections' => []]);
+    config([
+        'database.connections.down' => ['driver' => 'sqlite', 'database' => '/nonexistent/spyglass.sqlite', 'prefix' => ''],
+        moduleKey('health').'.connections' => ['down'],
+    ]);
 
     healthChecks();
     $spyglass = app(Spyglass::class);

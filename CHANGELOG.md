@@ -15,7 +15,7 @@ A published config file leaves the new HTTP calls module disabled: copy its `Mod
 
 ### Fixed
 
-- **Health checks with the storage left out.** When `health.connections` leaves the Spyglass connection out, the health checks still probe it, with the 2 second connect timeout and no check of its own, so the module checks that read the Spyglass tables, such as the Queue module's list of queues, run instead of treating the storage as unavailable (#69).
+- **Health checks with the storage left out.** When `health.connections` leaves the Spyglass connection out, the health checks still connect to it, with the 2 second connect timeout and no check of its own, so the module checks that read the Spyglass tables, such as the Queue module's list of queues, run instead of treating the storage as unavailable (#69).
 
 ## v0.3.0 - 2026-12-08
 

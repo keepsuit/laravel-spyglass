@@ -187,7 +187,7 @@ return [
                 'Spyglass' => 'keepsuit/laravel-spyglass',
             ],
             // Database connections and cache stores checked. Null: the application default and the one Spyglass uses.
-            // The Spyglass connection left out is still probed, without a check, before the checks of the modules.
+            // A Spyglass connection left out is still connected to, without a check, for the checks of the modules.
             'connections' => null,
             'cache_stores' => null,
             'alerts' => [
