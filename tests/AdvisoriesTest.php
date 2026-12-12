@@ -374,7 +374,7 @@ describe('health page', function () {
 
     it('lists the advisories below the checks', function () {
         Date::setTestNow('2026-03-01 12:00:00');
-        fakePackagist(packagistAdvisory('PKSA-aaaa', attributes: ['link' => 'javascript:alert(1)']));
+        fakePackagist(packagistAdvisory('PKSA-aaaa', '<1.0.0|>=2.0.0,<2.2.0', ['link' => 'javascript:alert(1)']));
         $this->artisan('spyglass:advisories')->assertSuccessful();
 
         $widgets = $this->getJson('/spyglass/api/health')->assertOk()->json('widgets');
@@ -385,7 +385,7 @@ describe('health page', function () {
                 'package' => 'acme/shop',
                 'installed_version' => '2.1.0',
                 'title' => 'Title of PKSA-aaaa',
-                'affected_versions' => '>=2.0.0,<2.2.0',
+                'affected_versions' => ['<1.0.0', '>=2.0.0,<2.2.0'],
                 'severity' => 'high',
                 'link' => ['label' => 'PKSA-aaaa', 'url' => null],
                 'first_seen_at' => '2026-03-01T12:00:00.000Z',

@@ -54,13 +54,15 @@ class HealthController extends Controller
         return Widget::table('advisories', 'Security advisories', [
             Widget::field('package', 'Package', 'code'),
             Widget::field('installed_version', 'Installed', 'code'),
-            Widget::field('title', 'Advisory', width: 24),
-            Widget::field('affected_versions', 'Affected versions', 'code'),
+            Widget::field('title', 'Advisory', width: 27),
+            Widget::field('affected_versions', 'Affected', 'lines'),
             Widget::field('severity', 'Severity', 'tag', ['low' => 'info', 'medium' => 'warning', 'high' => 'error', 'critical' => 'error']),
             Widget::field('link', 'Link', 'link'),
             Widget::field('first_seen_at', 'First seen', 'datetime'),
         ], array_map(fn (array $advisory) => [
             ...$advisory,
+            // One alternative a line: a version broken over lines is misread.
+            'affected_versions' => preg_split('/\s*\|+\s*/', $advisory['affected_versions']),
             'link' => Widget::link($advisory['advisory_id'], $advisory['link']),
         ], $advisories ?? []), empty: $advisories === null
             ? 'The security advisories could not be read: see the Security advisories check.'
