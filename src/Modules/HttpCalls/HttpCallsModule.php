@@ -34,6 +34,11 @@ class HttpCallsModule extends Module
         return 'http-calls';
     }
 
+    public static function label(): string
+    {
+        return 'HTTP calls';
+    }
+
     public function boot(): void
     {
         $recorder = new CallRecorder;

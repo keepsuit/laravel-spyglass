@@ -417,13 +417,14 @@ if (class_exists(\Keepsuit\Spyglass\Spyglass::class)) {
 
 The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key: a list or a scalar the application sets replaces the default whole, so `[]` empties a list. A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. Call it from `register()`, in any order with Spyglass's own provider: the defaults are in the config as soon as it returns. A deferred provider is not supported: loaded once Spyglass has booted, its module has no routes or listeners, and Spyglass, when enabled, logs a warning. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
 
-The module's static `name()` is its key in URLs and in the API, its menu label (`Str::headline()` of it), and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, `monitoring`, taken by the [monitoring endpoints](#monitoring-endpoints), or `exception`, `log` or `heartbeat`, the kinds the exceptions and logs modules and the heartbeats still use.
+The module's static `name()` is its key in URLs and in the API, and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, `monitoring`, taken by the [monitoring endpoints](#monitoring-endpoints), or `exception`, `log` or `heartbeat`, the kinds the exceptions and logs modules and the heartbeats still use.
 
 ### Hooks
 
 | Method | Purpose |
 |---|---|
 | `static name(): string` | Key of the module. Required |
+| `static label(): string` | Display text of the module in the menu and on the overview. Optional: the headline of the name by default, so `http-calls` reads "Http Calls"; override it for an acronym, as `HTTP calls` |
 | `boot(): void` | Registers event listeners. Called at boot, only while the module is enabled |
 | `routes(): void` | Registers the API routes of its pages (see [Pages](#pages)) |
 | `overview(): array` | `metrics`, a list of one or two `Widget::metric()` with a link to the module's page, joins the overview's metric row. `group`, a `Widget::group()` with a chart or a short table, `width: 'half'` and `more: '{name}'`, joins its cards. Both are optional |

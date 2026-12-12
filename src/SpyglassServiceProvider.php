@@ -25,7 +25,6 @@ use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Str;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 use Keepsuit\Spyglass\Commands\ExceptionCommand;
 use Keepsuit\Spyglass\Commands\ExceptionsCommand;
@@ -245,7 +244,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
                     // The overview leads the list: the dashboard opens on its first entry.
                     Route::get('/', fn (Modules $modules) => ['modules' => [
                         ['key' => 'overview', 'label' => 'Overview'],
-                        ...array_map(fn (string $module) => ['key' => $module, 'label' => Str::headline($module)], array_keys($modules->enabled())),
+                        ...collect($modules->enabled())->map(fn (string $class, string $name) => ['key' => $name, 'label' => $class::label()])->values()->all(),
                     ]])->name('modules');
 
                     Route::get('overview', [OverviewController::class, 'index'])->name('overview');

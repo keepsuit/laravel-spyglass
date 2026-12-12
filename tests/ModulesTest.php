@@ -59,9 +59,17 @@ it('shows a module whose overview fails as unavailable', function () {
     $widgets = $this->getJson('/spyglass/api/overview')->assertOk()->json('widgets');
 
     expect(array_column($widgets, 'key'))->toContain('hooks_count', 'hooks')
-        ->and(collect($widgets)->firstWhere('key', 'broken_unavailable'))->toMatchArray(['type' => 'metric', 'label' => 'Broken', 'value' => 'Unavailable', 'tone' => 'error'])
+        ->and(collect($widgets)->firstWhere('key', 'broken_unavailable'))->toMatchArray(['type' => 'metric', 'label' => 'Broken module', 'value' => 'Unavailable', 'tone' => 'error'])
         ->and($this->spyglassErrors[0]->message)->toStartWith('Spyglass could not read the overview of the broken module');
     $this->spyglassErrors = [];
+});
+
+it('labels a module in the menu by its label(), the headline of its name by default', function () {
+    Gate::define('viewSpyglass', fn ($user = null) => true);
+
+    $modules = $this->getJson('/spyglass/api')->assertOk()->json('modules');
+
+    expect($modules)->toContain(['key' => 'broken', 'label' => 'Broken module'], ['key' => 'hooks', 'label' => 'Hooks']);
 });
 
 it('lists a module whose status fails as unreadable', function () {

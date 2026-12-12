@@ -27,6 +27,11 @@ class BrokenModule extends Module
         return 'broken';
     }
 
+    public static function label(): string
+    {
+        return 'Broken module';
+    }
+
     public function boot(): void
     {
         throw new RuntimeException('Broken boot');
