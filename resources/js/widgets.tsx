@@ -120,6 +120,14 @@ export function Value({ field, value, compact = false }: { field: Field; value: 
         }
         case 'link': {
             const link = value as { label: string; url: string | null; title?: string };
+            // Elsewhere on the web, such as a security advisory: not a dashboard path.
+            if (link.url && /^https?:\/\//i.test(link.url)) {
+                return (
+                    <a href={link.url} target="_blank" rel="noopener noreferrer" title={link.title} className="link break-words text-accent-ink">
+                        {breakable(link.label)}
+                    </a>
+                );
+            }
             return link.url ? (
                 <Link to={link.url} title={link.title} className="link break-words text-accent-ink">
                     {breakable(link.label)}

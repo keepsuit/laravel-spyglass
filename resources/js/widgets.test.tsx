@@ -51,6 +51,15 @@ describe('Value', () => {
         expect(screen.queryByRole('link')).toBeNull();
     });
 
+    it('renders a web address as an external link, opened in a new tab', () => {
+        render(<Value field={field('link')} value={{ label: 'PKSA-aaaa', url: 'https://github.com/advisories/GHSA-1' }} />);
+        const link = screen.getByRole('link', { name: 'PKSA-aaaa' });
+
+        expect(link.getAttribute('href')).toBe('https://github.com/advisories/GHSA-1');
+        expect(link.getAttribute('target')).toBe('_blank');
+        expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    });
+
     it('renders a label with its note and full name, and lines one per row', () => {
         render(<Value field={field('label')} value={{ text: 'ReportJob', note: 'daily', title: 'App\\Jobs\\ReportJob' }} />);
         expect(screen.getByText('daily').className).toContain('text-muted');
