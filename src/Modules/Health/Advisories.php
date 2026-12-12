@@ -68,7 +68,7 @@ class Advisories
                 $id = $advisory['advisoryId'];
                 $cve = $advisory['cve'] ?? null;
 
-                if (! isset($installed[$package]) || isset($ignore[$id]) || ($cve !== null && isset($ignore[$cve])) || ! $this->affects($installed[$package]['version'], $advisory['affectedVersions'])) {
+                if (! isset($installed[$package]) || isset($ignore[$id]) || ($cve !== null && isset($ignore[$cve])) || ! $this->affects($installed[$package]['version'], $advisory['affectedVersions'], $id)) {
                     continue;
                 }
 
@@ -228,13 +228,16 @@ class Advisories
         return $advisories;
     }
 
-    protected function affects(string $version, string $constraint): bool
+    /**
+     * @throws UnexpectedValueException when the constraint cannot be read: treated as an invalid answer, as skipping it
+     *                                  would delete a stored advisory it may still cover
+     */
+    protected function affects(string $version, string $constraint, string $id): bool
     {
         try {
             return Semver::satisfies($version, $constraint);
-        } catch (UnexpectedValueException) {
-            // One unreadable constraint must not fail every refresh: that advisory matches nothing.
-            return false;
+        } catch (UnexpectedValueException $e) {
+            throw new UnexpectedValueException("Packagist answered with unreadable affected versions for {$id}: {$e->getMessage()}", previous: $e);
         }
     }
 }

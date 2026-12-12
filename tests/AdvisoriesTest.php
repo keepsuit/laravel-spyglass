@@ -146,6 +146,7 @@ it('keeps the stored advisories and the last refresh when Packagist fails', func
     'server error' => [fn () => Http::response('', 500)],
     'invalid JSON' => [fn () => Http::response('<html>', 200)],
     'invalid advisory' => [fn () => Http::response(['advisories' => ['acme/shop' => [['advisoryId' => 'PKSA-x']]]])],
+    'unreadable affected versions' => [fn () => Http::response(['advisories' => ['acme/shop' => [packagistAdvisory('PKSA-x', 'not a constraint')]]])],
 ]);
 
 it('sends nothing and fails while the option is off', function () {
