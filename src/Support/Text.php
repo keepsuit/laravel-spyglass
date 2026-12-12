@@ -5,6 +5,7 @@ namespace Keepsuit\Spyglass\Support;
 use Carbon\CarbonInterface;
 use DateTimeInterface;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Str;
 
 /**
  * @internal
@@ -94,5 +95,26 @@ final class Text
         $value = (string) $value;
 
         return mb_strlen($value) <= $length ? $value : mb_substr($value, 0, $length).'…';
+    }
+
+    /**
+     * A query string with the value of every key outside `$allowlist` replaced by `***`: values can hold tokens and
+     * personal data. `items[0]=a` is allowed by `items`.
+     *
+     * @param  array<array-key, mixed>  $allowlist
+     */
+    public static function maskQuery(string $query, array $allowlist): string
+    {
+        if ($query === '') {
+            return '';
+        }
+
+        return collect(explode('&', $query))
+            ->map(function (string $pair) use ($allowlist) {
+                $key = Str::before($pair, '=');
+
+                return in_array(Str::before(urldecode($key), '['), $allowlist, true) ? $pair : "{$key}=***";
+            })
+            ->implode('&');
     }
 }
