@@ -463,7 +463,8 @@ describe('agents', function () {
             ->and(collect($report['checks'])->firstWhere('key', 'advisories'))->toMatchArray(['status' => 'warning', 'value' => 1])
             ->and(count(Http::recorded()))->toBe($sent);
 
-        $this->artisan('spyglass:health')->expectsOutputToContain('# Health')->expectsOutputToContain('PKSA-aaaa')->assertSuccessful();
+        expect(Artisan::call('spyglass:health'))->toBe(0)
+            ->and(Artisan::output())->toContain('# Health', 'PKSA-aaaa');
     });
 
     it('leaves the advisories out of spyglass:health while the option is off', function () {
