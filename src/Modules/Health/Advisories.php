@@ -39,7 +39,8 @@ class Advisories
 
     public static function enabled(): bool
     {
-        return app(Modules::class)->isEnabled(HealthModule::name()) && (bool) HealthModule::config('advisories.enabled', false);
+        // `Modules::enabled()` ignores the master switch, which must keep the package names off the network.
+        return (bool) config('spyglass.enabled') && app(Modules::class)->isEnabled(HealthModule::name()) && (bool) HealthModule::config('advisories.enabled', false);
     }
 
     /**

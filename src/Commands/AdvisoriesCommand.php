@@ -17,7 +17,7 @@ class AdvisoriesCommand extends Command
     public function handle(Spyglass $spyglass, Advisories $advisories): int
     {
         if (! Advisories::enabled()) {
-            $this->components->error('Spyglass security advisories are disabled: enable the health module and its advisories.enabled option.');
+            $this->components->error('Spyglass security advisories are disabled: enable Spyglass, the health module and its advisories.enabled option.');
 
             return self::FAILURE;
         }

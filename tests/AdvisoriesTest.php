@@ -156,6 +156,15 @@ it('sends nothing and fails while the option is off', function () {
     Http::assertNothingSent();
 });
 
+it('sends nothing, fails and has no check while Spyglass is disabled', function () {
+    config()->set('spyglass.enabled', false);
+
+    $this->artisan('spyglass:advisories')->assertFailed();
+
+    Http::assertNothingSent();
+    expect(advisoriesCheck())->toBeNull();
+});
+
 it('is scheduled daily only while the health module and the option are on', function () {
     $events = fn (array $config) => array_values(array_filter(
         $this->bootApplication(['spyglass.modules' => [HealthModule::class => $config]])->make(Schedule::class)->events(),
