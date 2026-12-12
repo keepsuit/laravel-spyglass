@@ -6,7 +6,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
-use Keepsuit\Spyglass\Modules\Exceptions\Throttle;
+use Keepsuit\Spyglass\Support\EntryCap;
 use Keepsuit\Spyglass\Support\SafeMessage;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
@@ -22,39 +22,22 @@ use Throwable;
  */
 class LogHandler extends AbstractHandler
 {
-    /** Entries stored per request, job, scheduled task or minute, so distinct messages cannot flood the table either. */
-    protected const int MAX_ENTRIES = 100;
-
-    protected int $stored = 0;
-
-    /** @var array<string, true> messages counted since the cap restarted */
-    protected array $seen = [];
-
-    /** Restarts the cap in processes that never start a new lifecycle. */
-    protected int $minute = 0;
-
-    protected Throttle $throttle;
+    protected EntryCap $cap;
 
     public function __construct(int|string|Level $level)
     {
         parent::__construct($level);
 
-        $this->throttle = new Throttle;
+        $this->cap = new EntryCap;
     }
 
     public function startLifecycle(): void
     {
-        $this->stored = 0;
-        $this->seen = [];
+        $this->cap->restart();
     }
 
     public function handle(LogRecord $record): bool
     {
-        if (($minute = intdiv(Date::now()->getTimestamp(), 60)) !== $this->minute) {
-            $this->minute = $minute;
-            $this->startLifecycle();
-        }
-
         // Spyglass logs its own failures while ignoring: they reach the other channels only.
         if (! $this->isHandling($record) || Spyglass::isIgnoring()) {
             return false;
@@ -67,10 +50,8 @@ class LogHandler extends AbstractHandler
             return false;
         }
 
-        $capped = $this->stored >= self::MAX_ENTRIES;
-
         // Guarded: the cache, the context resolver and objects in the record context run application code that can log in turn.
-        $result = Spyglass::ignore(function () use ($record, $exception, $capped) {
+        $result = Spyglass::ignore(function () use ($record, $exception) {
             try {
                 $exception = $exception instanceof Throwable ? $exception : null;
                 $source = app(Sources::class)->current($exception);
@@ -83,15 +64,14 @@ class LogHandler extends AbstractHandler
                 $key = implode('|', [$level, $message, $source['scope'], $source['source_type'], $source['name']]);
 
                 // Per source too: a frequent one must not hide the entries of a task or a job.
-                $stored = ! $capped && $this->throttle->acquire('spyglass:log:'.sha1($key));
+                $admitted = $this->cap->admit('spyglass:log:', $key);
 
                 return [
-                    'key' => $key,
                     'level' => $level,
                     'message' => $message,
                     'source' => $source,
-                    'stored' => $stored,
-                    'log_context' => ! $stored || $record->context === [] ? null : Text::clip($this->encode($record->context)),
+                    'admitted' => $admitted,
+                    'log_context' => ! $admitted || $record->context === [] ? null : Text::clip($this->encode($record->context)),
                 ];
             } catch (Throwable $e) {
                 Spyglass::report('Spyglass failed to record a log entry', $e);
@@ -100,17 +80,14 @@ class LogHandler extends AbstractHandler
             }
         });
 
-        // Past the cap only messages already counted are, so the sources keep exact counts and a bounded number of rows.
-        if ($result === null || ($capped && ! isset($this->seen[$result['key']]))) {
+        if ($result === null || $result['admitted'] === null) {
             return false;
         }
 
-        $this->seen[$result['key']] = true;
         // Counted even when throttled, so the sources of a message are exact.
         app(Sources::class)->count('log', LogsModule::signature($result['level'], $result['message']), $result['source']);
 
-        if ($result['stored']) {
-            $this->stored++;
+        if ($result['admitted']) {
             Spyglass::insert(LogsModule::ENTRIES, [
                 'kind' => 'log',
                 'signature' => LogsModule::signature($result['level'], $result['message']),

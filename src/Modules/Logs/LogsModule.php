@@ -3,10 +3,6 @@
 namespace Keepsuit\Spyglass\Modules\Logs;
 
 use Carbon\CarbonInterface;
-use Illuminate\Console\Events\ScheduledTaskStarting;
-use Illuminate\Queue\Events\JobProcessing;
-use Illuminate\Queue\Jobs\SyncJob;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Alerts\Alert;
@@ -17,6 +13,7 @@ use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\Buckets;
+use Keepsuit\Spyglass\Support\EntryCap;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
 use Monolog\Logger;
@@ -51,11 +48,8 @@ class LogsModule extends Module
             return new Logger('spyglass', [$handler = new LogHandler(LogsModule::config('level', 'warning'))]);
         });
 
-        // A worker or an Octane server runs many lifecycles in one process. Sync jobs belong to the dispatching one.
-        Event::listen([JobProcessing::class, ScheduledTaskStarting::class, 'Laravel\Octane\Events\RequestReceived'], function (mixed $event = null) use (&$handler) {
-            if (! ($event instanceof JobProcessing && $event->job instanceof SyncJob)) {
-                $handler?->startLifecycle();
-            }
+        EntryCap::onLifecycle(function () use (&$handler) {
+            $handler?->startLifecycle();
         });
     }
 

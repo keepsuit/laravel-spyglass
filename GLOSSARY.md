@@ -1,13 +1,13 @@
 # Spyglass
 
-A monitoring dashboard that lives inside one Laravel application and shows what happened in it in production: scheduled tasks, queues, exceptions, logs and health.
+A monitoring dashboard that lives inside one Laravel application and shows what happened in it in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls and health.
 
 ## Language
 
 ### Collection
 
 **Module**:
-One area of the dashboard with its own data, configuration and retention. Spyglass ships Schedule, Queue, Exceptions, Logs and Health; an application or a package can add a **Custom module**.
+One area of the dashboard with its own data, configuration and retention. Spyglass ships Schedule, Queue, Exceptions, Logs, HTTP calls and Health; an application or a package can add a **Custom module**.
 _Avoid_: Watcher, recorder, feature
 
 **Custom module**:
@@ -15,7 +15,7 @@ A **Module** added by an application or a package rather than shipped with Spygl
 _Avoid_: Plugin, extension
 
 **Entry**:
-One thing recorded by a **Module**: an **Occurrence**, a **Log entry**, a **Run**, a **Failed job** or a queue counter.
+One thing recorded by a **Module**: an **Occurrence**, a **Log entry**, a **Failed call**, a **Run**, a **Failed job** or a queue counter.
 _Avoid_: Record, event, row
 
 **Source**:
@@ -173,6 +173,16 @@ _Avoid_: Queue lag, wait time
 **Stuck**:
 A queue whose oldest **Pending** job has waited longer than the queue's threshold, read from its **Queue heartbeat**. Workers are not checked: a stuck queue is the signal that no worker takes its jobs. On redis the age counts from when the job was queued, delays and releases included, so a delayed or released job can read as stuck as soon as it becomes pending.
 _Avoid_: Stalled, blocked, late
+
+### HTTP calls
+
+**Failed call**:
+One outgoing HTTP call made with Laravel's HTTP client that got no response (a connection failure) or a response with a status at or above the module's threshold.
+_Avoid_: Request, outgoing request, HTTP error
+
+**Call group**:
+All the **Failed calls** with the same method, host and status, `connection` for connection failures. The path stays on each **Failed call**.
+_Avoid_: Endpoint, integration
 
 ### Health
 

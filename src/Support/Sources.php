@@ -15,7 +15,6 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use ReflectionFunction;
@@ -32,10 +31,10 @@ use WeakMap;
  */
 final class Sources
 {
-    /** Exception occurrences and log entries. */
+    /** Exception occurrences, log entries and failed HTTP calls. */
     public const string ENTRIES = 'spyglass_entries';
 
-    /** A total row per exception group (`source_type` ''), and a row per source of an exception group or log message. */
+    /** A total row per exception group (`source_type` ''), and a row per source of an exception group, log message or call group. */
     public const string GROUPS = 'spyglass_groups';
 
     /** Hidden Context key carrying the source of a scheduled task to its background process. */
@@ -221,10 +220,11 @@ final class Sources
 
         // Not cut at `?`: optional route parameters contain one.
         $name = Text::clip($request->getMethod().' /'.ltrim($route->uri(), '/'));
+        $query = Text::maskQuery((string) $request->getQueryString(), (array) ExceptionsModule::config('query_allowlist', []));
 
         return [
             'source_type' => 'request',
-            'source' => Text::clip($name.$this->maskedQuery($request)),
+            'source' => Text::clip($name.($query === '' ? '' : "?{$query}")),
             'source_id' => null,
             'route' => $route->getName(),
             'name' => $name,
@@ -247,9 +247,9 @@ final class Sources
     }
 
     /**
-     * Count `$source` for the exception group or log message `$signature`: the origins of each, exactly.
+     * Count `$source` for the exception group, log message or call group `$signature`: the origins of each, exactly.
      *
-     * @param  'exception'|'log'  $kind
+     * @param  'exception'|'log'|'http-calls'  $kind
      * @param  array{source_type: string, name: string}  $source
      */
     public function count(string $kind, string $signature, array $source): void
@@ -269,7 +269,7 @@ final class Sources
     /**
      * The sources of `$signature`, most frequent first.
      *
-     * @param  'exception'|'log'  $kind
+     * @param  'exception'|'log'|'http-calls'  $kind
      * @return array<int, stdClass> with `source_type`, `source`, `count` and `last_seen_at`
      */
     public function of(string $kind, string $signature, int $limit = 100): array
@@ -283,27 +283,5 @@ final class Sources
             ->limit(max(1, min($limit, 1000)))
             ->get(['source_type', 'source', 'count', 'last_seen_at'])
             ->all();
-    }
-
-    /**
-     * Query string values can hold tokens and personal data: only allowlisted keys keep theirs.
-     */
-    private function maskedQuery(Request $request): string
-    {
-        $query = $request->getQueryString();
-
-        if ($query === null) {
-            return '';
-        }
-
-        $allowed = (array) ExceptionsModule::config('query_allowlist', []);
-
-        return '?'.collect(explode('&', $query))
-            ->map(function (string $pair) use ($allowed) {
-                $key = Str::before($pair, '=');
-
-                return in_array(Str::before(urldecode($key), '['), $allowed, true) ? $pair : "{$key}=***";
-            })
-            ->implode('&');
     }
 }

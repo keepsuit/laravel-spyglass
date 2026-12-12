@@ -6,6 +6,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Keepsuit\Spyglass\Modules\HttpCalls\HttpCallsModule;
 use Keepsuit\Spyglass\Modules\Logs\LogsModule;
 
 /**
@@ -23,6 +24,7 @@ class DatabaseSeeder extends Seeder
         $this->queue();
         $this->exceptions();
         $this->logs();
+        $this->httpCalls();
     }
 
     protected function schedule(): void
@@ -213,6 +215,44 @@ class DatabaseSeeder extends Seeder
             DB::table('spyglass_groups')->insert([
                 'kind' => 'log', 'signature' => $signature, 'source_type' => $type, 'source_hash' => sha1($source), 'source' => $source,
                 'count' => $count, 'last_seen_at' => $this->at($this->now->copy()->subMinutes($m * 23 + 2)),
+            ]);
+        }
+    }
+
+    protected function httpCalls(): void
+    {
+        $calls = [
+            // method, host, path, query, status, duration, source
+            ['POST', 'api.stripe.com', '/v1/payment_intents', null, '503', 2_140, 'POST /checkout'],
+            ['GET', 'catalog.supplier.example', '/products', 'page=***', 'connection', null, 'App\Jobs\SyncCatalog'],
+            ['POST', 'api.mailgun.net', '/v3/messages', null, '500', 380, 'App\Jobs\NotifyOrderShipped'],
+            ['GET', '10.0.0.5:8080', '/stock', 'sku=***', '502', 95, 'GET /orders'],
+        ];
+
+        foreach ($calls as $c => [$method, $host, $path, $query, $status, $duration, $source]) {
+            $signature = HttpCallsModule::signature($method, $host, $status);
+            $type = str_contains($source, ' ') ? 'request' : 'job';
+            $count = 0;
+
+            for ($i = $c; $i < 48; $i += count($calls)) {
+                $count += 3;
+
+                DB::table('spyglass_entries')->insert([
+                    'kind' => 'http-calls', 'signature' => $signature, 'level' => $status,
+                    'message' => "{$method} {$host}{$path}".($query === null ? '' : "?{$query}"),
+                    'recorded_at' => $this->at($this->now->copy()->subMinutes($i * 29 + 4)),
+                    'body' => json_encode([
+                        'method' => $method, 'host' => $host, 'path' => $path, 'query' => $query,
+                        'status' => is_numeric($status) ? (int) $status : $status, 'duration_ms' => $duration,
+                    ]),
+                    'source_type' => $type, 'source' => $source,
+                    'scope' => $i % 2 ? 'tenant:north' : null, 'context' => $i % 2 ? json_encode(['tenant_id' => 'north']) : null,
+                ]);
+            }
+
+            DB::table('spyglass_groups')->insert([
+                'kind' => 'http-calls', 'signature' => $signature, 'source_type' => $type, 'source_hash' => sha1($source), 'source' => $source,
+                'count' => $count, 'last_seen_at' => $this->at($this->now->copy()->subMinutes($c * 29 + 4)),
             ]);
         }
     }

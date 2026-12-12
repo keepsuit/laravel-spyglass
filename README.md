@@ -4,7 +4,7 @@
 [![GitHub Tests Action Status](https://img.shields.io/github/actions/workflow/status/keepsuit/laravel-spyglass/run-tests.yml?branch=main&label=tests&style=flat-square)](https://github.com/keepsuit/laravel-spyglass/actions?query=workflow%3Arun-tests+branch%3Amain)
 [![GitHub Code Style Action Status](https://img.shields.io/github/actions/workflow/status/keepsuit/laravel-spyglass/fix-php-code-style-issues.yml?branch=main&label=code%20style&style=flat-square)](https://github.com/keepsuit/laravel-spyglass/actions?query=workflow%3A"Fix+PHP+code+style+issues"+branch%3Amain)
 
-Spyglass is one dashboard for a Laravel application in production: scheduled tasks, queues, exceptions, logs and health checks. It is meant to replace Telescope, Horizon's dashboard and Pulse with something that is safe to keep enabled in production.
+Spyglass is one dashboard for a Laravel application in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls and health checks. It is meant to replace Telescope, Horizon's dashboard and Pulse with something that is safe to keep enabled in production.
 
 > [!NOTE]
 > Spyglass is in its `0.x` releases: a minor version can include breaking changes. Read the [changelog](CHANGELOG.md) before upgrading.
@@ -35,6 +35,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | **Queue** | Queued, processed, failed, released and timed out jobs per queue and job class, pending, running and delayed sizes, the age of the oldest pending job and stuck queues, failed jobs with retry and delete |
 | **Exceptions** | Exceptions grouped by class and location, with their occurrences, sources and trace, first and last seen, whether they are ongoing and how often they occur, resolve, and reopen on a new occurrence |
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
+| **HTTP calls** | Outgoing calls of Laravel's HTTP client that fail, grouped by method, host and status, with their path, duration and sources |
 | **Health** | Database and cache latency, pending jobs per queue (with the Queue module), debug mode in production, PHP, Laravel and package versions, the deployed version, and the checks of custom modules |
 
 Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. [Monitoring endpoints](#monitoring-endpoints) give uptime monitors a health endpoint and Prometheus a metrics endpoint to scrape. Not available yet: on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
@@ -137,7 +138,7 @@ Spyglass::resolveScopeUsing(fn (array $context) => isset($context['tenant_id'])
     : null);
 ```
 
-The exceptions, queue and logs pages can then be filtered by scope, and the console commands take `--scope`. Queue counters are kept per scope only with the `aggregate_by_scope` option of the queue module, which adds a row per active scope.
+The exceptions, queue, logs and HTTP calls pages can then be filtered by scope, and the console commands take `--scope`. Queue counters are kept per scope only with the `aggregate_by_scope` option of the queue module, which adds a row per active scope.
 
 To show names instead of ids, return a label for each scope. The callback receives the scopes on the page; a scope without a label is shown as it is.
 
@@ -161,11 +162,21 @@ The files of those packages then count as application code. After you add a pack
 
 Query string values are stored as `***`, except for the keys listed in `query_allowlist`.
 
+### HTTP calls
+
+The HTTP calls module records the failed calls of Laravel's HTTP client (`Http::get()` and the like): a connection failure, recorded with the status `connection`, or a response whose status is at or above `min_status`. The default, `500`, records server errors; set `400` to include client errors. Every attempt counts: with `retry(3)`, three failed attempts are three failed calls.
+
+Each failed call keeps its method, host (with the port when it is not the scheme's default), path, query string, status, duration and source. Query string values are stored as `***`, except for the keys listed in the module's own `query_allowlist`. Request and response bodies and headers are never stored. Failed calls are grouped by method, host and status: the path stays on each call, so ids in URLs do not split a group. As log entries, they are stored at most once a minute per group, scope and source, and at most 100 per request, job or task, while the counts of their sources stay exact.
+
+Calls made with Guzzle or another client directly are not recorded. A call made with `->throw()` whose exception the application does not handle is also recorded as an exception occurrence, with no link between the two. That occurrence's message is Laravel's: it includes the start of the response body (120 characters by default, all of it with `dontTruncateExceptions()`). The duration of a connection failure is known only with Guzzle 7, which reports it.
+
+The `http-calls.failing` alert condition, off by default, alerts for each group with failed calls in the last hour: set `alerts.failing` to `true` in the module options. Failed calls and their sources are kept for `retention.calls` days, 7 by default.
+
 ### Storage and cache
 
 Entries are written through a copy of the storage connection, registered as `spyglass`, so they stay outside the application's transactions: a rollback or a deadlock on either side does not affect the other. On SQLite, which allows a single writer, the connection itself is used. The connection and the cache store are resolved once at boot, so switching the defaults at runtime (for example to per-tenant databases) does not affect them.
 
-The cache throttles repeated exceptions and log messages across processes, and holds queue sizes for a few seconds. Set `SPYGLASS_CACHE_STORE=array` to keep it per process. `SPYGLASS_CACHE_STORE=null` does not disable it: `env()` reads it as `null`, which selects the application's default store.
+The cache throttles repeated exceptions, log messages and failed HTTP calls across processes, and holds queue sizes for a few seconds. Set `SPYGLASS_CACHE_STORE=array` to keep it per process. `SPYGLASS_CACHE_STORE=null` does not disable it: `env()` reads it as `null`, which selects the application's default store.
 
 With stancl/tenancy, set `SPYGLASS_CACHE_STORE` to a store that its `CacheTenancyBootstrapper` does not separate per tenant. In practice this is often the `database` store on the central connection, with which the throttle holds per process only (see [Known limitations](#known-limitations)).
 
@@ -370,7 +381,7 @@ spec:
 
 ## Stored data
 
-Spyglass never stores job payloads, query bindings or the driver message of query errors: only their SQLSTATE, the driver error code and the SQL with placeholders. It masks query string values unless they are allowed by `query_allowlist`.
+Spyglass never stores job payloads, query bindings or the driver message of query errors: only their SQLSTATE, the driver error code and the SQL with placeholders. It masks query string values unless they are allowed by `query_allowlist`, and never stores the bodies or headers of HTTP calls.
 
 It does store exception messages, the authenticated user id of an occurrence, log messages with their context, and the configured Context keys. These can hold personal data, so treat the Spyglass tables like application logs for retention and access.
 
@@ -589,12 +600,13 @@ Spyglass gives a coding agent the same reports as the dashboard, from the consol
 
 | Command | Shows |
 |---|---|
-| `spyglass:status` | What needs attention in each enabled module: unresolved exceptions, failed jobs and warning+ logs in the last 24 hours, failing scheduled tasks and health checks, and the age of the oldest pending job of each queue, with the stuck ones counted in the queue summary |
+| `spyglass:status` | What needs attention in each enabled module: unresolved exceptions, failed jobs, warning+ logs and failed HTTP calls in the last 24 hours, failing scheduled tasks and health checks, and the age of the oldest pending job of each queue, with the stuck ones counted in the queue summary |
 | `spyglass:exceptions` | Exception groups (`--since`, `--scope`, `--unresolved`, `--limit`) |
 | `spyglass:exception {fingerprint}` | An exception with the first frames of its trace, its application frames, sources and latest occurrences (`--scope`, `--limit`, default 5, `--full` for every stored frame) |
 | `spyglass:jobs --failed` | Failed jobs, or one with `spyglass:jobs {uuid}`, which includes the trace of its exception, shown as in `spyglass:exception` |
 | `spyglass:schedule --failed` | Scheduled tasks whose last run failed or was interrupted, or that missed their due time, or one with its last failed run with `spyglass:schedule {key}`, which includes the trace of its exception, shown as in `spyglass:exception` |
 | `spyglass:logs` | Log entries at `--level` (default `warning`) and above (`--since`, `--scope`, `--limit`) |
+| `spyglass:http-calls` | Failed HTTP calls (`--since`, `--status`, `--host`, `--scope`, `--limit`), or one with the sources and latest failed calls of its group with `spyglass:http-calls {id}` |
 | `spyglass:retry {uuid}`, `spyglass:forget {uuid}` | Retries or deletes a failed job, as the dashboard does. Laravel's `queue:retry` and `queue:forget` leave the job in the Spyglass list until it is pruned |
 | `spyglass:resolve {fingerprint}` | Resolves an exception in every scope, or reopens it with `--reopen` |
 
@@ -612,14 +624,14 @@ The commands read the database of the environment they run in. Document in the a
 
 The same reports are available from the browser, behind the same authorization:
 
-- **JSON API.** The read endpoints under `/spyglass/api` (`overview`, `exceptions`, `exceptions/{fingerprint}`, `queue`, `queue/failed-jobs/{uuid}`, `schedule`, `schedule/{key}`, `logs`) answer `?format=agent` with the report of the matching command, and `?format=agent-markdown` with its Markdown. They take the command options as query values: `since`, `scope`, `limit`, `unresolved`, `failed`, `level`.
-- **Copy prompt.** The pages of an exception, of a failed job and of a scheduled task whose last run failed or was interrupted have a "Copy prompt" button. It copies an instruction and the Markdown report of the page, within the page's scope filter, to paste into a coding agent. A failed job missing from the Spyglass index, because it failed before the queue module was enabled, has no report and no "Copy prompt".
+- **JSON API.** The read endpoints under `/spyglass/api` (`overview`, `exceptions`, `exceptions/{fingerprint}`, `queue`, `queue/failed-jobs/{uuid}`, `schedule`, `schedule/{key}`, `logs`, `http-calls`, `http-calls/{id}`) answer `?format=agent` with the report of the matching command, and `?format=agent-markdown` with its Markdown. They take the command options as query values: `since`, `scope`, `limit`, `unresolved`, `failed`, `level`, `status`, `host`.
+- **Copy prompt.** The pages of an exception, of a failed job, of a failed HTTP call and of a scheduled task whose last run failed or was interrupted have a "Copy prompt" button. It copies an instruction and the Markdown report of the page, within the page's scope filter, to paste into a coding agent. A failed job missing from the Spyglass index, because it failed before the queue module was enabled, has no report and no "Copy prompt".
 - **WebMCP tools.** When the browser exposes [WebMCP](https://github.com/webmachinelearning/webmcp) (`document.modelContext`), the dashboard registers tools for the enabled modules: `spyglass_status`, `spyglass_list_exceptions`, `spyglass_get_exception`, `spyglass_failed_jobs`, `spyglass_schedule` and `spyglass_search_logs` to read, and `spyglass_resolve_exception`, `spyglass_reopen_exception`, `spyglass_retry_job` and `spyglass_forget_job` to write. Each write asks the user to confirm in the page first. Without WebMCP the dashboard is unchanged.
 
 ## Known limitations
 
 - Exceptions with their own `report()` method, or stopped by an application `reportable` callback registered earlier (returning `false` or calling `stop()`), are not recorded.
-- With a `database` cache store, occurrences and log entries are throttled per process only, so several processes can store the same one in a minute, and a cache query inside an open transaction could abort it on PostgreSQL. With stancl/tenancy this is often the store in use: see [Storage and cache](#storage-and-cache).
+- With a `database` cache store, occurrences, log entries and failed HTTP calls are throttled per process only, so several processes can store the same one in a minute, and a cache query inside an open transaction could abort it on PostgreSQL. With stancl/tenancy this is often the store in use: see [Storage and cache](#storage-and-cache).
 - A console command stopped by a signal (Ctrl+C, the `SIGTERM` of a Kubernetes pod) loses the entries still in memory. Queue workers and the scheduler are not affected: they finish the current job or task first. To try Spyglass from tinker, run `php artisan tinker --execute="..."` or leave the session with `exit`.
 - With a scope filter, exception counts are approximate (a lower bound), and resolving or reopening an exception applies to every scope.
 - Custom modules have no `?format=agent` report, no range or scope filter and no WebMCP tools of their own.

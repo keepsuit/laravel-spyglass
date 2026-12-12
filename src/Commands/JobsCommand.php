@@ -27,6 +27,6 @@ class JobsCommand extends ReportCommand
             throw new InvalidArgumentException('Pass --failed to list the failed jobs, or a uuid to show one.');
         }
 
-        return $reports->failedJobs($this->since($this->option('since')), $this->scope($this->option('scope')), $this->limit($this->option('limit')));
+        return $reports->failedJobs($this->since($this->option('since')), $this->text($this->option('scope')), $this->limit($this->option('limit')));
     }
 }

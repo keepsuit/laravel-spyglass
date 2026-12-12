@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
+use Keepsuit\Spyglass\Modules\HttpCalls\HttpCallQueries;
+use Keepsuit\Spyglass\Modules\HttpCalls\HttpCallsModule;
 use Keepsuit\Spyglass\Modules\Logs\LogQueries;
 use Keepsuit\Spyglass\Modules\Logs\LogsModule;
 use Keepsuit\Spyglass\Modules\Modules;
@@ -142,12 +144,7 @@ class Reports
             ...$summary,
             'scope' => $scope,
             'trace' => $occurrences === [] ? [] : $this->trace((string) $occurrences[0]['trace'], $full),
-            'sources' => array_map(fn (object $source) => [
-                'source_type' => $source->source_type,
-                'source' => $source->source,
-                'count' => (int) $source->count,
-                'last_seen_at' => $this->datetime($source->last_seen_at),
-            ], $queries->sources($fingerprint, self::LISTED)),
+            'sources' => $this->sources($queries->sources($fingerprint, self::LISTED)),
             'occurrences_sampling' => 'at most one a minute per scope; count is '.($scope === null ? 'exact' : 'a lower bound'),
             'occurrences' => array_map(fn (array $occurrence) => [
                 'occurred_at' => $this->datetime($occurrence['occurred_at']),
@@ -292,6 +289,67 @@ class Reports
             'items' => array_map(LogsModule::reportItem(...), $this->spyglass->withScopeLabels($entries->items())),
             'has_more' => $entries->hasMorePages(),
         ];
+    }
+
+    /**
+     * Failed HTTP calls since `$since`, newest first.
+     *
+     * @return array<string, mixed>
+     */
+    public function httpCalls(CarbonInterface $since, ?string $status = null, ?string $host = null, ?string $scope = null, int $limit = self::LIMIT): array
+    {
+        $calls = app(HttpCallQueries::class)->calls(array_filter(['from' => $since, 'status' => $status, 'host' => $host, 'scope' => $scope], fn ($value) => $value !== null), perPage: $limit);
+
+        return [
+            'since' => $this->datetime($since),
+            'status' => $status,
+            'host' => $host,
+            'scope' => $scope,
+            'items' => array_map(HttpCallsModule::reportItem(...), $this->spyglass->withScopeLabels($calls->items())),
+            'has_more' => $calls->hasMorePages(),
+        ];
+    }
+
+    /**
+     * A failed HTTP call with its context, the sources of its call group and the group's latest failed calls.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function httpCall(int $id, int $limit = self::OCCURRENCES): ?array
+    {
+        $queries = app(HttpCallQueries::class);
+        $call = $queries->call($id);
+
+        if ($call === null) {
+            return null;
+        }
+
+        $call = HttpCallsModule::row($this->spyglass->withScopeLabels([$call])[0]);
+
+        return [
+            ...HttpCallsModule::reportItem($call),
+            'source_id' => $call['source_id'],
+            'context' => $this->decode($call['context']),
+            'sources' => $this->sources($queries->sources((string) $call['signature'], self::LISTED)),
+            'calls_sampling' => 'at most one a minute per call group, scope and source; source counts are exact',
+            'calls' => array_map(HttpCallsModule::reportItem(...), $this->spyglass->withScopeLabels($queries->calls(['signature' => (string) $call['signature']], perPage: $limit)->items())),
+        ];
+    }
+
+    /**
+     * Where an exception group or a call group came from, most frequent first.
+     *
+     * @param  array<int, object>  $sources
+     * @return list<array<string, mixed>>
+     */
+    protected function sources(array $sources): array
+    {
+        return array_values(array_map(fn (object $source) => [
+            'source_type' => data_get($source, 'source_type'),
+            'source' => data_get($source, 'source'),
+            'count' => (int) data_get($source, 'count'),
+            'last_seen_at' => $this->datetime(data_get($source, 'last_seen_at')),
+        ], $sources));
     }
 
     /**

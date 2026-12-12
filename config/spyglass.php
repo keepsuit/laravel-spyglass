@@ -162,6 +162,22 @@ return [
             ],
         ],
 
+        // Records the failed calls of Laravel's HTTP client: no response, or a status at or above `min_status`.
+        Modules\HttpCalls\HttpCallsModule::class => [
+            'enabled' => env('SPYGLASS_HTTP_CALLS_ENABLED', true),
+            'retention' => [
+                'calls' => 7,
+            ],
+            // Lowest response status recorded: 400 includes the client errors.
+            'min_status' => 500,
+            // Query string keys stored with their value. Every other value is stored as `***`.
+            'query_allowlist' => [],
+            'alerts' => [
+                // Failed calls per call group, over the last hour.
+                'failing' => false,
+            ],
+        ],
+
         Modules\Health\HealthModule::class => [
             'enabled' => env('SPYGLASS_HEALTH_ENABLED', true),
             // Deployed version (a git tag or commit), hidden when empty. The keepsuit/laravel chart sets APP_VERSION.

@@ -19,7 +19,7 @@ class ExceptionCommand extends ReportCommand
     {
         $fingerprint = (string) $this->argument('fingerprint');
 
-        return $reports->exception($fingerprint, $this->scope($this->option('scope')), $this->limit($this->option('limit')), (bool) $this->option('full'))
+        return $reports->exception($fingerprint, $this->text($this->option('scope')), $this->limit($this->option('limit')), (bool) $this->option('full'))
             ?? throw new InvalidArgumentException("No exception [{$fingerprint}].");
     }
 }
