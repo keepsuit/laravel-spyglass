@@ -168,7 +168,7 @@ The HTTP calls module records the failed calls of Laravel's HTTP client (`Http::
 
 Each failed call keeps its method, host (with the port when it is not the scheme's default), path, query string, status, duration and source. Query string values are stored as `***`, except for the keys listed in the module's own `query_allowlist`. Request and response bodies and headers are never stored. Failed calls are grouped by method, host and status: the path stays on each call, so ids in URLs do not split a group. As log entries, they are stored at most once a minute per group, scope and source, and at most 100 per request, job or task, while the counts of their sources stay exact.
 
-Calls made with Guzzle or another client directly are not recorded. A call made with `->throw()` whose exception the application does not handle is also recorded as an exception occurrence, with no link between the two. The duration of a connection failure is known only with Guzzle 7, which reports it.
+Calls made with Guzzle or another client directly are not recorded. A call made with `->throw()` whose exception the application does not handle is also recorded as an exception occurrence, with no link between the two. That occurrence's message is Laravel's: it includes the start of the response body (120 characters by default, all of it with `dontTruncateExceptions()`). The duration of a connection failure is known only with Guzzle 7, which reports it.
 
 The `http-calls.failing` alert condition, off by default, alerts for each group with failed calls in the last hour: set `alerts.failing` to `true` in the module options. Failed calls and their sources are kept for `retention.calls` days, 7 by default.
 
