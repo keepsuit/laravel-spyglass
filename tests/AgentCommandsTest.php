@@ -465,6 +465,8 @@ it('exits with a clear message for a disabled module', function (string $command
     ['spyglass:jobs', 'queue', ['uuid' => 'x']],
     ['spyglass:schedule', 'schedule', []],
     ['spyglass:logs', 'logs', []],
+    ['spyglass:http-calls', 'http-calls', []],
+    ['spyglass:http-calls', 'http-calls', ['id' => '1']],
 ]);
 
 it('reads the occurrences of a scope in the exception detail', function () {

@@ -8,11 +8,17 @@ use Illuminate\Http\Client\Events\ConnectionFailed;
 use Illuminate\Http\Client\Events\ResponseReceived;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
+use Keepsuit\Spyglass\Alerts\AlertNotification;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Tests\Fixtures\WithHttpCallsModule;
@@ -205,3 +211,167 @@ it('stops recording when the module is disabled', function () {
 
     expect(array_map(fn (int $on, int $off) => $on - $off, $enabled, $disabled))->toBe([1, 1]);
 });
+
+describe('dashboard and agents', function () {
+    beforeEach(function () {
+        Gate::define('viewSpyglass', fn ($user = null) => true);
+        Date::setTestNow('2026-03-02 12:00:30');
+        config()->set('spyglass.context', ['tenant_id']);
+        Spyglass::resolveScopeUsing(fn (array $context) => $context['tenant_id'] ?? null);
+        Http::fake([
+            'api.stripe.com/*' => Http::response('', 503),
+            'api.mailer.io/*' => Http::response('', 500),
+        ]);
+
+        Http::get('https://api.stripe.com/v1/charges?key=secret');
+        Context::add('tenant_id', 'acme');
+        Http::get('https://api.stripe.com/v1/refunds');
+        Context::forget('tenant_id');
+        $this->travel(1)->minute();
+        Http::post('https://api.mailer.io/send');
+        Spyglass::flush();
+    });
+
+    it('lists the failed calls, filtered by status, host, scope and range', function () {
+        $page = $this->getJson('/spyglass/api/http-calls')->assertOk()->json();
+        $rows = httpCallsWidget($page, 'calls')['rows'];
+        $calls = fn (string $query) => array_column(httpCallsWidget($this->getJson("/spyglass/api/http-calls?{$query}")->assertOk()->json(), 'calls')['rows'], 'call');
+
+        expect($page['title'])->toBe('HTTP calls')
+            ->and(array_column($rows, 'call'))->toBe(['POST api.mailer.io/send', 'GET api.stripe.com/v1/refunds', 'GET api.stripe.com/v1/charges?key=***'])
+            ->and($rows[0])->toMatchArray(['status' => '500', 'source_type' => 'command'])->toHaveKey('duration_ms')
+            ->and(httpCallsWidget($page, 'calls')['link'])->toBe('http-calls/{id}')
+            ->and(array_sum(array_column(httpCallsWidget($page, 'recorded')['points'], 'error')))->toBe(3)
+            ->and(collect($page['filters'])->pluck('key')->all())->toBe(['range', 'status', 'host', 'scope'])
+            ->and($calls('status=500'))->toBe(['POST api.mailer.io/send'])
+            ->and($calls('host=API.STRIPE.COM'))->toBe(['GET api.stripe.com/v1/refunds', 'GET api.stripe.com/v1/charges?key=***'])
+            ->and($calls('host=stripe.com'))->toBe([])
+            ->and($calls('host=api_stripe.com'))->toBe([])
+            ->and($calls('scope=acme'))->toBe(['GET api.stripe.com/v1/refunds']);
+
+        $this->travel(2)->days();
+
+        expect($calls('range=24h'))->toBe([])
+            ->and($calls('range=7d'))->toHaveCount(3);
+
+        $this->getJson('/spyglass/api/http-calls?status=abc')->assertUnprocessable()->assertJsonValidationErrors('status');
+    });
+
+    it('shows a failed call with the sources and the latest failed calls of its call group', function () {
+        $id = DB::table(Sources::ENTRIES)->where('message', 'GET api.stripe.com/v1/charges?key=***')->value('id');
+
+        $page = $this->getJson("/spyglass/api/http-calls/{$id}")->assertOk()->json();
+        $details = collect(httpCallsWidget($page, 'call')['items'])->pluck('value', 'key')->all();
+
+        expect($page['title'])->toBe('GET api.stripe.com 503')
+            ->and($details)->toMatchArray(['method' => 'GET', 'host' => 'api.stripe.com', 'path' => '/v1/charges', 'query' => 'key=***', 'status' => '503'])
+            ->and(httpCallsWidget($page, 'call')['prompt'])->toBe("http-calls/{$id}?format=agent-markdown")
+            ->and(collect(httpCallsWidget($page, 'sources')['rows'])->map(fn ($row) => [$row['source_type'], $row['count']])->all())->toBe([['command', 2]])
+            ->and(array_column(httpCallsWidget($page, 'calls')['rows'], 'call'))->toBe(['GET api.stripe.com/v1/refunds', 'GET api.stripe.com/v1/charges?key=***']);
+
+        $markdown = $this->get("/spyglass/api/http-calls/{$id}?format=agent-markdown")->assertOk();
+
+        expect($markdown->headers->get('Content-Type'))->toStartWith('text/markdown')
+            ->and($markdown->getContent())->toStartWith("# Failed HTTP call\n")->toContain("- host: `api.stripe.com`\n")->toContain("## sources\n");
+
+        $this->getJson('/spyglass/api/http-calls/999')->assertNotFound();
+        $this->getJson('/spyglass/api/http-calls/999?format=agent')->assertNotFound();
+    });
+
+    it('reports the failed calls to agents', function () {
+        $report = $this->getJson('/spyglass/api/http-calls?format=agent&status=503')->assertOk()->json();
+
+        expect(array_column($report['items'], 'path'))->toBe(['/v1/refunds', '/v1/charges'])
+            ->and($report['items'][1])->toMatchArray(['host' => 'api.stripe.com', 'query' => 'key=***', 'status' => '503', 'scope' => null]);
+
+        Artisan::call('spyglass:http-calls', ['--json' => true]);
+        $list = json_decode(Artisan::output(), true);
+        Artisan::call('spyglass:http-calls', ['id' => (string) $report['items'][0]['id'], '--json' => true]);
+        $call = json_decode(Artisan::output(), true);
+
+        expect(array_column($list['items'], 'method'))->toBe(['POST', 'GET', 'GET'])
+            ->and(Artisan::call('spyglass:http-calls', ['--host' => 'api.mailer.io', '--json' => true]))->toBe(0)
+            ->and(array_column(json_decode(Artisan::output(), true)['items'], 'host'))->toBe(['api.mailer.io'])
+            ->and($call)->toMatchArray(['path' => '/v1/refunds', 'scope' => 'acme'])
+            ->and(array_column($call['sources'], 'count'))->toBe([2])
+            ->and(array_column($call['calls'], 'path'))->toBe(['/v1/refunds', '/v1/charges'])
+            ->and(Artisan::call('spyglass:http-calls', ['id' => '999']))->toBe(1)
+            ->and(Artisan::output())->toBe("Error: No failed HTTP call [999].\n");
+    });
+
+    it('joins the overview and the status', function () {
+        $page = $this->getJson('/spyglass/api/overview')->assertOk()->json();
+        Artisan::call('spyglass:status', ['--json' => true]);
+        $status = json_decode(Artisan::output(), true)['modules']['http-calls'];
+
+        expect(collect($page['widgets'])->firstWhere('key', 'failed_http_calls'))->toMatchArray(['value' => 3, 'link' => 'http-calls'])
+            ->and(httpCallsWidget($page, 'http-calls'))->toMatchArray(['more' => 'http-calls', 'width' => 'half'])
+            ->and(array_column(httpCallsWidget($page, 'latest_http_calls')['rows'], 'call'))->toHaveCount(3)
+            ->and(httpCallsWidget($page, 'latest_http_calls')['columns'][0]['tones'])->toBe(['500' => 'error', '503' => 'error'])
+            ->and($status)->toMatchArray(['summary' => '3 failed HTTP calls', 'count' => 3, 'next' => 'spyglass:http-calls'])
+            ->and($status['items'][0]['host'])->toBe('api.mailer.io');
+    });
+
+    it('leaves every surface when disabled', function () {
+        config()->set(moduleKey('http-calls').'.enabled', false);
+
+        $this->getJson('/spyglass/api/http-calls')->assertNotFound();
+        $this->getJson('/spyglass/api/http-calls/1')->assertNotFound();
+
+        expect($this->getJson('/spyglass/api')->json('modules.*.key'))->not->toContain('http-calls')
+            ->and(collect($this->getJson('/spyglass/api/overview')->json('widgets'))->pluck('key')->all())->not->toContain('failed_http_calls', 'http-calls')
+            ->and($this->getJson('/spyglass/api/overview?format=agent')->json('modules'))->not->toHaveKey('http-calls')
+            ->and(Artisan::call('spyglass:http-calls'))->toBe(1)
+            ->and(Artisan::output())->toBe("Error: The Spyglass http-calls module is disabled.\n");
+    });
+});
+
+it('alerts per call group once enabled, and when it recovers', function () {
+    Notification::fake();
+    Date::setTestNow('2026-03-01 12:00:00');
+    config()->set('spyglass.alerts.channels', ['mail' => 'ops@example.com']);
+    Http::fake(['*' => Http::response('', 503)]);
+    $subjects = fn () => collect(Notification::sentNotifications()[AnonymousNotifiable::class] ?? [])
+        ->flatMap(fn (array $notifications) => array_column($notifications[AlertNotification::class] ?? [], 'notification'))
+        ->map(fn (AlertNotification $notification) => $notification->subject())
+        ->all();
+
+    Http::get('https://api.stripe.com/v1/charges');
+    Spyglass::flush();
+    $this->artisan('spyglass:monitor')->assertSuccessful();
+
+    expect($subjects())->toBe([]);
+
+    config()->set(moduleKey('http-calls').'.alerts.failing', true);
+    $this->artisan('spyglass:monitor')->assertSuccessful();
+    $this->travel(61)->minutes();
+    $this->artisan('spyglass:monitor')->assertSuccessful();
+
+    expect($subjects())->toBe(['[Laravel] Failing HTTP calls: GET api.stripe.com 503', '[Laravel] HTTP calls recovered for 60 minutes: GET api.stripe.com 503']);
+});
+
+it('prunes the failed calls and their sources past the retention, and no other kind', function () {
+    Http::fake(['*' => Http::response('', 503)]);
+    $this->travelTo(now()->subDays(8));
+    Http::get('https://old.example.com/v1');
+    DB::table(Sources::ENTRIES)->insert(['kind' => 'log', 'signature' => sha1('x'), 'level' => 'error', 'message' => 'Old log', 'recorded_at' => Spyglass::stamp(now())]);
+    Spyglass::flush();
+    $this->travelBack();
+    Http::get('https://new.example.com/v1');
+    Spyglass::flush();
+
+    $this->artisan('spyglass:prune')->assertSuccessful();
+
+    expect(array_column(failedCalls(), 'message'))->toBe(['GET new.example.com/v1'])
+        ->and(DB::table(Sources::GROUPS)->where('kind', 'http-calls')->count())->toBe(1)
+        ->and(DB::table(Sources::ENTRIES)->where('kind', 'log')->count())->toBe(1);
+});
+
+/**
+ * A widget of an API page, those of groups included.
+ */
+function httpCallsWidget(array $page, string $key): array
+{
+    return collect($page['widgets'])->flatMap(fn (array $widget) => [$widget, ...($widget['widgets'] ?? [])])->firstWhere('key', $key)
+        ?? throw new RuntimeException("No widget [{$key}].");
+}

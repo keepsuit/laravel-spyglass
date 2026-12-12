@@ -30,6 +30,7 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 use Keepsuit\Spyglass\Commands\ExceptionCommand;
 use Keepsuit\Spyglass\Commands\ExceptionsCommand;
 use Keepsuit\Spyglass\Commands\ForgetCommand;
+use Keepsuit\Spyglass\Commands\HttpCallsCommand;
 use Keepsuit\Spyglass\Commands\JobsCommand;
 use Keepsuit\Spyglass\Commands\LogsCommand;
 use Keepsuit\Spyglass\Commands\MonitorCommand;
@@ -68,6 +69,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
                 JobsCommand::class,
                 ScheduleCommand::class,
                 LogsCommand::class,
+                HttpCallsCommand::class,
                 ResolveCommand::class,
                 RetryCommand::class,
                 ForgetCommand::class,
