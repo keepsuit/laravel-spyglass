@@ -13,6 +13,10 @@ A published config file leaves the new HTTP calls module disabled: copy its `Mod
 - **HTTP calls module.** Records the outgoing calls of Laravel's HTTP client that fail: a connection failure, or a response at or above `min_status` (500 by default, 400 to include client errors). Each failed call keeps its method, host, path, masked query string (`query_allowlist` of the module), status, duration and source, never a body or a header, and is grouped by method, host and status. Throttled and capped as log entries are. It has its own page, an overview card, a `spyglass:status` section, the `spyglass:http-calls` command and agent report, and an `http-calls.failing` alert condition, off by default (#26).
 - **Module labels.** A module can override the static `label()` of `Keepsuit\Spyglass\Modules\Module` to set its text in the menu and in its `Unavailable` metric on the overview, the headline of its name by default. The HTTP calls module reads "HTTP calls" (#66).
 
+### Fixed
+
+- **Health checks with the storage left out.** When `health.connections` leaves the Spyglass connection out, the health checks still probe it, with the 2 second connect timeout and no check of its own, so the module checks that read the Spyglass tables, such as the Queue module's list of queues, run instead of treating the storage as unavailable (#69).
+
 ## v0.3.0 - 2026-12-08
 
 ### Upgrade
