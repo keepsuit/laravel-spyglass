@@ -364,10 +364,29 @@ it('stores an advisory listed twice once', function () {
 });
 
 it('skips the check, as a warning, while the storage does not answer', function () {
-    config()->set(moduleKey('health').'.connections', []);
+    failDatabaseCheck();
 
     expect(advisoriesCheck())->toMatchArray(['status' => 'warning', 'value' => null, 'message' => 'Skipped: the storage did not answer.']);
 });
+
+it('reads the advisories with the storage left out of the checked connections', function () {
+    fakePackagist(packagistAdvisory('PKSA-aaaa'));
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+    config()->set(moduleKey('health').'.connections', []);
+
+    expect(advisoriesCheck())->toMatchArray(['status' => 'warning', 'value' => 1]);
+});
+
+/**
+ * A database check that fails: the storage is then not read.
+ */
+function failDatabaseCheck(): void
+{
+    config()->set([
+        'database.connections.down' => ['driver' => 'sqlite', 'database' => '/nonexistent/spyglass.sqlite', 'prefix' => ''],
+        moduleKey('health').'.connections' => ['down'],
+    ]);
+}
 
 describe('health page', function () {
     beforeEach(fn () => Gate::define('viewSpyglass', fn ($user = null) => true));
@@ -476,8 +495,8 @@ describe('storage failing', function () {
     $failures = [
         // The database checks answer, the advisories cannot be read.
         'unreadable table' => [fn () => test()->dropTable(Sources::GROUPS)],
-        // No database check tells whether the storage answers: it is not read.
-        'storage not checked' => [fn () => config()->set(moduleKey('health').'.connections', [])],
+        // A database check failed: the storage is not read.
+        'storage not checked' => [fn () => failDatabaseCheck()],
     ];
 
     it('shows the checks and the advisories as unreadable on the health page', function (Closure $fail) {
