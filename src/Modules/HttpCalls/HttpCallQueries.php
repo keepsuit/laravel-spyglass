@@ -56,7 +56,7 @@ class HttpCallQueries
 
     /**
      * Call groups with failed calls since `$since`: those among `$signatures`, and up to `$limit` others, latest first.
-     * Each with `signature`, `status`, `call` (its latest), `count` and the `id` of its latest failed call.
+     * Each with `signature`, `status`, `message` (one of its calls), `count` and the `id` of its latest failed call.
      *
      * @param  list<string>  $signatures
      * @return list<object>
@@ -66,7 +66,7 @@ class HttpCallQueries
         return Candidates::of(
             fn (?array $keys) => $this->spyglass->connection()->table(HttpCallsModule::ENTRIES)
                 ->select('signature', 'level as status')
-                ->selectRaw('count(*) as count, max(id) as id, max(message) as call, max(recorded_at) as last_seen_at')
+                ->selectRaw('count(*) as count, max(id) as id, max(message) as message, max(recorded_at) as last_seen_at')
                 ->where('kind', 'http-calls')
                 ->where('recorded_at', '>=', Spyglass::stamp($since))
                 ->when($keys !== null, fn (Builder $query) => $query->whereIn('signature', $keys))

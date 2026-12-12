@@ -225,7 +225,7 @@ class DatabaseSeeder extends Seeder
             // method, host, path, query, status, duration, source
             ['POST', 'api.stripe.com', '/v1/payment_intents', null, '503', 2_140, 'POST /checkout'],
             ['GET', 'catalog.supplier.example', '/products', 'page=***', 'connection', null, 'App\Jobs\SyncCatalog'],
-            ['POST', 'hooks.slack.com', '/services/***', null, '500', 380, 'App\Jobs\NotifyOrderShipped'],
+            ['POST', 'api.mailgun.net', '/v3/messages', null, '500', 380, 'App\Jobs\NotifyOrderShipped'],
             ['GET', '10.0.0.5:8080', '/stock', 'sku=***', '502', 95, 'GET /orders'],
         ];
 

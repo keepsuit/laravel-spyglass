@@ -202,7 +202,7 @@ class HttpCallsModule extends Module
 
         return Alert::forKeys($signatures, app(HttpCallQueries::class)->groups($since, $signatures, $limit), 'signature', function (object $group) use ($minutes) {
             // The message starts with the method and the host, which hold no `/`.
-            $label = Str::before((string) data_get($group, 'call'), '/').' '.data_get($group, 'status');
+            $label = Str::before((string) data_get($group, 'message'), '/').' '.data_get($group, 'status');
             $id = data_get($group, 'id');
 
             return new Alert(

@@ -170,7 +170,7 @@ Each failed call keeps its method, host (with the port when it is not the scheme
 
 Calls made with Guzzle or another client directly are not recorded. A call made with `->throw()` whose exception the application does not handle is also recorded as an exception occurrence, with no link between the two. The duration of a connection failure is known only with Guzzle 7, which reports it.
 
-The `http-calls.failing` alert condition, off by default, alerts for each group with failed calls in the last hour: set `alerts.failing` to `true` in the module options.
+The `http-calls.failing` alert condition, off by default, alerts for each group with failed calls in the last hour: set `alerts.failing` to `true` in the module options. Failed calls and their sources are kept for `retention.calls` days, 7 by default.
 
 ### Storage and cache
 

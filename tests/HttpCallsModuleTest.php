@@ -202,6 +202,16 @@ it('does not record the calls Spyglass makes itself', function () {
     expect(failedCalls())->toBe([]);
 });
 
+it('never throws into the application when recording fails', function () {
+    Http::fake(['*' => Http::response('', 503)]);
+    app()->bind(Sources::class, fn () => throw new RuntimeException('Sources broke'));
+
+    expect(Http::get('https://api.example.com/v1')->status())->toBe(503)
+        ->and($this->spyglassErrors)->toHaveCount(1)
+        ->and($this->spyglassErrors[0]->message)->toStartWith('Spyglass failed to record a failed HTTP call');
+    $this->spyglassErrors = [];
+});
+
 it('stops recording when the module is disabled', function () {
     // Other packages, such as Ray, listen too.
     $listeners = fn (Application $app) => array_map(fn (string $event) => count($app['events']->getRawListeners()[$event] ?? []), [ResponseReceived::class, ConnectionFailed::class]);
