@@ -6,8 +6,8 @@ use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Spyglass;
 
 /**
- * The scheduler heartbeat and the last evaluation of the alerts: something that stops produces no event. The queue
- * heartbeats are `QueueQueries::heartbeats()`.
+ * The scheduler heartbeat, the last evaluation of the alerts and the last successful refresh of the advisories:
+ * something that stops produces no event. The queue heartbeats are `QueueQueries::heartbeats()`.
  *
  * @internal
  */
@@ -42,6 +42,19 @@ class Heartbeats
     public function alertsAge(): ?int
     {
         return $this->age('alerts');
+    }
+
+    public function recordAdvisories(): void
+    {
+        $this->record('advisories');
+    }
+
+    /**
+     * Seconds since the advisories were last refreshed successfully. Null when never.
+     */
+    public function advisoriesAge(): ?int
+    {
+        return $this->age('advisories');
     }
 
     protected function record(string $name): void

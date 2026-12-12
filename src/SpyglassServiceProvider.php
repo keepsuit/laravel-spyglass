@@ -26,9 +26,11 @@ use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
+use Keepsuit\Spyglass\Commands\AdvisoriesCommand;
 use Keepsuit\Spyglass\Commands\ExceptionCommand;
 use Keepsuit\Spyglass\Commands\ExceptionsCommand;
 use Keepsuit\Spyglass\Commands\ForgetCommand;
+use Keepsuit\Spyglass\Commands\HealthCommand;
 use Keepsuit\Spyglass\Commands\HttpCallsCommand;
 use Keepsuit\Spyglass\Commands\JobsCommand;
 use Keepsuit\Spyglass\Commands\LogsCommand;
@@ -44,6 +46,7 @@ use Keepsuit\Spyglass\Http\Controllers\OverviewController;
 use Keepsuit\Spyglass\Http\Middleware\AcceptJson;
 use Keepsuit\Spyglass\Http\Middleware\Authorize;
 use Keepsuit\Spyglass\Http\Middleware\CheckCsrfToken;
+use Keepsuit\Spyglass\Modules\Health\Advisories;
 use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Support\Sources;
 use Monolog\Handler\NoopHandler;
@@ -68,10 +71,12 @@ class SpyglassServiceProvider extends PackageServiceProvider
                 JobsCommand::class,
                 ScheduleCommand::class,
                 LogsCommand::class,
+                HealthCommand::class,
                 HttpCallsCommand::class,
                 ResolveCommand::class,
                 RetryCommand::class,
                 ForgetCommand::class,
+                AdvisoriesCommand::class,
             ]);
     }
 
@@ -166,6 +171,12 @@ class SpyglassServiceProvider extends PackageServiceProvider
         if (config('spyglass.schedule_prune')) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
                 $schedule->command(PruneCommand::class)->daily();
+            });
+        }
+
+        if (Advisories::enabled()) {
+            $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
+                $schedule->command(AdvisoriesCommand::class)->daily();
             });
         }
     }

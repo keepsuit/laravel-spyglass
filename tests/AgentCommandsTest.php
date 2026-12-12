@@ -467,7 +467,19 @@ it('exits with a clear message for a disabled module', function (string $command
     ['spyglass:logs', 'logs', []],
     ['spyglass:http-calls', 'http-calls', []],
     ['spyglass:http-calls', 'http-calls', ['id' => '1']],
+    ['spyglass:health', 'health', []],
 ]);
+
+it('reports the health checks and exits 0 even with a check in error', function () {
+    $this->enableModule($this->app, HealthModule::class);
+    config()->set(moduleKey('health').'.connections', ['broken']);
+
+    $report = agentJson('spyglass:health');
+
+    expect(collect($report['checks'])->firstWhere('key', 'database:broken')['status'])->toBe('error')
+        ->and($report)->not->toHaveKey('advisories')
+        ->and(agentCommand('spyglass:health')[1])->toContain('# Health');
+});
 
 it('reads the occurrences of a scope in the exception detail', function () {
     $fingerprint = str_repeat('a', 40);

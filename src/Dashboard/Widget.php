@@ -17,7 +17,7 @@ use InvalidArgumentException;
  *
  * @experimental
  *
- * @phpstan-type Field array{key: string, label: string, type: string, tones?: array<string, string>, sortable?: true}
+ * @phpstan-type Field array{key: string, label: string, type: string, tones?: array<string, string>, sortable?: true, width?: int}
  * @phpstan-type Action array{key: string, label: string, url: string}
  * @phpstan-type Filter array{key: string, label: string, value: ?string, options: ?list<array{value: string, label: string}>, suggestions?: list<array{value: string, label: string}>}
  */
@@ -202,15 +202,17 @@ final class Widget
 
     /**
      * `$type` is one of text, code (an identifier, in monospace), number, boolean, datetime, duration (milliseconds), status, tag (a status without a dot), json, link
-     * (`{label, url, title}`, url null when not linkable) or runs (a list of `{status, started_at}`, oldest first). A status maps its values to the tones ok, info, warning and error; others are neutral.
+     * (`{label, url, title}`, url null when not linkable, an `http(s)` URL opened in a new tab) or runs (a list of `{status, started_at}`, oldest first). A status maps its values to the tones ok, info, warning and error; others are neutral.
      *
      * A `$sortable` column of a paginated table is sorted by the server, through the `sort` query value
      * `{table}:{column}` or `{table}:-{column}` for descending; other tables sort their rows in the browser.
      *
+     * `$width` caps a text column at that many characters.
+     *
      * @param  array<string, string>|null  $tones
      * @return Field
      */
-    public static function field(string $key, string $label, string $type = 'text', ?array $tones = null, bool $sortable = false): array
+    public static function field(string $key, string $label, string $type = 'text', ?array $tones = null, bool $sortable = false, ?int $width = null): array
     {
         $field = ['key' => $key, 'label' => $label, 'type' => $type];
 
@@ -220,6 +222,10 @@ final class Widget
 
         if ($sortable) {
             $field['sortable'] = true;
+        }
+
+        if ($width !== null) {
+            $field['width'] = $width;
         }
 
         return $field;
