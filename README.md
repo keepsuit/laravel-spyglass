@@ -193,7 +193,7 @@ Modules\Health\HealthModule::class => [
 ],
 ```
 
-The advisories are stored in `spyglass_groups` (kind `health`), so a cache flush does not reset them, and replaced on each successful refresh: an advisory no longer reported is deleted. They show in a "Security advisories" table on the Health page, in the Health section of `spyglass:status` and in the `health.advisories` alert condition, which alerts once for each new advisory and recovers when it no longer applies, such as after an upgrade. The `advisories` health check is `ok` without advisories, and `warning` with their number, or when the last successful refresh is older than 2 days or never happened. It is never `error`: an advisory does not fail the [health endpoint](#monitoring-endpoints) nor trigger `health.error`.
+The advisories are stored in `spyglass_groups` (kind `health`), so a cache flush does not reset them, and replaced on each successful refresh: an advisory no longer reported is deleted. They show in a "Security advisories" table on the Health page, in the Health section of `spyglass:status` and in the `health.advisories` alert condition, which alerts once for each new advisory and recovers when it no longer applies, such as after an upgrade. The `advisories` health check is `ok` without advisories, and `warning` with their number, or when the last successful refresh is older than 2 days or never happened. It is never `error`: an advisory does not fail the [health endpoint](#monitoring-endpoints) nor trigger `health.error`. While the Spyglass storage does not answer, the Health page, its report and `spyglass:status` still show the other checks, and the advisories as unreadable.
 
 ### Storage and cache
 

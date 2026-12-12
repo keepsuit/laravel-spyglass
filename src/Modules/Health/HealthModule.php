@@ -34,16 +34,17 @@ class HealthModule extends Module
 
     public function status(CarbonInterface $since): Summary
     {
-        $checks = array_values(array_filter(app(HealthQueries::class)->checks(), fn (array $check) => in_array($check['status'], ['warning', 'error'], true)));
+        $all = app(HealthQueries::class)->checks();
+        $checks = array_values(array_filter($all, fn (array $check) => in_array($check['status'], ['warning', 'error'], true)));
         $summary = Summary::of('failing checks', count($checks), array_map(fn (array $check) => array_intersect_key($check, array_flip(['key', 'label', 'status', 'value', 'message'])), $checks));
 
         if (! Advisories::enabled()) {
             return $summary;
         }
 
-        $advisories = app(Advisories::class)->all();
+        $advisories = app(Advisories::class)->forDisplay($all);
 
-        return new Summary($summary->summary, $summary->count, items: $summary->items, details: ['advisories' => [
+        return new Summary($summary->summary, $summary->count, items: $summary->items, details: ['advisories' => $advisories === null ? Advisories::UNREADABLE : [
             'count' => count($advisories),
             'items' => array_map(self::reportItem(...), array_slice($advisories, 0, Summary::LISTED)),
         ]]);

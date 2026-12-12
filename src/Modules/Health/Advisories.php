@@ -21,12 +21,17 @@ use UnexpectedValueException;
  *
  * @internal
  *
+ * @phpstan-import-type CheckResult from HealthQueries
+ *
  * @phpstan-type PackagistAdvisory array{advisoryId: string, title: string, affectedVersions: string, link?: ?string, cve?: ?string, severity?: ?string, reportedAt?: ?string}
  * @phpstan-type Advisory array{signature: string, package: string, title: string, advisory_id: string, installed_version: string, affected_versions: string, link: ?string, cve: ?string, severity: ?string, reported_at: ?string, first_seen_at: string, last_seen_at: string}
  */
 class Advisories
 {
     public const string URL = 'https://packagist.org/api/security-advisories/';
+
+    /** What the reports say of advisories that cannot be read. */
+    public const string UNREADABLE = 'could not be read: see the advisories check';
 
     /** Days after the last successful refresh before the check warns. */
     public const int STALE_AFTER = 2;
@@ -145,6 +150,30 @@ class Advisories
         };
 
         return [$count === 0 && $message === null ? 'ok' : 'warning', $count, ...($message === null ? [] : [$message])];
+    }
+
+    /**
+     * The stored advisories to show next to a run of the health checks. Null when they cannot be read: that run's
+     * `advisories` check skipped the storage or failed to read it, or the read fails. A storage that did not answer
+     * is never read: its connection has no timeout of the checks.
+     *
+     * @param  list<CheckResult>  $checks
+     * @return list<Advisory>|null
+     */
+    public function forDisplay(array $checks): ?array
+    {
+        // The check's value, the number of advisories, is null exactly when it could not read them.
+        if ((array_column($checks, 'value', 'key')['advisories'] ?? null) === null) {
+            return null;
+        }
+
+        try {
+            return $this->all();
+        } catch (Throwable $e) {
+            $this->spyglass->report('Spyglass could not read the security advisories', $e);
+
+            return null;
+        }
     }
 
     /**

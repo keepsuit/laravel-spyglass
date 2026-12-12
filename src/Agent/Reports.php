@@ -106,9 +106,12 @@ class Reports
      */
     public function health(): array
     {
+        $checks = app(HealthQueries::class)->checks();
+        $advisories = Advisories::enabled() ? app(Advisories::class)->forDisplay($checks) : null;
+
         return [
-            'checks' => array_map(fn (array $check) => array_intersect_key($check, array_flip(['key', 'label', 'status', 'value', 'unit', 'message'])), app(HealthQueries::class)->checks()),
-            ...(Advisories::enabled() ? ['advisories' => array_map(HealthModule::reportItem(...), app(Advisories::class)->all())] : []),
+            'checks' => array_map(fn (array $check) => array_intersect_key($check, array_flip(['key', 'label', 'status', 'value', 'unit', 'message'])), $checks),
+            ...(Advisories::enabled() ? ['advisories' => $advisories === null ? Advisories::UNREADABLE : array_map(HealthModule::reportItem(...), $advisories)] : []),
         ];
     }
 

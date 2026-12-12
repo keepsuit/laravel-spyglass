@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Http;
 use Keepsuit\Spyglass\Modules\Health\Advisories;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
+use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
 use Keepsuit\Spyglass\Support\Sources;
 
@@ -369,4 +370,49 @@ describe('agents', function () {
             ->and(collect($report['checks'])->firstWhere('key', 'advisories'))->toMatchArray(['label' => 'Security advisories', 'status' => 'warning', 'value' => 1])
             ->and($this->get('/spyglass/api/health?format=agent-markdown')->assertOk()->getContent())->toContain('# Health')->toContain('PKSA-aaaa');
     });
+});
+
+describe('storage failing', function () {
+    beforeEach(fn () => Gate::define('viewSpyglass', fn ($user = null) => true));
+
+    $failures = [
+        // The database checks answer, the advisories cannot be read.
+        'unreadable table' => [fn () => test()->dropTable(Sources::GROUPS)],
+        // No database check tells whether the storage answers: it is not read.
+        'storage not checked' => [fn () => config()->set(moduleKey('health').'.connections', [])],
+    ];
+
+    it('shows the checks and the advisories as unreadable on the health page', function (Closure $fail) {
+        $fail();
+        app(Spyglass::class)->connection()->enableQueryLog();
+
+        $widgets = $this->getJson('/spyglass/api/health')->assertOk()->json('widgets');
+
+        expect(array_column($widgets, 'key'))->toBe(['checks', 'advisories'])
+            ->and(collect($widgets[0]['rows'])->firstWhere('label', 'Security advisories')['status'])->toBe('warning')
+            ->and($widgets[1]['rows'])->toBe([])
+            ->and($widgets[1]['empty'])->toBe('The security advisories could not be read: see the Security advisories check.')
+            ->and(collect(app(Spyglass::class)->connection()->getQueryLog())->filter(fn (array $query) => str_contains($query['query'], Sources::GROUPS))->count())
+            ->toBe(0);
+    })->with($failures);
+
+    it('reports the checks and the advisories as unreadable to agents', function (Closure $fail) {
+        $fail();
+
+        $report = $this->getJson('/spyglass/api/health?format=agent')->assertOk()->json();
+
+        expect($report['advisories'])->toBe('could not be read: see the advisories check')
+            ->and(collect($report['checks'])->firstWhere('key', 'advisories')['status'])->toBe('warning');
+    })->with($failures);
+
+    it('keeps the health status and shows the advisories as unreadable', function (Closure $fail) {
+        $fail();
+
+        Artisan::call('spyglass:status', ['--json' => true]);
+        $health = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR)['modules']['health'];
+
+        expect($health['summary'])->toEndWith('failing checks')
+            ->and(collect($health['items'])->firstWhere('key', 'advisories')['status'])->toBe('warning')
+            ->and($health['advisories'])->toBe('could not be read: see the advisories check');
+    })->with($failures);
 });

@@ -29,6 +29,8 @@ class HealthController extends Controller
             return $report;
         }
 
+        $checks = $this->queries->checks();
+
         return Widget::page('Health', [
             Widget::table('checks', 'Checks', [
                 Widget::field('label', 'Check'),
@@ -38,15 +40,16 @@ class HealthController extends Controller
             ], array_map(fn (array $check) => [
                 ...$check,
                 'value' => $check['unit'] !== null && (is_int($check['value']) || is_float($check['value'])) ? "{$check['value']} {$check['unit']}" : $check['value'],
-            ], $this->queries->checks())),
-            ...(Advisories::enabled() ? [$this->advisories()] : []),
+            ], $checks)),
+            ...(Advisories::enabled() ? [$this->advisories(app(Advisories::class)->forDisplay($checks))] : []),
         ]);
     }
 
     /**
+     * @param  ?list<array<string, mixed>>  $advisories  null when they cannot be read
      * @return array<string, mixed>
      */
-    protected function advisories(): array
+    protected function advisories(?array $advisories): array
     {
         return Widget::table('advisories', 'Security advisories', [
             Widget::field('package', 'Package', 'code'),
@@ -59,6 +62,8 @@ class HealthController extends Controller
         ], array_map(fn (array $advisory) => [
             ...$advisory,
             'link' => Widget::link($advisory['advisory_id'], $advisory['link']),
-        ], app(Advisories::class)->all()), empty: 'No known security advisory affects the installed packages.');
+        ], $advisories ?? []), empty: $advisories === null
+            ? 'The security advisories could not be read: see the Security advisories check.'
+            : 'No known security advisory affects the installed packages.');
     }
 }
