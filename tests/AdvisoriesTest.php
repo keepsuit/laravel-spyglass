@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Keepsuit\Spyglass\Modules\Health\Advisories;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
@@ -147,8 +148,54 @@ it('keeps the stored advisories and the last refresh when Packagist fails', func
     'server error' => [fn () => Http::response('', 500)],
     'invalid JSON' => [fn () => Http::response('<html>', 200)],
     'invalid advisory' => [fn () => Http::response(['advisories' => ['acme/shop' => [['advisoryId' => 'PKSA-x']]]])],
-    'unreadable affected versions' => [fn () => Http::response(['advisories' => ['acme/shop' => [packagistAdvisory('PKSA-x', 'not a constraint')]]])],
 ]);
+
+it('discards an advisory with an unreadable affected versions, logs it once and still refreshes', function () {
+    Log::spy();
+    fakePackagist(packagistAdvisory('PKSA-aaaa'), packagistAdvisory('PKSA-bad1', 'not a constraint'), packagistAdvisory('PKSA-bad2', '>=1.0.0 <<< 2'));
+
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+
+    expect(array_column(app(Advisories::class)->all(), 'advisory_id'))->toBe(['PKSA-aaaa'])
+        ->and(app(Heartbeats::class)->advisoriesAge())->not->toBeNull()
+        ->and($this->spyglassErrors)->toBe([]);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message) => str_contains($message, 'PKSA-bad1')
+        && str_contains($message, 'acme/shop')
+        && str_contains($message, 'not a constraint')
+        && str_contains($message, 'PKSA-bad2')
+        && str_contains($message, '>=1.0.0 <<< 2')
+        && ! str_contains($message, 'PKSA-aaaa'));
+});
+
+it('logs nothing when every affected versions is readable', function () {
+    Log::spy();
+    fakePackagist(packagistAdvisory('PKSA-aaaa'));
+
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+
+    Log::shouldNotHaveReceived('warning');
+});
+
+it('leaves a stored advisory untouched when its affected versions is no longer readable', function () {
+    $this->freezeSecond();
+    fakePackagist(packagistAdvisory('PKSA-aaaa'), packagistAdvisory('PKSA-bbbb'), packagistAdvisory('PKSA-cccc'));
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+    $stored = collect(app(Advisories::class)->all())->keyBy('advisory_id');
+
+    $this->travel(1)->days();
+    Log::spy();
+    fakePackagist(
+        packagistAdvisory('PKSA-aaaa', 'not a constraint', ['title' => 'Renamed']),
+        packagistAdvisory('PKSA-bbbb', attributes: ['title' => 'Renamed']),
+    );
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+    $after = collect(app(Advisories::class)->all())->keyBy('advisory_id');
+
+    expect($after->keys()->all())->toBe(['PKSA-aaaa', 'PKSA-bbbb'])
+        ->and($after['PKSA-aaaa'])->toBe($stored['PKSA-aaaa'])
+        ->and($after['PKSA-bbbb']['title'])->toBe('Renamed')
+        ->and($after['PKSA-bbbb']['last_seen_at'])->not->toBe($stored['PKSA-bbbb']['last_seen_at']);
+});
 
 /**
  * Install 600 more packages, `zzz/p001` to `zzz/p600`, sorted after every other.

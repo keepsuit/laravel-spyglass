@@ -6,6 +6,7 @@ use Composer\InstalledVersions;
 use Composer\Semver\Semver;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
@@ -53,7 +54,8 @@ class Advisories
 
     /**
      * Replace the stored advisories with those Packagist reports for the installed versions, asked in batches. Throws,
-     * storing nothing, when Packagist cannot be reached or answers any batch with something else.
+     * storing nothing, when Packagist cannot be reached or answers any batch with something else. An advisory whose
+     * affected versions cannot be read is discarded and logged, and a stored one is left as it is.
      *
      * @return list<Advisory>
      */
@@ -76,13 +78,24 @@ class Advisories
         $now = Spyglass::stamp(Date::now());
         $ignore = array_flip(array_map('strval', (array) HealthModule::config('advisories.ignore', [])));
         $rows = [];
+        $unreadable = [];
 
         foreach ($answers as $package => $advisories) {
             foreach ($advisories as $advisory) {
                 $id = $advisory['advisoryId'];
                 $cve = $advisory['cve'] ?? null;
 
-                if (! isset($installed[$package]) || isset($ignore[$id]) || ($cve !== null && isset($ignore[$cve])) || ! $this->affects($installed[$package]['version'], $advisory['affectedVersions'], $id)) {
+                if (! isset($installed[$package]) || isset($ignore[$id]) || ($cve !== null && isset($ignore[$cve]))) {
+                    continue;
+                }
+
+                try {
+                    if (! Semver::satisfies($installed[$package]['version'], $advisory['affectedVersions'])) {
+                        continue;
+                    }
+                } catch (UnexpectedValueException) {
+                    $unreadable[sha1($id.$package)] = "{$id} ({$package}: {$advisory['affectedVersions']})";
+
                     continue;
                 }
 
@@ -110,16 +123,21 @@ class Advisories
             }
         }
 
-        $this->spyglass->connection()->transaction(function () use ($rows) {
+        $this->spyglass->connection()->transaction(function () use ($rows, $unreadable) {
             $table = fn () => $this->spyglass->connection()->table(Sources::GROUPS);
 
             if ($rows !== []) {
                 $table()->upsert(array_values($rows), ['kind', 'signature', 'source_type', 'source_hash'], ['class', 'message', 'source', 'last_seen_at']);
             }
 
-            $table()->where('kind', self::KIND)->whereNotIn('signature', array_keys($rows))->delete();
+            // A stored advisory whose constraint is unreadable now keeps its row as it was.
+            $table()->where('kind', self::KIND)->whereNotIn('signature', [...array_keys($rows), ...array_keys($unreadable)])->delete();
             $this->heartbeats->recordAdvisories();
         });
+
+        if ($unreadable !== []) {
+            Log::warning('Spyglass discarded security advisories with unreadable affected versions: '.implode(', ', $unreadable));
+        }
 
         return $this->all();
     }
@@ -264,18 +282,5 @@ class Advisories
 
         /** @var array<string, list<PackagistAdvisory>> $advisories */
         return $advisories;
-    }
-
-    /**
-     * @throws UnexpectedValueException when the constraint cannot be read: treated as an invalid answer, as skipping it
-     *                                  would delete a stored advisory it may still cover
-     */
-    protected function affects(string $version, string $constraint, string $id): bool
-    {
-        try {
-            return Semver::satisfies($version, $constraint);
-        } catch (UnexpectedValueException $e) {
-            throw new UnexpectedValueException("Packagist answered with unreadable affected versions for {$id}: {$e->getMessage()}", previous: $e);
-        }
     }
 }
