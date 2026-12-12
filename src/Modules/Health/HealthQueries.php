@@ -60,7 +60,7 @@ class HealthQueries
             }
 
             try {
-                foreach ($this->checksToRun($storageAnswers) as $key => [$check, $usesDatabase]) {
+                foreach ($this->checksToRun($storageAnswers, $databaseFailed, $deadline) as $key => [$check, $usesDatabase]) {
                     // A module named like a built-in prefix could repeat a key, which the metrics endpoint rejects.
                     if (isset($keys[$key])) {
                         continue;
@@ -133,18 +133,34 @@ class HealthQueries
 
     /**
      * Each check with whether it uses an application database connection. The modules get their checks once
-     * `$storageAnswers` is final, so they can read the Spyglass tables only when the storage answered.
+     * `$storageAnswers` is final, so they can read the Spyglass tables only when the storage answered: its connection
+     * is connected to here when no checked connection is on its server. `$databaseFailed` is read by reference as the
+     * generator resumes, after the database checks ran.
      *
      * @return Generator<string, array{Check, bool}>
      */
-    protected function checksToRun(bool &$storageAnswers): Generator
+    protected function checksToRun(bool &$storageAnswers, bool &$databaseFailed, int $deadline): Generator
     {
+        $storageChecked = false;
+
         foreach ($this->connections() as $name) {
+            $storageChecked = $storageChecked || $this->isStorage($name);
+
             yield "database:{$name}" => [new Check("database:{$name}", "Database {$name}", fn () => $this->database($name), 'ms'), false];
         }
 
         foreach ($this->cacheStores() as $name) {
             yield "cache:{$name}" => [new Check("cache:{$name}", "Cache {$name}", fn () => $this->cache($name), 'ms'), config("cache.stores.{$name}.driver") === 'database'];
+        }
+
+        // The modules read the Spyglass tables even when the checks leave its connection out: connect to it, unlisted.
+        if (! $storageChecked && ! $databaseFailed && hrtime(true) <= $deadline) {
+            try {
+                $this->database($this->spyglass->connectionName());
+                $storageAnswers = hrtime(true) <= $deadline;
+            } catch (Throwable) {
+                $storageAnswers = false;
+            }
         }
 
         // The storage connection has none of the timeouts of the checks: it must have just answered.

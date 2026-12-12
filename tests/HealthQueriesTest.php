@@ -243,7 +243,10 @@ it('reports a cache error without the query bindings', function () {
 });
 
 it('reports the pending jobs of the default queue when the storage does not answer', function () {
-    config([moduleKey('health').'.connections' => []]);
+    config([
+        'database.connections.down' => ['driver' => 'sqlite', 'database' => '/nonexistent/spyglass.sqlite', 'prefix' => ''],
+        moduleKey('health').'.connections' => ['down'],
+    ]);
     Queue::connection('database')->pushRaw('{}');
 
     expect(healthChecksOf('queue'))->toBe([
@@ -257,7 +260,7 @@ it('checks no queue without the queue module', function () {
     expect(healthChecksOf('queue'))->toBe([]);
 });
 
-it('reads the queue list from the storage only once its database check answered', function (?array $connections, ?string $storage, bool $reads) {
+it('reads the queue list from the storage only once it answered', function (?array $connections, ?string $storage, bool $reads) {
     config([
         'database.connections.down' => ['driver' => 'sqlite', 'database' => '/nonexistent/spyglass.sqlite', 'prefix' => ''],
         moduleKey('health').'.connections' => $connections,
@@ -270,15 +273,23 @@ it('reads the queue list from the storage only once its database check answered'
         app()->instance(Spyglass::class, new Spyglass(connection: $storage, cacheStore: 'array'));
     }
 
-    expect(healthChecks())->toHaveKey('queue:database:default');
+    $checks = healthChecks();
+
+    expect($checks)->toHaveKey('queue:database:default')
+        ->and(array_filter($checks, fn (array $check) => str_starts_with($check['key'], 'database:')))->when($connections === [], fn ($checks) => $checks->toBe([]));
 })->with([
     'answered' => [null, null, true],
-    'left out of the checked connections' => [[], null, false],
     'failed' => [null, 'down', false],
+    'left out of the checked connections, answering' => [[], null, true],
+    'left out of the checked connections, not answering' => [[], 'down', false],
+    'left out of the checked connections, after a failed database check' => [['down'], null, false],
 ]);
 
 it('restores the storage state after the checks, so the buffer still stores', function () {
-    config([moduleKey('health').'.connections' => []]);
+    config([
+        'database.connections.down' => ['driver' => 'sqlite', 'database' => '/nonexistent/spyglass.sqlite', 'prefix' => ''],
+        moduleKey('health').'.connections' => ['down'],
+    ]);
 
     healthChecks();
     $spyglass = app(Spyglass::class);
@@ -408,19 +419,23 @@ it('does not read the queue list from a storage that does not answer', function 
         ->and(microtime(true) - $start)->toBeLessThan(3);
 })->skip(! extension_loaded('pdo_pgsql'), 'pdo_pgsql is not installed.');
 
-it('does not read the queue list from a storage left out of the checked connections', function () {
+it('probes a storage left out of the checked connections within the connect timeout', function () {
     [$server, $port] = stallingServer();
     config([
         'database.connections.stalled' => stallingPgsql($port),
         moduleKey('health').'.connections' => [config('database.default')],
     ]);
+    $queues = Mockery::mock(QueueQueries::class);
+    $queues->shouldNotReceive('queues');
+    app()->instance(QueueQueries::class, $queues);
     app()->instance(Spyglass::class, new Spyglass(connection: 'stalled', cacheStore: 'array'));
 
     $start = microtime(true);
     $checks = healthChecks();
 
     expect($checks)->toHaveKey('queue:database:default')
-        ->and(microtime(true) - $start)->toBeLessThan(1);
+        ->not->toHaveKey('database:stalled')
+        ->and(microtime(true) - $start)->toBeLessThan(4);
 })->skip(! extension_loaded('pdo_pgsql'), 'pdo_pgsql is not installed.');
 
 it('restores the socket timeouts', function () {
