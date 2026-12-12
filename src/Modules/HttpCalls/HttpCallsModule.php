@@ -91,7 +91,7 @@ class HttpCallsModule extends Module
         return Summary::of(
             'failed HTTP calls',
             count($calls->items()),
-            array_map(fn (array $call) => self::reportItem(self::row($call)), app(Spyglass::class)->withScopeLabels(array_slice($calls->items(), 0, Summary::LISTED))),
+            array_map(self::reportItem(...), app(Spyglass::class)->withScopeLabels(array_slice($calls->items(), 0, Summary::LISTED))),
             $calls->hasMorePages(),
             'spyglass:http-calls',
         );
@@ -122,7 +122,8 @@ class HttpCallsModule extends Module
     }
 
     /**
-     * A failed call with the fields of its stored body: `method`, `host`, `path`, `query` and `duration_ms`.
+     * A failed call with the fields of its stored body: `method`, `host`, `path`, `query` and `duration_ms`. A row
+     * already read keeps them.
      *
      * @param  object|array<string, mixed>  $call  as `HttpCallQueries::calls()`
      * @return array<string, mixed>
@@ -134,8 +135,8 @@ class HttpCallsModule extends Module
         $body = is_array($body) ? $body : [];
 
         return [
-            ...array_diff_key($call, ['body' => true]),
             ...array_fill_keys(['method', 'host', 'path', 'query', 'duration_ms'], null),
+            ...array_diff_key($call, ['body' => true]),
             ...array_intersect_key($body, array_flip(['method', 'host', 'path', 'query', 'duration_ms'])),
         ];
     }
@@ -161,11 +162,13 @@ class HttpCallsModule extends Module
     /**
      * A failed call, with its scope label, as an agent report lists it.
      *
-     * @param  array<string, mixed>  $call  as `row()`
+     * @param  array<string, mixed>  $call  as `HttpCallQueries::calls()`, or `row()`
      * @return array<string, mixed>
      */
     public static function reportItem(array $call): array
     {
+        $call = self::row($call);
+
         return [
             'id' => (int) $call['id'],
             'called_at' => Text::iso($call['called_at']),

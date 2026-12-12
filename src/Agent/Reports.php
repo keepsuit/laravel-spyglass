@@ -144,12 +144,7 @@ class Reports
             ...$summary,
             'scope' => $scope,
             'trace' => $occurrences === [] ? [] : $this->trace((string) $occurrences[0]['trace'], $full),
-            'sources' => array_map(fn (object $source) => [
-                'source_type' => $source->source_type,
-                'source' => $source->source,
-                'count' => (int) $source->count,
-                'last_seen_at' => $this->datetime($source->last_seen_at),
-            ], $queries->sources($fingerprint, self::LISTED)),
+            'sources' => $this->sources($queries->sources($fingerprint, self::LISTED)),
             'occurrences_sampling' => 'at most one a minute per scope; count is '.($scope === null ? 'exact' : 'a lower bound'),
             'occurrences' => array_map(fn (array $occurrence) => [
                 'occurred_at' => $this->datetime($occurrence['occurred_at']),
@@ -310,7 +305,7 @@ class Reports
             'status' => $status,
             'host' => $host,
             'scope' => $scope,
-            'items' => array_map(fn (array $call) => HttpCallsModule::reportItem(HttpCallsModule::row($call)), $this->spyglass->withScopeLabels($calls->items())),
+            'items' => array_map(HttpCallsModule::reportItem(...), $this->spyglass->withScopeLabels($calls->items())),
             'has_more' => $calls->hasMorePages(),
         ];
     }
@@ -335,15 +330,26 @@ class Reports
             ...HttpCallsModule::reportItem($call),
             'source_id' => $call['source_id'],
             'context' => $this->decode($call['context']),
-            'sources' => array_map(fn (object $source) => [
-                'source_type' => $source->source_type,
-                'source' => $source->source,
-                'count' => (int) $source->count,
-                'last_seen_at' => $this->datetime($source->last_seen_at),
-            ], $queries->sources((string) $call['signature'], self::LISTED)),
+            'sources' => $this->sources($queries->sources((string) $call['signature'], self::LISTED)),
             'calls_sampling' => 'at most one a minute per call group, scope and source; source counts are exact',
-            'calls' => array_map(fn (array $other) => HttpCallsModule::reportItem(HttpCallsModule::row($other)), $this->spyglass->withScopeLabels($queries->calls(['signature' => (string) $call['signature']], perPage: $limit)->items())),
+            'calls' => array_map(HttpCallsModule::reportItem(...), $this->spyglass->withScopeLabels($queries->calls(['signature' => (string) $call['signature']], perPage: $limit)->items())),
         ];
+    }
+
+    /**
+     * Where an exception group or a call group came from, most frequent first.
+     *
+     * @param  array<int, object>  $sources
+     * @return list<array<string, mixed>>
+     */
+    protected function sources(array $sources): array
+    {
+        return array_values(array_map(fn (object $source) => [
+            'source_type' => data_get($source, 'source_type'),
+            'source' => data_get($source, 'source'),
+            'count' => (int) data_get($source, 'count'),
+            'last_seen_at' => $this->datetime(data_get($source, 'last_seen_at')),
+        ], $sources));
     }
 
     /**
