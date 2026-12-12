@@ -24,6 +24,6 @@ class LogsCommand extends ReportCommand
             throw new InvalidArgumentException('Invalid --level: use one of '.implode(', ', LogsModule::LEVELS).'.');
         }
 
-        return $reports->logs($this->since($this->option('since')), $level, $this->scope($this->option('scope')), $this->limit($this->option('limit')));
+        return $reports->logs($this->since($this->option('since')), $level, $this->text($this->option('scope')), $this->limit($this->option('limit')));
     }
 }

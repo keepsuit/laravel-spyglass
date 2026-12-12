@@ -27,13 +27,8 @@ class HttpCallsCommand extends ReportCommand
             $this->since($this->option('since')),
             $this->text($this->option('status')),
             $this->text($this->option('host')),
-            $this->scope($this->option('scope')),
+            $this->text($this->option('scope')),
             $this->limit($this->option('limit')),
         );
-    }
-
-    protected function text(mixed $value): ?string
-    {
-        return is_string($value) && $value !== '' ? $value : null;
     }
 }

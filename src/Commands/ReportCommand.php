@@ -77,8 +77,8 @@ abstract class ReportCommand extends Command
         return Reports::limit($limit, '--limit');
     }
 
-    protected function scope(mixed $scope): ?string
+    protected function text(mixed $value): ?string
     {
-        return is_string($scope) && $scope !== '' ? $scope : null;
+        return is_string($value) && $value !== '' ? $value : null;
     }
 }

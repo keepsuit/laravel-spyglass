@@ -16,6 +16,6 @@ class ExceptionsCommand extends ReportCommand
 
     protected function build(Reports $reports): array
     {
-        return $reports->exceptions($this->since($this->option('since')), $this->scope($this->option('scope')), (bool) $this->option('unresolved'), $this->limit($this->option('limit')));
+        return $reports->exceptions($this->since($this->option('since')), $this->text($this->option('scope')), (bool) $this->option('unresolved'), $this->limit($this->option('limit')));
     }
 }
