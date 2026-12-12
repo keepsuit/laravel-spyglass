@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Modules;
 
 use Carbon\CarbonInterface;
+use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Metrics\Family;
@@ -20,6 +21,14 @@ abstract class Module
      * must not change it. Plural, at most 16 characters.
      */
     abstract public static function name(): string;
+
+    /**
+     * Display text of the module in the menu and on the overview, the headline of its name by default.
+     */
+    public static function label(): string
+    {
+        return Str::headline(static::name());
+    }
 
     /**
      * An option from this module's entry in `spyglass.modules`.

@@ -13,6 +13,8 @@ class BrokenModule extends Module
 
     public static int $built = 0;
 
+    public static bool $disablesItself = false;
+
     public function __construct()
     {
         static::$built++;
@@ -27,6 +29,11 @@ class BrokenModule extends Module
         return 'broken';
     }
 
+    public static function label(): string
+    {
+        return 'Broken module';
+    }
+
     public function boot(): void
     {
         throw new RuntimeException('Broken boot');
@@ -34,6 +41,10 @@ class BrokenModule extends Module
 
     public function overview(): array
     {
+        if (static::$disablesItself) {
+            config()->set('spyglass.modules.'.static::class.'.enabled', false);
+        }
+
         throw new RuntimeException('Broken overview');
     }
 

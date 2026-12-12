@@ -417,13 +417,14 @@ if (class_exists(\Keepsuit\Spyglass\Spyglass::class)) {
 
 The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key: a list or a scalar the application sets replaces the default whole, so `[]` empties a list. A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. Call it from `register()`, in any order with Spyglass's own provider: the defaults are in the config as soon as it returns. A deferred provider is not supported: loaded once Spyglass has booted, its module has no routes or listeners, and Spyglass, when enabled, logs a warning. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
 
-The module's static `name()` is its key in URLs and in the API, its menu label (`Str::headline()` of it), and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, `monitoring`, taken by the [monitoring endpoints](#monitoring-endpoints), or `exception`, `log` or `heartbeat`, the kinds the exceptions and logs modules and the heartbeats still use.
+The module's static `name()` is its key in URLs and in the API, and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, `monitoring`, taken by the [monitoring endpoints](#monitoring-endpoints), or `exception`, `log` or `heartbeat`, the kinds the exceptions and logs modules and the heartbeats still use.
 
 ### Hooks
 
 | Method | Purpose |
 |---|---|
 | `static name(): string` | Key of the module. Required |
+| `static label(): string` | Display text of the module in the menu and in its `Unavailable` metric on the overview. Optional: the headline of the name by default, so `http-calls` reads "Http Calls"; override it for an acronym, as `HTTP calls`. Return constant text: like `name()`, it is not isolated |
 | `boot(): void` | Registers event listeners. Called at boot, only while the module is enabled |
 | `routes(): void` | Registers the API routes of its pages (see [Pages](#pages)) |
 | `overview(): array` | `metrics`, a list of one or two `Widget::metric()` with a link to the module's page, joins the overview's metric row. `group`, a `Widget::group()` with a chart or a short table, `width: 'half'` and `more: '{name}'`, joins its cards. Both are optional |
@@ -435,7 +436,7 @@ The module's static `name()` is its key in URLs and in the API, its menu label (
 | `prune(): array` | Cleanup that a retention cannot express, run by `spyglass:prune`. Returns the outcome by table: a count of deleted rows, or a text |
 | `static config(string $key, mixed $default = null)` | Reads an option from the module's entry in `spyglass.modules` |
 
-Spyglass builds one instance of each module per process, shared by its listeners and its hooks. Every hook but `routes()` runs isolated: when it throws, or the module cannot be built, the failure is logged and the other modules carry on. The module shows as `Unavailable` in the overview's metric row and as `could not be read` in `spyglass:status`, and a failing `boot()` leaves it without listeners. `routes()` is not isolated: a failing declaration fails every request and `route:cache`, so it shows before a deploy rather than leaving the module without pages.
+Spyglass builds one instance of each module per process, shared by its listeners and its hooks. Every hook but `routes()` and the static `name()` and `label()` runs isolated: when it throws, or the module cannot be built, the failure is logged and the other modules carry on. The module shows as `Unavailable` in the overview's metric row and as `could not be read` in `spyglass:status`, and a failing `boot()` leaves it without listeners. `routes()` is not isolated: a failing declaration fails every request and `route:cache`, so it shows before a deploy rather than leaving the module without pages.
 
 ### Recording entries
 

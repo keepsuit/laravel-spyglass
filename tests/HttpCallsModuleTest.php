@@ -35,6 +35,12 @@ function failedCalls(): array
         ->all();
 }
 
+it('lists the module in the menu as HTTP calls', function () {
+    Gate::define('viewSpyglass', fn ($user = null) => true);
+
+    expect($this->getJson('/spyglass/api')->assertOk()->json('modules'))->toContain(['key' => 'http-calls', 'label' => 'HTTP calls']);
+});
+
 it('records a failed call for a response at or above the threshold, and nothing below it', function () {
     Http::fake([
         'api.stripe.com/v1/charges*' => Http::response('{"secret":"body"}', 503, ['X-Secret' => 'header']),
