@@ -20,6 +20,7 @@ beforeEach(function () {
 
 afterEach(function () {
     BrokenModule::$unbuildable = false;
+    BrokenModule::$disablesItself = false;
 });
 
 it('leaves out a module that fails a hook, or cannot be built, and returns its failure', function (bool $unbuildable, string $hook, array $arguments) {
@@ -61,6 +62,16 @@ it('shows a module whose overview fails as unavailable', function () {
     expect(array_column($widgets, 'key'))->toContain('hooks_count', 'hooks')
         ->and(collect($widgets)->firstWhere('key', 'broken_unavailable'))->toMatchArray(['type' => 'metric', 'label' => 'Broken module', 'value' => 'Unavailable', 'tone' => 'error'])
         ->and($this->spyglassErrors[0]->message)->toStartWith('Spyglass could not read the overview of the broken module');
+    $this->spyglassErrors = [];
+});
+
+it('labels an unavailable module that disabled itself while its overview failed', function () {
+    Gate::define('viewSpyglass', fn ($user = null) => true);
+    BrokenModule::$disablesItself = true;
+
+    $widgets = $this->getJson('/spyglass/api/overview')->assertOk()->json('widgets');
+
+    expect(collect($widgets)->firstWhere('key', 'broken_unavailable'))->toMatchArray(['label' => 'Broken module']);
     $this->spyglassErrors = [];
 });
 

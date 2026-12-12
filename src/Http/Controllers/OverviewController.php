@@ -28,6 +28,8 @@ class OverviewController extends Controller
         $groups = [];
 
         $modules = app(Modules::class);
+        // Read before the hooks run: a hook can disable its module, which then still needs its label.
+        $classes = $modules->enabled();
         [$overviews, $failures] = $modules->overview();
 
         foreach ($overviews as $overview) {
@@ -37,8 +39,6 @@ class OverviewController extends Controller
                 $groups[] = $overview['group'];
             }
         }
-
-        $classes = $modules->enabled();
 
         // Shown, not left out: a missing card would read as nothing needing attention.
         foreach ($failures as $name => $e) {
