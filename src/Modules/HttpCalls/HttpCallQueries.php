@@ -115,13 +115,29 @@ class HttpCallQueries
      */
     protected function filter(Builder $query, array $filters): Builder
     {
-        return $query
-            ->when($filters['signature'] ?? null, fn (Builder $query, string $signature) => $query->where('signature', $signature))
-            ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('level', $status))
-            ->when($filters['scope'] ?? null, fn (Builder $query, string $scope) => $query->where('scope', $scope))
-            // The host is stored only in the message, `{method} {host}{path}`: `!` escapes the wildcards it may hold.
-            ->when($filters['host'] ?? null, fn (Builder $query, string $host) => $query->whereRaw("message like ? escape '!'", ['% '.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], strtolower($host)).'/%']))
-            ->when($filters['from'] ?? null, fn (Builder $query, CarbonInterface $from) => $query->where('recorded_at', '>=', Spyglass::stamp($from)));
+        // `isset`, not truthiness: `'0'` is a valid value.
+        if (isset($filters['signature'])) {
+            $query->where('signature', $filters['signature']);
+        }
+
+        if (isset($filters['status'])) {
+            $query->where('level', $filters['status']);
+        }
+
+        if (isset($filters['scope'])) {
+            $query->where('scope', $filters['scope']);
+        }
+
+        // The host is stored only in the message, `{method} {host}{path}`: `!` escapes the wildcards it may hold.
+        if (isset($filters['host'])) {
+            $query->whereRaw("message like ? escape '!'", ['% '.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], strtolower($filters['host'])).'/%']);
+        }
+
+        if (isset($filters['from'])) {
+            $query->where('recorded_at', '>=', Spyglass::stamp($filters['from']));
+        }
+
+        return $query;
     }
 
     /**

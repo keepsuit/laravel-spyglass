@@ -212,6 +212,16 @@ it('never throws into the application when recording fails', function () {
     $this->spyglassErrors = [];
 });
 
+it('never throws into the application when an on_stats callback replaces the transfer stats', function () {
+    Http::fake(['*' => Http::response('', 503)]);
+
+    expect(Http::withOptions(['on_stats' => fn () => true])->get('https://api.example.com/v1')->status())->toBe(503);
+    Spyglass::flush();
+
+    expect(failedCalls())->toHaveCount(1)
+        ->and(failedCalls()[0]['body']['duration_ms'])->toBeNull();
+});
+
 it('stops recording when the module is disabled', function () {
     // Other packages, such as Ray, listen too.
     $listeners = fn (Application $app) => array_map(fn (string $event) => count($app['events']->getRawListeners()[$event] ?? []), [ResponseReceived::class, ConnectionFailed::class]);
@@ -257,7 +267,8 @@ describe('dashboard and agents', function () {
             ->and($calls('host=API.STRIPE.COM'))->toBe(['GET api.stripe.com/v1/refunds', 'GET api.stripe.com/v1/charges?key=***'])
             ->and($calls('host=stripe.com'))->toBe([])
             ->and($calls('host=api_stripe.com'))->toBe([])
-            ->and($calls('scope=acme'))->toBe(['GET api.stripe.com/v1/refunds']);
+            ->and($calls('scope=acme'))->toBe(['GET api.stripe.com/v1/refunds'])
+            ->and($calls('scope=0'))->toBe([]);
 
         $this->travel(2)->days();
 

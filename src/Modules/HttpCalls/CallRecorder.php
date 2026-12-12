@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Modules\HttpCalls;
 
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\TransferStats;
 use Illuminate\Http\Client\Events\ConnectionFailed;
 use Illuminate\Http\Client\Events\ResponseReceived;
 use Illuminate\Support\Arr;
@@ -27,7 +28,9 @@ class CallRecorder
         $status = $event->response->status();
 
         if ($status >= (int) HttpCallsModule::config('min_status', 500)) {
-            $seconds = $event->response->transferStats?->getTransferTime();
+            // An `on_stats` callback can replace the stats with whatever it returns.
+            $stats = $event->response->transferStats;
+            $seconds = $stats instanceof TransferStats ? $stats->getTransferTime() : null;
             $this->record($event, (string) $status, $seconds);
         }
     }
