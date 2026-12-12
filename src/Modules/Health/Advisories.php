@@ -69,7 +69,8 @@ class Advisories
                 ->post(self::URL, ['packages' => $names])
                 ->throw());
 
-            $answers += $this->payload($response->json());
+            // Only the packages of this batch: another batch answers for the others.
+            $answers += array_intersect_key($this->payload($response->json()), array_flip($names));
         }
 
         $now = Spyglass::stamp(Date::now());

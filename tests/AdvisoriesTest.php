@@ -182,6 +182,18 @@ it('sends the package names in batches of at most 500 and merges the answers', f
         ->and(array_column(app(Advisories::class)->all(), 'package'))->toBe(['acme/shop', 'zzz/p600']);
 });
 
+it('takes each package from the batch that asked for it', function () {
+    installManyPackages();
+    $this->packagist = fn (Request $request) => Http::response(['advisories' => in_array('zzz/p600', $request->data()['packages'], true)
+        ? ['zzz/p600' => [packagistAdvisory('PKSA-p600', '>=1.0.0,<2.2.0')]]
+        : ['zzz/p600' => []],
+    ]);
+
+    $this->artisan('spyglass:advisories')->assertSuccessful();
+
+    expect(array_column(app(Advisories::class)->all(), 'package'))->toBe(['zzz/p600']);
+});
+
 it('keeps the stored advisories when a later batch fails', function () {
     fakePackagist(packagistAdvisory('PKSA-aaaa'));
     $this->artisan('spyglass:advisories')->assertSuccessful();
