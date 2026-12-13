@@ -1,11 +1,13 @@
 <?php
 
 use Illuminate\Auth\GenericUser;
+use Illuminate\Cache\Events\RetrievingKey;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -158,6 +160,37 @@ it('stops tracing once a rule expires or is deleted', function () {
     $this->get('/orders')->assertOk();
 
     expect(array_column(requestTraces(), 'message'))->toBe(['GET /orders']);
+});
+
+it('traces with the new pattern of an edited rule', function () {
+    Route::get('/orders', fn () => 'ok');
+    Route::get('/invoices', fn () => 'ok');
+    $rule = traceRule(['pattern' => '/orders']);
+
+    $this->get('/orders')->assertOk();
+    $this->postJson("/spyglass/api/request-traces/rules/{$rule}", ['pattern' => '/invoices'])->assertNoContent();
+    $this->get('/orders')->assertOk();
+    $this->get('/invoices')->assertOk();
+
+    expect(array_column(requestTraces(), 'message'))->toBe(['GET /orders', 'GET /invoices']);
+});
+
+it('reads no trace rules with rules off, and still traces the requests traceWhen chooses', function () {
+    Route::get('/orders', fn () => 'ok');
+    Route::get('/invoices', fn () => 'ok');
+    traceRule(['pattern' => '/orders']);
+    config()->set(moduleKey('request-traces').'.rules', false);
+    Spyglass::traceWhen(fn ($request) => $request->is('invoices'));
+    $read = [];
+    Event::listen(RetrievingKey::class, function (RetrievingKey $event) use (&$read) {
+        $read[] = $event->key;
+    });
+
+    $this->get('/orders')->assertOk();
+    $this->get('/invoices')->assertOk();
+
+    expect(array_column(requestTraces(), 'message'))->toBe(['GET /invoices'])
+        ->and($read)->not->toContain('spyglass:trace-rules');
 });
 
 it('keeps only the traces keepTraceWhen accepts', function () {

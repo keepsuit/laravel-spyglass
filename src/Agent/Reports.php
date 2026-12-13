@@ -371,6 +371,16 @@ class Reports
             'scope' => $scope,
             'items' => array_map(RequestTracesModule::reportItem(...), $this->spyglass->withScopeLabels(array_map(RequestTraceQueries::row(...), $traces->items()))),
             'has_more' => $traces->hasMorePages(),
+            ...(RequestTracesModule::rules() ? ['rules' => array_map(fn (array $rule) => [
+                'id' => (int) $rule['id'],
+                'pattern' => $rule['pattern'],
+                'user_id' => $rule['user_id'],
+                'scope' => $rule['scope'],
+                'expires_at' => Text::iso($rule['expires_at']),
+                'traces_count' => (int) $rule['traces_count'],
+                'max_traces' => (int) $rule['max_traces'],
+                'status' => $rule['status'],
+            ], app(RequestTraceQueries::class)->rules())] : []),
         ];
     }
 

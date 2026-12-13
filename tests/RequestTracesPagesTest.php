@@ -51,6 +51,7 @@ it('lists the request traces with their summary, and the trace rules with a form
             'traces' => '0 of 5',
             'status' => 'active',
         ])
+        ->and(pageWidget($page, 'rules')['link'])->toBe('request-traces/rules/{id}')
         ->and(pageWidget($page, 'rules')['actions'][0]['url'])->toBe('request-traces/rules/{id}/delete')
         ->and(pageWidget($page, 'new_rule'))->toMatchArray(['type' => 'form', 'url' => 'request-traces/rules']);
 });
@@ -101,6 +102,56 @@ it('validates a new trace rule', function () {
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['pattern', 'minutes']);
     $this->postJson('/spyglass/api/request-traces/rules/999/delete')->assertNotFound();
+});
+
+it('edits a trace rule from its page, keeping its count', function () {
+    Date::setTestNow('2026-03-01 12:00:00');
+    Route::get('/orders', fn () => 'ok');
+    $rule = $this->postJson('/spyglass/api/request-traces/rules', ['pattern' => '/orders', 'user_id' => '7', 'minutes' => 5, 'max_traces' => 2])->json('id');
+    DB::table('spyglass_trace_rules')->where('id', $rule)->update(['traces_count' => 2]);
+
+    $page = $this->getJson("/spyglass/api/request-traces/rules/{$rule}")->assertOk()->json();
+
+    expect($page['title'])->toBe('Trace rule /orders')
+        ->and(array_column(pageWidget($page, 'rule')['items'], 'value', 'key'))->toMatchArray(['pattern' => '/orders', 'user_id' => '7', 'traces' => '2 of 2', 'status' => 'full'])
+        ->and(pageWidget($page, 'edit_rule'))->toMatchArray(['type' => 'form', 'url' => "request-traces/rules/{$rule}"])
+        ->and(array_column(pageWidget($page, 'edit_rule')['fields'], 'value', 'key'))->toMatchArray(['pattern' => '/orders', 'user_id' => '7', 'scope' => null, 'max_traces' => 2]);
+
+    $this->postJson("/spyglass/api/request-traces/rules/{$rule}", ['pattern' => '/orders/*', 'scope' => 'acme', 'minutes' => 30, 'max_traces' => 3])->assertNoContent();
+    $edited = DB::table('spyglass_trace_rules')->find($rule);
+
+    expect($edited)->toMatchObject(['pattern' => '/orders/*', 'user_id' => null, 'scope' => 'acme'])
+        ->and((int) $edited->max_traces)->toBe(3)
+        ->and((int) $edited->traces_count)->toBe(2)
+        ->and(Date::parse($edited->expires_at)->toDateTimeString())->toBe('2026-03-01 12:30:00');
+
+    $this->postJson("/spyglass/api/request-traces/rules/{$rule}", ['pattern' => '/orders'])->assertNoContent();
+    $kept = DB::table('spyglass_trace_rules')->find($rule);
+
+    expect($kept)->toMatchObject(['pattern' => '/orders', 'scope' => null])
+        ->and((int) $kept->max_traces)->toBe(3)
+        ->and(Date::parse($kept->expires_at)->toDateTimeString())->toBe('2026-03-01 12:30:00');
+
+    $this->postJson("/spyglass/api/request-traces/rules/{$rule}", ['pattern' => '', 'max_traces' => 0])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['pattern', 'max_traces']);
+    $this->postJson('/spyglass/api/request-traces/rules/999', ['pattern' => '/x'])->assertNotFound();
+    $this->getJson('/spyglass/api/request-traces/rules/999')->assertNotFound();
+});
+
+it('leaves the trace rules out with rules off', function () {
+    config()->set(moduleKey('request-traces').'.rules', false);
+
+    $page = $this->getJson('/spyglass/api/request-traces')->assertOk()->json();
+
+    expect(array_column($page['widgets'], 'key'))->toBe(['traces'])
+        ->and(pageWidget($page, 'traces')['empty'])->toContain('traceWhen')
+        ->and($this->getJson('/spyglass/api/request-traces?format=agent')->assertOk()->json())->not->toHaveKey('rules');
+
+    $this->postJson('/spyglass/api/request-traces/rules', ['pattern' => '/x'])->assertNotFound()->assertJson(['message' => 'Trace rules are off.']);
+    $this->postJson('/spyglass/api/request-traces/rules/1', ['pattern' => '/x'])->assertNotFound();
+    $this->postJson('/spyglass/api/request-traces/rules/1/delete')->assertNotFound();
+    $this->getJson('/spyglass/api/request-traces/rules/1')->assertNotFound();
 });
 
 it('reads the summary of a trace only from the start of its body, not from its headers', function () {

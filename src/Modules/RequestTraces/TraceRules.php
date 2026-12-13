@@ -93,6 +93,24 @@ final class TraceRules
         return $id;
     }
 
+    /**
+     * @param  array{pattern: string, user_id: ?string, scope: ?string, expires_at?: string, max_traces?: int}  $values
+     */
+    public function update(int $id, array $values): bool
+    {
+        $query = Spyglass::connection()->table(self::TABLE)->where('id', $id);
+
+        // Not the updated row count: MySQL leaves out the rows whose values did not change.
+        if (! $query->exists()) {
+            return false;
+        }
+
+        $query->update($values);
+        $this->forget();
+
+        return true;
+    }
+
     public function delete(int $id): bool
     {
         $deleted = Spyglass::connection()->table(self::TABLE)->where('id', $id)->delete() > 0;

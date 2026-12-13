@@ -10,16 +10,17 @@ const limit = { type: 'integer', minimum: 1, maximum: 100, description: 'Items t
 const fingerprint = text('Fingerprint of the exception group.');
 const uuid = text('UUID of the failed job.');
 
-/** `path` with the input as its query: false and empty values left out. */
-function query(path: string, input: object): string {
-    const params = new URLSearchParams({ format: 'agent' });
-
+/** The input as form values: false and empty values left out. */
+function params(input: object, params = new URLSearchParams()): URLSearchParams {
     for (const [key, value] of Object.entries(input)) {
         if (value !== undefined && value !== null && value !== '' && value !== false) params.set(key, value === true ? '1' : String(value));
     }
 
-    return `${path}?${params}`;
+    return params;
 }
+
+/** `path` with the input as its query. */
+const query = (path: string, input: object) => `${path}?${params(input, new URLSearchParams({ format: 'agent' }))}`;
 
 const segment = (value: string) => encodeURIComponent(value);
 
@@ -47,14 +48,14 @@ function useRead<const S extends ToolInputSchema>({ name, title, description, in
 }
 
 type Write<S extends ToolInputSchema> = Tool<S> & {
-    /** The record the call acts on. */
-    id: (input: InferToolInput<S>) => string;
-    question: (id: string) => string;
+    question: (input: InferToolInput<S>) => string;
     action: string;
-    path: (id: string) => string;
+    path: (input: InferToolInput<S>) => string;
+    /** Form values posted with the call. */
+    body?: (input: InferToolInput<S>) => object;
 };
 
-function useWrite<const S extends ToolInputSchema>({ name, title, description, inputSchema, id, question, action, path }: Write<S>): void {
+function useWrite<const S extends ToolInputSchema>({ name, title, description, inputSchema, question, action, path, body }: Write<S>): void {
     const client = useQueryClient();
 
     useWebMCP({
@@ -65,13 +66,11 @@ function useWrite<const S extends ToolInputSchema>({ name, title, description, i
         annotations: { readOnlyHint: false, consequentialHint: true },
         execute: (input, { signal }) =>
             attempt(async () => {
-                const record = id(input);
-
-                if (!(await confirm(question(record), action, signal))) {
+                if (!(await confirm(question(input), action, signal))) {
                     return { done: false, message: 'The user declined.' };
                 }
 
-                const result = await api(path(record), { method: 'POST', signal });
+                const result = await api(path(input), { method: 'POST', signal, body: body && params(body(input)) });
                 client.invalidateQueries();
 
                 return result ?? { done: true };
@@ -114,20 +113,18 @@ function ExceptionTools() {
         title: 'Resolve an exception',
         description: 'Resolves an exception group in every scope: a newer occurrence reopens it.',
         inputSchema: byFingerprint,
-        id: (input) => input.fingerprint,
-        question: (id) => `Resolve exception ${id} in every scope?`,
+        question: ({ fingerprint }) => `Resolve exception ${fingerprint} in every scope?`,
         action: 'Resolve',
-        path: (id) => `exceptions/${segment(id)}/resolve`,
+        path: ({ fingerprint }) => `exceptions/${segment(fingerprint)}/resolve`,
     });
     useWrite({
         name: 'spyglass_reopen_exception',
         title: 'Reopen an exception',
         description: 'Reopens a resolved exception group in every scope.',
         inputSchema: byFingerprint,
-        id: (input) => input.fingerprint,
-        question: (id) => `Reopen exception ${id} in every scope?`,
+        question: ({ fingerprint }) => `Reopen exception ${fingerprint} in every scope?`,
         action: 'Reopen',
-        path: (id) => `exceptions/${segment(id)}/reopen`,
+        path: ({ fingerprint }) => `exceptions/${segment(fingerprint)}/reopen`,
     });
 
     return null;
@@ -146,20 +143,18 @@ function QueueTools() {
         title: 'Retry a failed job',
         description: 'Pushes a failed job back on its queue.',
         inputSchema: byUuid,
-        id: (input) => input.uuid,
-        question: (id) => `Retry failed job ${id}?`,
+        question: ({ uuid }) => `Retry failed job ${uuid}?`,
         action: 'Retry',
-        path: (id) => `queue/failed-jobs/${segment(id)}/retry`,
+        path: ({ uuid }) => `queue/failed-jobs/${segment(uuid)}/retry`,
     });
     useWrite({
         name: 'spyglass_forget_job',
         title: 'Delete a failed job',
         description: 'Deletes a failed job without running it again.',
         inputSchema: byUuid,
-        id: (input) => input.uuid,
-        question: (id) => `Delete failed job ${id}? It will not run again.`,
+        question: ({ uuid }) => `Delete failed job ${uuid}? It will not run again.`,
         action: 'Delete',
-        path: (id) => `queue/failed-jobs/${segment(id)}/delete`,
+        path: ({ uuid }) => `queue/failed-jobs/${segment(uuid)}/delete`,
     });
 
     return null;
@@ -209,12 +204,65 @@ function RequestTraceTools() {
         name: 'spyglass_request_traces',
         title: 'Request traces',
         description:
-            'Request traces kept since `since`, newest first, or one request trace with its timeline of queries, logs, exceptions, HTTP calls, mails and queued jobs and the entries recorded during it when `uuid` is given. Never the query bindings, request headers or body, or mail recipients.',
+            'Request traces kept since `since`, newest first, with the trace rules, or one request trace with its timeline of queries, logs, exceptions, HTTP calls, mails and queued jobs and the entries recorded during it when `uuid` is given. Never the query bindings, request headers or body, or mail recipients.',
         inputSchema: { type: 'object', properties: { uuid: text('UUID of the request trace.'), since, scope, limit } },
         path: ({ uuid, ...input }) => (uuid ? [`request-traces/${segment(uuid)}`, {}] : ['request-traces', input]),
     });
+    useWrite({
+        name: 'spyglass_add_trace_rule',
+        title: 'Add a trace rule',
+        description: `Traces the requests matching a pattern until the rule expires or has kept its request traces. ${ruleNote}`,
+        inputSchema: { type: 'object', properties: rule, required: ['pattern'] },
+        question: (input) => `Trace the requests matching ${describe(input)}?`,
+        action: 'Add rule',
+        path: () => 'request-traces/rules',
+        body: (input) => input,
+    });
+    useWrite({
+        name: 'spyglass_update_trace_rule',
+        title: 'Change a trace rule',
+        description: `Replaces the pattern, user and scope of a trace rule; \`minutes\` restarts its expiry from now and \`max_traces\` changes its maximum, both kept when left out. Its count of request traces stays. ${ruleNote}`,
+        inputSchema: { type: 'object', properties: { id: ruleId, ...rule }, required: ['id', 'pattern'] },
+        question: ({ id, ...input }) => `Change trace rule ${id} to trace the requests matching ${describe(input, true)}?`,
+        action: 'Save rule',
+        path: ({ id }) => `request-traces/rules/${id}`,
+        body: ({ id: _, ...input }) => input,
+    });
+    useWrite({
+        name: 'spyglass_delete_trace_rule',
+        title: 'Delete a trace rule',
+        description: 'Deletes a trace rule: its request traces stay.',
+        inputSchema: { type: 'object', properties: { id: ruleId }, required: ['id'] },
+        question: ({ id }) => `Delete trace rule ${id}?`,
+        action: 'Delete',
+        path: ({ id }) => `request-traces/rules/${id}/delete`,
+    });
 
     return null;
+}
+
+const ruleId = { type: 'integer', minimum: 1, description: 'Id of the trace rule, from the rules of spyglass_request_traces.' } as const;
+const rule = {
+    pattern: text('A route name, or a path or route URI starting with `/`; `*` matches any part.'),
+    user_id: text('Only the requests of this user id.'),
+    scope: text('Only the requests of this scope.'),
+    minutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'Minutes from now the rule lasts, default 60.' },
+    max_traces: { type: 'integer', minimum: 1, maximum: 1000, description: 'Request traces kept at most, default 50.' },
+} as const;
+const ruleNote = 'Only while trace rules are on: the request traces report then lists them. A trace keeps the query bindings, and the request body when the application captures it.';
+
+type RuleInput = { pattern: string; user_id?: string; scope?: string; minutes?: number; max_traces?: number };
+
+/** A rule in words, for the user to confirm: an update keeps the expiry and maximum it leaves out. */
+function describe({ pattern, user_id, scope, minutes, max_traces }: RuleInput, update = false): string {
+    const who = `${pattern} of ${user_id ? `user ${user_id}` : 'any user'} in ${scope ? `scope ${scope}` : 'any scope'}`;
+
+    if (update && minutes === undefined && max_traces === undefined) return `${who}, keeping its expiry and maximum`;
+
+    const expiry = minutes === undefined && update ? 'keeping its expiry' : `for ${minutes ?? 60} minutes`;
+    const maximum = max_traces === undefined && update ? 'keeping its maximum' : `at most ${max_traces ?? 50} request traces`;
+
+    return `${who} ${expiry}, ${maximum}`;
 }
 
 /**

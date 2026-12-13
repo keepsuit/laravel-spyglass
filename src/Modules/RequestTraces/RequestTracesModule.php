@@ -26,6 +26,7 @@ class RequestTracesModule extends Module
 
     /** Also in the config file: a published entry that leaves them out must still mask and prune. */
     protected const array DEFAULTS = [
+        'rules' => true,
         'retention' => ['traces' => 1],
         'mask_headers' => ['authorization', 'cookie', 'set-cookie', 'x-csrf-token', 'x-xsrf-token', 'php-auth-pw'],
         'mask_keys' => ['password', 'password_confirmation', 'current_password', 'token', 'secret', '_token'],
@@ -34,6 +35,12 @@ class RequestTracesModule extends Module
     public static function config(string $key, mixed $default = null): mixed
     {
         return parent::config($key, $default ?? data_get(self::DEFAULTS, $key));
+    }
+
+    /** Whether trace rules choose requests to trace, besides `Spyglass::traceWhen()`. */
+    public static function rules(): bool
+    {
+        return (bool) self::config('rules');
     }
 
     public static function name(): string
@@ -90,6 +97,8 @@ class RequestTracesModule extends Module
         Route::get('/', [RequestTracesController::class, 'index']);
         Route::get('{uuid}', [RequestTracesController::class, 'show'])->name('show');
         Route::post('rules', [RequestTracesController::class, 'storeRule'])->name('rules.store');
+        Route::get('rules/{id}', [RequestTracesController::class, 'showRule'])->name('rules.show');
+        Route::post('rules/{id}', [RequestTracesController::class, 'updateRule'])->name('rules.update');
         Route::post('rules/{id}/delete', [RequestTracesController::class, 'deleteRule'])->name('rules.delete');
     }
 

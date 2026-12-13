@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
@@ -55,6 +56,22 @@ it('lists the request traces of a scope with their summary', function () {
         ])
         ->and($report['items'][0]['uuid'])->toBeString()
         ->and($report['has_more'])->toBeFalse();
+});
+
+it('lists the trace rules with the request traces', function () {
+    Date::setTestNow('2026-03-01 12:00:00');
+    $rule = $this->postJson('/spyglass/api/request-traces/rules', ['pattern' => '/orders', 'scope' => 'acme', 'minutes' => 30])->json('id');
+
+    expect(traceJson()['rules'])->toBe([[
+        'id' => $rule,
+        'pattern' => '/orders',
+        'user_id' => null,
+        'scope' => 'acme',
+        'expires_at' => '2026-03-01T12:30:00Z',
+        'traces_count' => 0,
+        'max_traces' => 50,
+        'status' => 'active',
+    ]]);
 });
 
 it('shows a request trace with its timeline and entries, without bindings, headers, body or mail recipients', function () {

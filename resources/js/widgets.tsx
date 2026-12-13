@@ -602,6 +602,7 @@ export function Form({ widget }: { widget: FormWidget }) {
                             type={field.type}
                             min={field.type === 'number' ? 1 : undefined}
                             placeholder={field.placeholder}
+                            defaultValue={field.value ?? undefined}
                             className={`h-9 rounded-lg border border-line bg-surface px-3 text-ink transition-colors duration-150 pointer-coarse:h-11 ${field.type === 'number' ? 'w-28' : 'w-full sm:w-56'}`}
                         />
                     </label>

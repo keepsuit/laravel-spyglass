@@ -72,7 +72,7 @@ export type FormWidget = {
     type: 'form';
     key: string;
     label: string;
-    fields: { key: string; label: string; type: 'text' | 'number'; placeholder?: string }[];
+    fields: { key: string; label: string; type: 'text' | 'number'; placeholder?: string; value?: string | number | null }[];
     url: string;
     submit: string;
     filters: string[];

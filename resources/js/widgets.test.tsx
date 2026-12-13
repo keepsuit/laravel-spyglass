@@ -332,6 +332,13 @@ describe('Form', () => {
         expect((screen.getByLabelText('Pattern') as HTMLInputElement).value).toBe('');
     });
 
+    it('starts with the values of its fields', () => {
+        wrap(<Form widget={{ ...form, fields: [{ ...form.fields[0], value: '/orders' }, { ...form.fields[1], value: null }] }} />);
+
+        expect((screen.getByLabelText('Pattern') as HTMLInputElement).value).toBe('/orders');
+        expect((screen.getByLabelText('Minutes') as HTMLInputElement).value).toBe('');
+    });
+
     it('keeps its values when the server rejects them', async () => {
         const notices: Notice[] = [];
         globalThis.fetch = (async () =>

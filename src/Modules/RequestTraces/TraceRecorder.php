@@ -80,7 +80,7 @@ final class TraceRecorder
 
         [$rules, $forced] = Spyglass::ignore(function () use ($event) {
             try {
-                return [$this->traceRules->matching($event->request, $event->route), Spyglass::shouldTrace($event->request)];
+                return [RequestTracesModule::rules() ? $this->traceRules->matching($event->request, $event->route) : [], Spyglass::shouldTrace($event->request)];
             } catch (Throwable $e) {
                 Spyglass::report('Spyglass failed to choose the requests to trace', $e);
 

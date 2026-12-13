@@ -182,6 +182,9 @@ return [
         // `Spyglass::traceWhen()`, query bindings included. Rules are read from the cache: share it between servers.
         Modules\RequestTraces\RequestTracesModule::class => [
             'enabled' => env('SPYGLASS_REQUEST_TRACES_ENABLED', false),
+            // Trace rules of the dashboard, read from the cache on every request. Off: only `Spyglass::traceWhen()`
+            // chooses the requests to trace, and a request that it does not choose costs nothing more.
+            'rules' => env('SPYGLASS_REQUEST_TRACE_RULES', true),
             'retention' => [
                 'traces' => 1,
             ],
