@@ -195,7 +195,7 @@ One thing in the timeline of a **Request trace**: a query with its bindings, a l
 _Avoid_: Span, entry, step
 
 **Trace rule**:
-A pattern created from the dashboard that makes the matching requests candidates for a **Request trace**, optionally for one user and one **Scope**, until it expires or has kept its maximum of request traces.
+A pattern created and changed from the dashboard that makes the matching requests candidates for a **Request trace**, optionally for one user and one **Scope**, until it expires or has kept its maximum of request traces.
 _Avoid_: Filter, trigger, Alert condition
 
 ### Health

@@ -125,5 +125,11 @@ describe('WebMCP tools', () => {
             ['/api/request-traces/rules', 'POST', 'pattern=%2Forders%2F*&scope=acme&minutes=30'],
             ['/api/request-traces/rules/3', 'POST', 'pattern=%2Forders%2F*&user_id=7'],
         ]);
+
+        const deleted = tool('spyglass_delete_trace_rule').execute({ id: '3/../../queue' }, call);
+        await vi.waitFor(() => expect(document.querySelector('dialog')).not.toBeNull());
+        document.querySelector('dialog')!.close('confirm');
+        await deleted;
+        expect(fetch.mock.calls[2][0]).toBe('/api/request-traces/rules/3%2F..%2F..%2Fqueue/delete');
     });
 });

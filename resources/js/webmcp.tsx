@@ -225,7 +225,7 @@ function RequestTraceTools() {
         inputSchema: { type: 'object', properties: { id: ruleId, ...rule }, required: ['id', 'pattern'] },
         question: ({ id, ...input }) => `Change trace rule ${id} to trace the requests matching ${describe(input, true)}?`,
         action: 'Save rule',
-        path: ({ id }) => `request-traces/rules/${id}`,
+        path: ({ id }) => `request-traces/rules/${segment(String(id))}`,
         body: ({ id: _, ...input }) => input,
     });
     useWrite({
@@ -235,7 +235,7 @@ function RequestTraceTools() {
         inputSchema: { type: 'object', properties: { id: ruleId }, required: ['id'] },
         question: ({ id }) => `Delete trace rule ${id}?`,
         action: 'Delete',
-        path: ({ id }) => `request-traces/rules/${id}/delete`,
+        path: ({ id }) => `request-traces/rules/${segment(String(id))}/delete`,
     });
 
     return null;

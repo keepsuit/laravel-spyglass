@@ -339,6 +339,26 @@ describe('Form', () => {
         expect((screen.getByLabelText('Minutes') as HTMLInputElement).value).toBe('');
     });
 
+    it('shows the saved values once the page reloads them', async () => {
+        globalThis.fetch = (async () => new Response(null, { status: 204 })) as typeof fetch;
+        const edit = (pattern: string, scope: string | null): FormWidget => ({ ...form, fields: [{ ...form.fields[0], value: pattern }, form.fields[1], { ...form.fields[2], value: scope }] });
+        const { rerender } = wrap(<Form widget={edit('/orders', 'acme')} />);
+
+        fireEvent.change(screen.getByLabelText('Pattern'), { target: { value: '/invoices' } });
+        fireEvent.change(screen.getByLabelText('Scope'), { target: { value: '' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add rule' }));
+        // Cleared to the values it started with, until the page reloads.
+        await waitFor(() => expect((screen.getByLabelText('Pattern') as HTMLInputElement).value).toBe('/orders'));
+        rerender(
+            <QueryClientProvider client={new QueryClient()}>
+                <Form widget={edit('/invoices', null)} />
+            </QueryClientProvider>,
+        );
+
+        expect((screen.getByLabelText('Pattern') as HTMLInputElement).value).toBe('/invoices');
+        expect((screen.getByLabelText('Scope') as HTMLInputElement).value).toBe('');
+    });
+
     it('keeps its values when the server rejects them', async () => {
         const notices: Notice[] = [];
         globalThis.fetch = (async () =>
