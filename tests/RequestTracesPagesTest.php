@@ -58,7 +58,7 @@ it('lists the request traces with their summary, and the trace rules with a form
 it('shows a request trace with its timeline and the entries recorded during it', function () {
     Spyglass::traceWhen(fn () => true);
     Route::get('/checkout', function () {
-        DB::select('select ?', [5]);
+        DB::table('spyglass_test_entries')->where('id', 5)->get();
         logger()->warning('Low stock');
 
         throw new RuntimeException('Out of stock');
@@ -74,7 +74,7 @@ it('shows a request trace with its timeline and the entries recorded during it',
     expect($page['title'])->toBe('GET /checkout')
         ->and(collect(pageWidget($page, 'trace')['items'])->firstWhere('key', 'status')['value'])->toBe('500')
         ->and(array_column($timeline, 'type'))->toBe(['Query', 'Log', 'Exception'])
-        ->and($timeline[0]['detail'])->toBe(['connection' => 'testing', 'bindings' => [5]])
+        ->and($timeline[0]['detail'])->toBe(['connection' => DB::getDefaultConnection(), 'bindings' => [5]])
         ->and($timeline[2]['text'])->toBe(['label' => 'RuntimeException: Out of stock', 'url' => "exceptions/{$fingerprint}"])
         ->and(array_column(pageWidget($page, 'entries')['rows'], 'entry'))->toContain(
             ['label' => 'Low stock', 'url' => 'logs/'.logEntriesTable()->value('id')],
@@ -101,4 +101,22 @@ it('validates a new trace rule', function () {
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['pattern', 'minutes']);
     $this->postJson('/spyglass/api/request-traces/rules/999/delete')->assertNotFound();
+});
+
+it('reads the summary of a trace only from the start of its body, not from its headers', function () {
+    Spyglass::traceWhen(fn () => true);
+    Route::get('/plain', fn () => 'ok');
+
+    Route::get('/ruled', fn () => 'ok');
+    $this->postJson('/spyglass/api/request-traces/rules', ['pattern' => '/rul"ed'])->assertCreated();
+    $this->postJson('/spyglass/api/request-traces/rules', ['pattern' => '/ruled'])->assertCreated();
+
+    $this->withHeaders(['Rule' => 'forged', 'Rule-Id' => '99', 'Events' => '1000'])->get('/plain')->assertOk();
+    Spyglass::traceWhen(null);
+    $this->get('/ruled')->assertOk();
+
+    $rows = pageWidget($this->getJson('/spyglass/api/request-traces')->json(), 'traces')['rows'];
+
+    expect(array_column($rows, 'rule'))->toBe(['/ruled', 'Spyglass::traceWhen()'])
+        ->and($rows[1]['events'])->toBe(0);
 });

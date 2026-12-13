@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Auth\GenericUser;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Date;
@@ -50,7 +51,7 @@ function traceEvents(string $type, ?array $trace = null): array
 
 it('keeps a trace of a request chosen by traceWhen, with its queries and bindings', function () {
     Spyglass::traceWhen(fn ($request) => $request->is('orders/*'));
-    Route::get('/orders/{order}', fn (string $order) => DB::select('select ? as id', [$order]) ? 'ok' : 'none')->name('orders.show');
+    Route::get('/orders/{order}', fn (string $order) => DB::table('spyglass_test_entries')->where('name', $order)->get() ? 'ok' : 'none')->name('orders.show');
     Route::get('/other', fn () => DB::select('select 1'));
 
     $this->get('/orders/12?token=secret')->assertOk();
@@ -69,7 +70,8 @@ it('keeps a trace of a request chosen by traceWhen, with its queries and binding
         ->and($traces[0]['source_id'])->toBeString()
         ->and($traces[0]['body']['duration_ms'])->toBeInt()
         ->and(traceEvents('query', $traces[0]))->toHaveCount(1)
-        ->and(traceEvents('query', $traces[0])[0])->toMatchArray(['text' => 'select ? as id', 'bindings' => ['12']]);
+        ->and(traceEvents('query', $traces[0])[0])->toMatchArray(['bindings' => ['12']])
+        ->and(traceEvents('query', $traces[0])[0]['text'])->toContain('spyglass_test_entries');
 });
 
 it('links the entries recorded during a traced request to its trace, and only those', function () {
@@ -175,7 +177,7 @@ it('keeps at most per_minute traces a minute and max_events events a trace', fun
     config()->set(moduleKey('request-traces').'.max_events', 2);
     Date::setTestNow('2026-03-01 12:00:00');
     Spyglass::traceWhen(fn () => true);
-    Route::get('/queries', fn () => collect(range(1, 5))->each(fn ($i) => DB::select('select ?', [$i])) ? 'ok' : '');
+    Route::get('/queries', fn () => collect(range(1, 5))->each(fn ($i) => DB::table('spyglass_test_entries')->where('name', (string) $i)->get()) ? 'ok' : '');
 
     foreach (range(1, 3) as $i) {
         $this->get('/queries')->assertOk();
@@ -223,7 +225,8 @@ it('records outgoing HTTP calls, mails and queued jobs, without headers or bodie
 
 it('cuts long and binary bindings', function () {
     Spyglass::traceWhen(fn () => true);
-    Route::get('/blob', fn () => DB::select('select ?, ?, ?', [str_repeat('a', 300), "\xff\xfe\x00", 3]) ? 'ok' : '');
+    // Dispatched: PostgreSQL rejects binary text, as a `bytea` column would take it.
+    Route::get('/blob', fn () => event(new QueryExecuted('select ?, ?, ?', [str_repeat('a', 300), "\xff\xfe\x00", 3], 1.0, DB::connection())) ?? 'ok');
 
     $this->get('/blob')->assertOk();
 
@@ -271,4 +274,16 @@ it('masks the default headers and body keys when the module entry leaves the lis
 
     expect(requestTraces()[0]['body']['headers']['authorization'])->toBe('***')
         ->and(requestTraces()[0]['body']['body'])->toBe(['email' => 'a@b.c', 'password' => '***']);
+});
+
+it('prunes request traces after a day when the module entry leaves the retention out', function () {
+    config()->set(moduleKey('request-traces'), ['enabled' => true]);
+    Date::setTestNow('2026-03-03 12:00:00');
+    foreach (['2026-03-01 11:00:00', '2026-03-03 11:00:00'] as $at) {
+        DB::table(Sources::ENTRIES)->insert(['kind' => 'request-trace', 'signature' => sha1('x'), 'message' => 'GET /', 'recorded_at' => $at, 'source_type' => 'request']);
+    }
+
+    $this->artisan('spyglass:prune')->assertSuccessful();
+
+    expect(DB::table(Sources::ENTRIES)->where('kind', 'request-trace')->pluck('recorded_at')->map(fn ($at) => substr($at, 0, 19))->all())->toBe(['2026-03-03 11:00:00']);
 });

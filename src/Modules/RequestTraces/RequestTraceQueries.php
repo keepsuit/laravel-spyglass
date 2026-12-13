@@ -124,16 +124,16 @@ class RequestTraceQueries
      */
     public static function row(object $trace): array
     {
-        $head = (string) data_get($trace, 'head');
-        $int = fn (string $key) => preg_match('/"'.$key.'":(\d+)/', $head, $match) ? (int) $match[1] : null;
-        $rule = preg_match('/"rule":("(?:[^"\\\\]|\\\\.)*")/', $head, $match) ? json_decode($match[1]) : null;
+        // Anchored, keys in the order `TraceRecorder` writes them: headers and body can hold the same keys.
+        $found = preg_match('/^\{"duration_ms":(\d+),"events":(\d+),"dropped":(\d+),"rule_id":(\d+|null),"rule":("(?:[^"\\\\]|\\\\.)*"|null)/', (string) data_get($trace, 'head'), $match);
+        $rule = $found ? json_decode($match[5]) : null;
 
         return [
             ...array_diff_key((array) $trace, ['head' => true]),
-            'duration_ms' => $int('duration_ms'),
-            'events' => $int('events'),
-            'dropped' => $int('dropped'),
-            'rule_id' => $int('rule_id'),
+            'duration_ms' => $found ? (int) $match[1] : null,
+            'events' => $found ? (int) $match[2] : null,
+            'dropped' => $found ? (int) $match[3] : null,
+            'rule_id' => $found && $match[4] !== 'null' ? (int) $match[4] : null,
             'rule' => is_string($rule) ? $rule : null,
         ];
     }

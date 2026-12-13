@@ -307,6 +307,7 @@ final class TraceRecorder
             return null;
         }
 
+        // Before the rule's count: under load the minute's limit discards often, a full rule only until its cache is cleared.
         if (! $this->traceRules->admit((int) RequestTracesModule::config('per_minute', 10))) {
             return null;
         }
@@ -360,7 +361,7 @@ final class TraceRecorder
      */
     private function headers(Request $request): array
     {
-        $masked = array_map(strtolower(...), (array) RequestTracesModule::config('mask_headers', RequestTracesModule::MASK_HEADERS));
+        $masked = array_map(strtolower(...), (array) RequestTracesModule::config('mask_headers'));
         $headers = [];
 
         foreach ($request->headers->all() as $name => $values) {
@@ -376,7 +377,7 @@ final class TraceRecorder
     private function body(Request $request): mixed
     {
         $input = $request->isJson() ? $request->json()->all() : $request->request->all();
-        $body = $this->mask(array_replace_recursive($input, $request->files->all()), array_map(strtolower(...), (array) RequestTracesModule::config('mask_keys', RequestTracesModule::MASK_KEYS)));
+        $body = $this->mask(array_replace_recursive($input, $request->files->all()), array_map(strtolower(...), (array) RequestTracesModule::config('mask_keys')));
         $json = (string) json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
 
         return strlen($json) > 16384 ? Text::clip(mb_strcut($json, 0, 16384, 'UTF-8'), 16384) : $body;

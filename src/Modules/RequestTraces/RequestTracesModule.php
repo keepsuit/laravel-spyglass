@@ -23,10 +23,17 @@ class RequestTracesModule extends Module
 {
     public const string ENTRIES = Sources::ENTRIES;
 
-    /** Also in the config file: a published entry without the lists must still mask. */
-    public const array MASK_HEADERS = ['authorization', 'cookie', 'set-cookie', 'x-csrf-token', 'x-xsrf-token', 'php-auth-pw'];
+    /** Also in the config file: a published entry that leaves them out must still mask and prune. */
+    protected const array DEFAULTS = [
+        'retention' => ['traces' => 1],
+        'mask_headers' => ['authorization', 'cookie', 'set-cookie', 'x-csrf-token', 'x-xsrf-token', 'php-auth-pw'],
+        'mask_keys' => ['password', 'password_confirmation', 'current_password', 'token', 'secret', '_token'],
+    ];
 
-    public const array MASK_KEYS = ['password', 'password_confirmation', 'current_password', 'token', 'secret', '_token'];
+    public static function config(string $key, mixed $default = null): mixed
+    {
+        return parent::config($key, $default ?? data_get(self::DEFAULTS, $key));
+    }
 
     public static function name(): string
     {
