@@ -176,6 +176,18 @@ final class Widget
     }
 
     /**
+     * A form whose values are sent to `$url` as a POST request: an action that takes input. Its fields are of type
+     * text or number, with an optional `placeholder`, and are sent only when filled. `$note` says what it does.
+     *
+     * @param  list<array{key: string, label: string, type: string, placeholder?: string}>  $fields
+     * @return array<string, mixed>
+     */
+    public static function form(string $key, string $label, array $fields, string $url, string $submit, ?string $note = null): array
+    {
+        return ['type' => 'form', 'key' => $key, 'label' => $label, 'fields' => $fields, 'url' => $url, 'submit' => $submit, 'filters' => [], ...($note === null ? [] : ['note' => $note])];
+    }
+
+    /**
      * `$note` says how to read the values. `$prompt` is the API path of the Markdown copied by the "Copy prompt" button.
      *
      * @param  list<Field>  $fields

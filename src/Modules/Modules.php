@@ -41,8 +41,8 @@ class Modules
 
         // The name is a URL segment and the kind of the module's entries in a 16-character column, where `:` starts
         // a suffix. The reserved names are the shipped kinds and the routes outside the modules.
-        if (! preg_match('/^[a-z][a-z0-9_-]{0,15}\z/', $name) || in_array($name, ['exception', 'log', 'heartbeat', 'overview', 'modules', 'monitoring'], true)) {
-            throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than exception, log, heartbeat, overview, modules and monitoring.");
+        if (! preg_match('/^[a-z][a-z0-9_-]{0,15}\z/', $name) || in_array($name, ['exception', 'log', 'heartbeat', 'request-trace', 'overview', 'modules', 'monitoring'], true)) {
+            throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than exception, log, heartbeat, request-trace, overview, modules and monitoring.");
         }
 
         // Before Spyglass registers, on a config that was not published: merging the package config keeps an

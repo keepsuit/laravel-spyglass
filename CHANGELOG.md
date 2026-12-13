@@ -4,6 +4,19 @@ All notable changes to `laravel-spyglass` will be documented in this file.
 
 ## [Unreleased](https://github.com/keepsuit/laravel-spyglass/compare/v0.4.0...HEAD)
 
+### Upgrade
+
+Publish and run the new migration (`php artisan vendor:publish --tag=spyglass-migrations`, then `php artisan migrate`), which creates `spyglass_trace_rules`. A published config file leaves the new request traces module out: copy its `Modules\RequestTraces\RequestTracesModule` entry from the package config to use it. The module is off by default.
+
+### Added
+
+- **Request traces module.** Off by default. Records everything that happens in the HTTP requests chosen by a trace rule, created and deleted on its page with a pattern on the path, route URI or route name, an optional user and scope, an expiry (1 hour by default) and a maximum of request traces (50 by default), or by the new `Spyglass::traceWhen()` callback. `Spyglass::keepTraceWhen()` keeps only some of them once the response is sent. A request trace holds the request's route, status, duration, user, scope and masked headers (`mask_headers`), the request body only with `capture_body` (16 KB at most, `mask_keys` masked at any depth), and a timeline of queries with their bindings, log messages at every level, exceptions, outgoing HTTP calls, mails and queued jobs. The occurrences, log entries and failed calls recorded during the request take its uuid as source id: the trace lists them, and an occurrence links to its trace. At most 10 request traces a minute and 500 trace events each by default, kept 1 day (#28).
+- `Widget::form()` draws a form that posts its filled fields to a URL: an action that takes input.
+
+### Experimental API
+
+`Widget::form()` joins the custom module API.
+
 ## [v0.4.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.3.0...v0.4.0) - 2026-12-12
 
 ### Upgrade

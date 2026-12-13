@@ -2,8 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { filterLabel, formatRelative, formatShort, ignoredFilters, type DetailsWidget, type Field, type Filter, type MetricWidget, type SeriesWidget, type TableWidget, type Widget } from './lib';
-import { bucketSize, Details, Group, merge, Metrics, NoticeContext, Series, Table, Value, type Notice } from './widgets';
+import { filterLabel, formatRelative, formatShort, ignoredFilters, type DetailsWidget, type Field, type Filter, type FormWidget, type MetricWidget, type SeriesWidget, type TableWidget, type Widget } from './lib';
+import { bucketSize, Details, Form, Group, merge, Metrics, NoticeContext, Series, Table, Value, type Notice } from './widgets';
 
 afterEach(cleanup);
 
@@ -291,6 +291,63 @@ describe('Actions', () => {
         await waitFor(() => expect(notices).toEqual([{ tone: 'error', text: message }]));
         expect(calls).toEqual(['/api/queue/failed-jobs/a%2Fb/retry']);
         expect(screen.queryByText(message)).toBeNull();
+    });
+});
+
+describe('Form', () => {
+    const form: FormWidget = {
+        type: 'form',
+        key: 'new_rule',
+        label: 'New trace rule',
+        fields: [
+            { key: 'pattern', label: 'Pattern', type: 'text', placeholder: '/orders/*' },
+            { key: 'minutes', label: 'Minutes', type: 'number' },
+            { key: 'scope', label: 'Scope', type: 'text' },
+        ],
+        url: 'request-traces/rules',
+        submit: 'Add rule',
+        filters: [],
+    };
+
+    it('posts its filled fields, then reports and clears them', async () => {
+        const calls: [string, Record<string, string>][] = [];
+        const notices: Notice[] = [];
+        globalThis.fetch = (async (url: string, init: RequestInit) => {
+            calls.push([url, Object.fromEntries(init.body as FormData) as Record<string, string>]);
+            return new Response(JSON.stringify({ id: 1 }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+        }) as typeof fetch;
+
+        wrap(
+            <NoticeContext value={(notice) => notices.push(notice)}>
+                <Form widget={form} />
+            </NoticeContext>,
+        );
+
+        fireEvent.change(screen.getByLabelText('Pattern'), { target: { value: '/orders/*' } });
+        fireEvent.change(screen.getByLabelText('Minutes'), { target: { value: '30' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add rule' }));
+
+        await waitFor(() => expect(notices).toEqual([{ tone: 'ok', text: 'Add rule: done.' }]));
+        expect(calls).toEqual([['/api/request-traces/rules', { pattern: '/orders/*', minutes: '30' }]]);
+        expect((screen.getByLabelText('Pattern') as HTMLInputElement).value).toBe('');
+    });
+
+    it('keeps its values when the server rejects them', async () => {
+        const notices: Notice[] = [];
+        globalThis.fetch = (async () =>
+            new Response(JSON.stringify({ errors: { pattern: ['The pattern field is required.'] } }), { status: 422, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+
+        wrap(
+            <NoticeContext value={(notice) => notices.push(notice)}>
+                <Form widget={form} />
+            </NoticeContext>,
+        );
+
+        fireEvent.change(screen.getByLabelText('Minutes'), { target: { value: '30' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add rule' }));
+
+        await waitFor(() => expect(notices).toEqual([{ tone: 'error', text: 'The pattern field is required.' }]));
+        expect((screen.getByLabelText('Minutes') as HTMLInputElement).value).toBe('30');
     });
 });
 

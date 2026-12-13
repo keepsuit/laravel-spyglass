@@ -8,6 +8,7 @@ use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
+use Keepsuit\Spyglass\Modules\RequestTraces\RequestTraceQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Buckets;
 
@@ -120,13 +121,31 @@ class ExceptionsController extends Controller
                 Widget::field('source', 'Source'),
                 Widget::field('user_id', 'User'),
                 Widget::field('scope_label', 'Scope'),
-            ], $this->rows($occurrences->items()), $occurrences, filters: ['scope'], expand: [
+                Widget::field('request_trace', 'Request trace', 'link'),
+            ], $this->withTraces($this->rows($occurrences->items())), $occurrences, filters: ['scope'], expand: [
                 Widget::field('context', 'Context', 'json'),
                 Widget::field('trace', 'Trace', 'json'),
             ]),
         ], [
             Widget::filter('scope', 'Scope', $scope, suggestions: $this->suggestions($this->queries->scopes(), scopes: true)),
         ]);
+    }
+
+    /**
+     * Occurrences of a request with a request trace link to it.
+     *
+     * @param  list<array<string, mixed>>  $occurrences
+     * @return list<array<string, mixed>>
+     */
+    protected function withTraces(array $occurrences): array
+    {
+        $requests = array_values(array_filter(array_map(fn (array $row) => $row['source_type'] === 'request' ? $row['source_id'] : null, $occurrences), is_string(...)));
+        $traced = $this->spyglass->enabled('request-traces') ? array_flip(app(RequestTraceQueries::class)->traced($requests)) : [];
+
+        return array_map(fn (array $row) => [
+            ...$row,
+            'request_trace' => isset($traced[$row['source_id']]) ? Widget::link('View request trace', "request-traces/{$row['source_id']}") : null,
+        ], $occurrences);
     }
 
     protected static function scopeQuery(?string $scope): string

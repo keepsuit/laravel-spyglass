@@ -22,6 +22,7 @@ import {
     type Action,
     type DetailsWidget,
     type Field,
+    type FormWidget,
     type GroupWidget,
     type MetricWidget,
     type Row,
@@ -562,6 +563,53 @@ export function Details({ widget, ignored = [] }: { widget: DetailsWidget; ignor
                     </div>
                 ))}
             </dl>
+        </section>
+    );
+}
+
+/** Posts the filled fields, and clears them once the server accepts them. */
+export function Form({ widget }: { widget: FormWidget }) {
+    const box = useBox();
+    const client = useQueryClient();
+    const notify = useContext(NoticeContext);
+    const mutation = useMutation({
+        mutationFn: (form: HTMLFormElement) => {
+            const body = new FormData();
+            for (const [key, value] of new FormData(form)) if (value !== '') body.append(key, value);
+            return api(widget.url, { method: 'POST', body }).then(() => form.reset());
+        },
+        onSuccess: () => notify({ tone: 'ok', text: `${widget.submit}: done.` }),
+        onError: (error) => notify({ tone: 'error', text: error.message }),
+        onSettled: () => client.invalidateQueries(),
+    });
+
+    return (
+        <section className={box}>
+            <Heading label={widget.label} ignored={[]} />
+            {widget.note && <Note text={widget.note} />}
+            <form
+                className="flex flex-wrap items-end gap-3 border-t border-line px-4 py-4"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    mutation.mutate(event.currentTarget);
+                }}
+            >
+                {widget.fields.map((field) => (
+                    <label key={field.key} className="flex flex-col gap-1 text-muted">
+                        {field.label}
+                        <input
+                            name={field.key}
+                            type={field.type}
+                            min={field.type === 'number' ? 1 : undefined}
+                            placeholder={field.placeholder}
+                            className={`h-9 rounded-lg border border-line bg-surface px-3 text-ink transition-colors duration-150 pointer-coarse:h-11 ${field.type === 'number' ? 'w-28' : 'w-full sm:w-56'}`}
+                        />
+                    </label>
+                ))}
+                <button type="submit" disabled={mutation.isPending} className="btn">
+                    {widget.submit}
+                </button>
+            </form>
         </section>
     );
 }

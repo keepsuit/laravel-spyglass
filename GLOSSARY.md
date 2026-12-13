@@ -1,13 +1,13 @@
 # Spyglass
 
-A monitoring dashboard that lives inside one Laravel application and shows what happened in it in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls and health.
+A monitoring dashboard that lives inside one Laravel application and shows what happened in it in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls, request traces and health.
 
 ## Language
 
 ### Collection
 
 **Module**:
-One area of the dashboard with its own data, configuration and retention. Spyglass ships Schedule, Queue, Exceptions, Logs, HTTP calls and Health; an application or a package can add a **Custom module**.
+One area of the dashboard with its own data, configuration and retention. Spyglass ships Schedule, Queue, Exceptions, Logs, HTTP calls, Request traces and Health; an application or a package can add a **Custom module**.
 _Avoid_: Watcher, recorder, feature
 
 **Custom module**:
@@ -15,7 +15,7 @@ A **Module** added by an application or a package rather than shipped with Spygl
 _Avoid_: Plugin, extension
 
 **Entry**:
-One thing recorded by a **Module**: an **Occurrence**, a **Log entry**, a **Failed call**, a **Run**, a **Failed job** or a queue counter.
+One thing recorded by a **Module**: an **Occurrence**, a **Log entry**, a **Failed call**, a **Request trace**, a **Run**, a **Failed job** or a queue counter.
 _Avoid_: Record, event, row
 
 **Source**:
@@ -183,6 +183,20 @@ _Avoid_: Request, outgoing request, HTTP error
 **Call group**:
 All the **Failed calls** with the same method, host and status, `connection` for connection failures. The path stays on each **Failed call**.
 _Avoid_: Endpoint, integration
+
+### Request traces
+
+**Request trace**:
+Everything that happened in one HTTP request chosen by a **Trace rule** or by `Spyglass::traceWhen()`: its request data and the **Trace events** of its timeline. The **Entries** recorded during the request share its uuid as their `source_id`.
+_Avoid_: Trace (an exception's stack trace), profile
+
+**Trace event**:
+One thing in the timeline of a **Request trace**: a query with its bindings, a log message, an exception, an outgoing HTTP call, a mail or a **Queued** job, with its offset from the start of the request.
+_Avoid_: Span, entry, step
+
+**Trace rule**:
+A pattern created from the dashboard that makes the matching requests candidates for a **Request trace**, optionally for one user and one **Scope**, until it expires or has kept its maximum of request traces.
+_Avoid_: Filter, trigger, Alert condition
 
 ### Health
 

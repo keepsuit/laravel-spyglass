@@ -16,6 +16,7 @@ use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Storage\Buffer;
 use Keepsuit\Spyglass\Support\Text;
+use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 class Spyglass
@@ -34,6 +35,12 @@ class Spyglass
 
     /** @var (Closure(array<string, mixed>): ?string)|null */
     protected ?Closure $resolveScopeUsing = null;
+
+    /** @var (Closure(Request): bool)|null */
+    protected ?Closure $traceWhen = null;
+
+    /** @var (Closure(Request, Response): bool)|null */
+    protected ?Closure $keepTraceWhen = null;
 
     /** @var (Closure(list<string>): array<string, string>)|null */
     protected ?Closure $resolveScopeLabelsUsing = null;
@@ -141,6 +148,46 @@ class Spyglass
         return $this->authUsing
             ? (bool) ($this->authUsing)($request)
             : Gate::check('viewSpyglass', [$request->user()]);
+    }
+
+    /**
+     * Trace the requests the callback accepts, on top of the trace rules, once routed. Needs the request traces module.
+     *
+     * @param  (Closure(Request): bool)|null  $callback
+     */
+    public function traceWhen(?Closure $callback): static
+    {
+        $this->traceWhen = $callback;
+
+        return $this;
+    }
+
+    /**
+     * Keep only the request traces the callback accepts, once the response is sent: slow requests, errors.
+     *
+     * @param  (Closure(Request, Response): bool)|null  $callback
+     */
+    public function keepTraceWhen(?Closure $callback): static
+    {
+        $this->keepTraceWhen = $callback;
+
+        return $this;
+    }
+
+    /**
+     * @internal
+     */
+    public function shouldTrace(Request $request): bool
+    {
+        return $this->traceWhen !== null && (bool) ($this->traceWhen)($request);
+    }
+
+    /**
+     * @internal
+     */
+    public function shouldKeepTrace(Request $request, Response $response): bool
+    {
+        return $this->keepTraceWhen === null || (bool) ($this->keepTraceWhen)($request, $response);
     }
 
     /**

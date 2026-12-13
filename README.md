@@ -4,7 +4,7 @@
 [![GitHub Tests Action Status](https://img.shields.io/github/actions/workflow/status/keepsuit/laravel-spyglass/run-tests.yml?branch=main&label=tests&style=flat-square)](https://github.com/keepsuit/laravel-spyglass/actions?query=workflow%3Arun-tests+branch%3Amain)
 [![GitHub Code Style Action Status](https://img.shields.io/github/actions/workflow/status/keepsuit/laravel-spyglass/fix-php-code-style-issues.yml?branch=main&label=code%20style&style=flat-square)](https://github.com/keepsuit/laravel-spyglass/actions?query=workflow%3A"Fix+PHP+code+style+issues"+branch%3Amain)
 
-Spyglass is one dashboard for a Laravel application in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls and health checks. It is meant to replace Telescope, Horizon's dashboard and Pulse with something that is safe to keep enabled in production.
+Spyglass is one dashboard for a Laravel application in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls, request traces and health checks. It is meant to replace Telescope, Horizon's dashboard and Pulse with something that is safe to keep enabled in production.
 
 > [!NOTE]
 > Spyglass is in its `0.x` releases: a minor version can include breaking changes. Read the [changelog](CHANGELOG.md) before upgrading.
@@ -36,9 +36,10 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | **Exceptions** | Exceptions grouped by class and location, with their occurrences, sources and trace, first and last seen, whether they are ongoing and how often they occur, resolve, and reopen on a new occurrence |
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
 | **HTTP calls** | Outgoing calls of Laravel's HTTP client that fail, grouped by method, host and status, with their path, duration and sources |
+| **Request traces** | Off by default. Everything that happens in the HTTP requests chosen by a trace rule of the dashboard or by `Spyglass::traceWhen()`: queries with their bindings, logs at every level, exceptions, outgoing HTTP calls, mails and queued jobs, on a timeline |
 | **Health** | Database and cache latency, pending jobs per queue (with the Queue module), debug mode in production, PHP, Laravel and package versions, the deployed version, the checks of custom modules, and, once enabled, the security advisories of the installed packages |
 
-Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. [Monitoring endpoints](#monitoring-endpoints) give uptime monitors a health endpoint and Prometheus a metrics endpoint to scrape. Not available yet: on-demand request tracing. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
+Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. [Monitoring endpoints](#monitoring-endpoints) give uptime monitors a health endpoint and Prometheus a metrics endpoint to scrape. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
 
 ## Requirements
 
@@ -171,6 +172,34 @@ Each failed call keeps its method, host (with the port when it is not the scheme
 Calls made with Guzzle or another client directly are not recorded. A call made with `->throw()` whose exception the application does not handle is also recorded as an exception occurrence, with no link between the two. That occurrence's message is Laravel's: it includes the start of the response body (120 characters by default, all of it with `dontTruncateExceptions()`). The duration of a connection failure is known only with Guzzle 7, which reports it.
 
 The `http-calls.failing` alert condition, off by default, alerts for each group with failed calls in the last hour: set `alerts.failing` to `true` in the module options. Failed calls and their sources are kept for `retention.calls` days, 7 by default.
+
+### Request traces
+
+The request traces module records everything that happens in chosen HTTP requests, so a problem that only one user or one tenant meets can be seen in production. It is off by default: set `SPYGLASS_REQUEST_TRACES_ENABLED=true`, or `enabled` in its entry of `spyglass.modules`, and publish its migration.
+
+A request is traced when a trace rule matches it, or when the `Spyglass::traceWhen()` callback accepts it:
+
+- **Trace rules** are created and deleted on the module's page. A pattern starting with `/` matches the path or the route URI (`/orders/*`, `/orders/{order}`), any other the route name (`orders.*`); `*` matches any part. A rule can be limited to one user id and one scope, and stops after its minutes (60 by default) or once it has kept its maximum of request traces (50 by default).
+- **`traceWhen()`** covers what a rule cannot express. It receives the request once it is routed.
+
+```php
+use Illuminate\Http\Request;
+use Keepsuit\Spyglass\Facades\Spyglass;
+use Symfony\Component\HttpFoundation\Response;
+
+Spyglass::traceWhen(fn (Request $request) => $request->hasHeader('X-Debug-Trace'));
+
+// Keep only the failing ones, once the response is sent.
+Spyglass::keepTraceWhen(fn (Request $request, Response $response) => $response->getStatusCode() >= 500);
+```
+
+Recording starts when the route is matched: queries run by global middleware before that are not traced. The user and the scope of a rule are checked when the request ends, once the session user is known, then `keepTraceWhen()`; a request trace that fails either is discarded. The dashboard's own requests are never traced.
+
+A request trace holds the request's route, status, duration, user and scope, its headers with those of `mask_headers` stored as `***`, and a timeline of trace events: queries with their bindings (strings cut at 256 characters, binary values replaced with their size) except those on the Spyglass connection, log messages at every level, even without the `spyglass` channel in the stack, exceptions linked to their exception group, outgoing HTTP calls of Laravel's HTTP client without headers or bodies and with masked query strings, mails with their subject and recipients, and queued jobs with their class and queue. The occurrences, log entries and failed calls recorded during the request share its uuid as their source id: the trace lists them, and an occurrence links to its trace.
+
+With `capture_body` on, the request body is stored too, at most 16 KB: the values of `mask_keys` become `***` at any depth, matched case-insensitively, and files are reduced to their name, type and size. Setting `mask_headers` or `mask_keys` replaces the default list.
+
+At most `per_minute` request traces (10) are kept each minute and at most `max_events` trace events (500) each, the others counted as dropped. Request traces are kept for `retention.traces` days, 1 by default, and expired rules are pruned with them. Active rules are read from the cache once per request while the module is enabled: with several servers, use a shared cache store, or a rule reaches only the server that cached it last.
 
 ### Security advisories
 
@@ -405,7 +434,9 @@ spec:
 
 ## Stored data
 
-Spyglass never stores job payloads, query bindings or the driver message of query errors: only their SQLSTATE, the driver error code and the SQL with placeholders. It masks query string values unless they are allowed by `query_allowlist`, and never stores the bodies or headers of HTTP calls.
+Outside request traces, Spyglass never stores job payloads, query bindings or the driver message of query errors: only their SQLSTATE, the driver error code and the SQL with placeholders. It masks query string values unless they are allowed by `query_allowlist`, and never stores the bodies or headers of HTTP calls.
+
+A [request trace](#request-traces) stores much more, only for the requests a rule or `traceWhen()` chooses, while the module is enabled: the query bindings, unmasked, the request path, the request headers except those of `mask_headers`, every log message, the subject and recipients of the mails sent and, with `capture_body`, the request body except the values of `mask_keys`.
 
 With the [security advisories](#security-advisories) on, the names of the installed packages are sent to packagist.org once a day.
 
@@ -489,7 +520,7 @@ A module stores its entries in one of two ways:
 
 ### Pages
 
-`routes()` registers routes with the `Route` facade, with paths relative to `api/{name}`. Spyglass groups them behind the dashboard authorization, names them under `spyglass.api.{name}.` and answers 404 while the module is disabled. The module's menu entry opens the `GET` route at its root, `api/{name}`, which is named `spyglass.api.{name}` unless it has a name of its own. A page returns `Widget::page()` with `Widget::metric()`, `Widget::table()`, `Widget::series()`, `Widget::details()` and `Widget::group()`. Their links and action URLs are relative to the API root, and actions are `POST` requests. A `link` value whose URL starts with `http://` or `https://` leads elsewhere on the web, in a new tab. `Widget::field()` takes a `width`, in characters, to keep a text column narrow.
+`routes()` registers routes with the `Route` facade, with paths relative to `api/{name}`. Spyglass groups them behind the dashboard authorization, names them under `spyglass.api.{name}.` and answers 404 while the module is disabled. The module's menu entry opens the `GET` route at its root, `api/{name}`, which is named `spyglass.api.{name}` unless it has a name of its own. A page returns `Widget::page()` with `Widget::metric()`, `Widget::table()`, `Widget::series()`, `Widget::details()`, `Widget::form()` and `Widget::group()`. Their links and action URLs are relative to the API root, and actions are `POST` requests. A form posts its filled fields to its URL, an action that takes input. A `link` value whose URL starts with `http://` or `https://` leads elsewhere on the web, in a new tab. `Widget::field()` takes a `width`, in characters, to keep a text column narrow.
 
 Requests with unsafe methods, such as the actions, check the CSRF token, whatever the `middleware` option. To exempt a route, for example one called from outside the dashboard, register it `withoutMiddleware()` the framework's CSRF middleware (`PreventRequestForgery` on Laravel 13, `ValidateCsrfToken` on Laravel 12).
 
@@ -663,6 +694,7 @@ The same reports are available from the browser, behind the same authorization:
 - A console command stopped by a signal (Ctrl+C, the `SIGTERM` of a Kubernetes pod) loses the entries still in memory. Queue workers and the scheduler are not affected: they finish the current job or task first. To try Spyglass from tinker, run `php artisan tinker --execute="..."` or leave the session with `exit`.
 - With a scope filter, exception counts are approximate (a lower bound), and resolving or reopening an exception applies to every scope.
 - Custom modules have no `?format=agent` report, no range or scope filter and no WebMCP tools of their own.
+- Request traces start when the route is matched: queries of global middleware are not in them. Trace rules are read from the cache, so several servers need a shared cache store.
 - `Bus::batch()` on the `database` queue driver does not fire `JobQueued`, so the `queued` counter undercounts batched jobs there.
 
 ## Development

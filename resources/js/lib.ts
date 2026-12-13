@@ -67,6 +67,17 @@ export type DetailsWidget = {
     /** API path of the Markdown the "Copy prompt" button copies. */
     prompt?: string;
 };
+/** A POST of the filled fields to `url`: an action that takes input. */
+export type FormWidget = {
+    type: 'form';
+    key: string;
+    label: string;
+    fields: { key: string; label: string; type: 'text' | 'number'; placeholder?: string }[];
+    url: string;
+    submit: string;
+    filters: string[];
+    note?: string;
+};
 export type GroupWidget = {
     type: 'group';
     key: string;
@@ -76,7 +87,7 @@ export type GroupWidget = {
     more?: string;
     width?: 'half';
 };
-export type Widget = MetricWidget | TableWidget | SeriesWidget | DetailsWidget | GroupWidget;
+export type Widget = MetricWidget | TableWidget | SeriesWidget | DetailsWidget | FormWidget | GroupWidget;
 export type Page = { title: string; filters: Filter[]; widgets: Widget[] };
 
 /** Labels of the active filters that a widget applying `filters` ignores. */

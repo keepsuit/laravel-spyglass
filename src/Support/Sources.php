@@ -78,6 +78,9 @@ final class Sources
      */
     private WeakMap $thrown;
 
+    /** The uuid of the request being traced, the `source_id` of its entries. */
+    private ?string $trace = null;
+
     public function __construct()
     {
         $this->thrown = new WeakMap;
@@ -136,6 +139,14 @@ final class Sources
     public function closure(Throwable $exception): ?array
     {
         return $this->closures[$exception] ?? $this->closure;
+    }
+
+    /**
+     * Entries of the current request take the uuid of its request trace as `source_id`, until null.
+     */
+    public function traceRequest(?string $uuid): void
+    {
+        $this->trace = $uuid;
     }
 
     /**
@@ -215,7 +226,7 @@ final class Sources
 
         // The route URI, never the path: path parameters can be tokens or personal data. Before routing there is none.
         if (! $route instanceof Route) {
-            return ['source_type' => 'request', 'source' => $request->getMethod().' (unrouted)', 'source_id' => null, 'route' => null, ...Spyglass::captureContext()];
+            return ['source_type' => 'request', 'source' => $request->getMethod().' (unrouted)', 'source_id' => $this->trace, 'route' => null, ...Spyglass::captureContext()];
         }
 
         // Not cut at `?`: optional route parameters contain one.
@@ -225,7 +236,7 @@ final class Sources
         return [
             'source_type' => 'request',
             'source' => Text::clip($name.($query === '' ? '' : "?{$query}")),
-            'source_id' => null,
+            'source_id' => $this->trace,
             'route' => $route->getName(),
             'name' => $name,
             ...Spyglass::captureContext(),

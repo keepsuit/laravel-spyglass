@@ -11,6 +11,7 @@ use Illuminate\Routing\Route;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Gate;
+use Keepsuit\Spyglass\Modules\RequestTraces\RequestTracesModule;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Tests\Fixtures\HooksModule;
 use Keepsuit\Spyglass\Tests\Fixtures\WithHooksModule;
@@ -50,6 +51,8 @@ function hooksApplication(array $middleware): Application
     return test()->bootApplication([
         'spyglass.middleware' => $middleware,
         'spyglass.modules' => (require __DIR__.'/../config/spyglass.php')['modules'],
+        // Off by default: a disabled module answers 404 before the CSRF check.
+        'spyglass.modules.'.RequestTracesModule::class.'.enabled' => true,
     ]);
 }
 

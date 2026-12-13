@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import './app.css';
 import { api, ApiError, filterLabel, href, ignoredFilters, navigate, setParams, useLocation, type Choice, type Filter, type GroupWidget, type MetricWidget, type Page as PageData, type Widget } from './lib';
 import { moduleTools } from './webmcp';
-import { Angle, breakable, card, Details, Group, Link, Metrics, NoticeContext, Series, Table, type Notice } from './widgets';
+import { Angle, breakable, card, Details, Form, Group, Link, Metrics, NoticeContext, Series, Table, type Notice } from './widgets';
 
 const client = new QueryClient({
     defaultOptions: {
@@ -180,6 +180,7 @@ function renderWidgets(page: PageData, ignored: (filters: string[]) => string[],
     const body = (widget: Exclude<Widget, MetricWidget | GroupWidget>): ReactNode => {
         if (widget.type === 'table') return <Table widget={widget} ignored={ignored(widget.filters)} filtered={filtered} page={pageParam} sort={sort} />;
         if (widget.type === 'series') return <Series widget={widget} ignored={ignored(widget.filters)} />;
+        if (widget.type === 'form') return <Form widget={widget} />;
         return <Details widget={widget} ignored={ignored(widget.filters)} />;
     };
 
