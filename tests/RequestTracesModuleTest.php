@@ -261,3 +261,14 @@ it('cuts a body longer than 16 KB', function () {
 
     expect(requestTraces()[0]['body']['body'])->toBeString()->toHaveLength(16384);
 });
+
+it('masks the default headers and body keys when the module entry leaves the lists out', function () {
+    config()->set(moduleKey('request-traces'), ['enabled' => true, 'capture_body' => true]);
+    Spyglass::traceWhen(fn () => true);
+    Route::post('/login', fn () => 'ok');
+
+    $this->withHeaders(['Authorization' => 'Bearer abc'])->post('/login', ['email' => 'a@b.c', 'password' => 'hunter2'])->assertOk();
+
+    expect(requestTraces()[0]['body']['headers']['authorization'])->toBe('***')
+        ->and(requestTraces()[0]['body']['body'])->toBe(['email' => 'a@b.c', 'password' => '***']);
+});

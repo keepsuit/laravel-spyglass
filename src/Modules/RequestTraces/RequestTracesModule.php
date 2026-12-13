@@ -23,6 +23,11 @@ class RequestTracesModule extends Module
 {
     public const string ENTRIES = Sources::ENTRIES;
 
+    /** Also in the config file: a published entry without the lists must still mask. */
+    public const array MASK_HEADERS = ['authorization', 'cookie', 'set-cookie', 'x-csrf-token', 'x-xsrf-token', 'php-auth-pw'];
+
+    public const array MASK_KEYS = ['password', 'password_confirmation', 'current_password', 'token', 'secret', '_token'];
+
     public static function name(): string
     {
         return 'request-traces';
@@ -41,7 +46,7 @@ class RequestTracesModule extends Module
         Event::listen(JobQueued::class, $recorder->jobQueued(...));
         Event::listen(RequestHandled::class, $recorder->requestHandled(...));
         Event::listen('Laravel\Octane\Events\RequestReceived', $recorder->reset(...));
-        // Before the flush, registered after the modules boot.
+        // Registered before Spyglass's own terminating flush, so the kept trace is in that flush.
         app()->terminating($recorder->terminate(...));
     }
 

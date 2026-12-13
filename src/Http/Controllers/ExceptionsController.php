@@ -122,7 +122,7 @@ class ExceptionsController extends Controller
                 Widget::field('user_id', 'User'),
                 Widget::field('scope_label', 'Scope'),
                 Widget::field('request_trace', 'Request trace', 'link'),
-            ], $this->withTraces($this->rows($occurrences->items())), $occurrences, filters: ['scope'], expand: [
+            ], $this->withRequestTraces($this->rows($occurrences->items())), $occurrences, filters: ['scope'], expand: [
                 Widget::field('context', 'Context', 'json'),
                 Widget::field('trace', 'Trace', 'json'),
             ]),
@@ -137,7 +137,7 @@ class ExceptionsController extends Controller
      * @param  list<array<string, mixed>>  $occurrences
      * @return list<array<string, mixed>>
      */
-    protected function withTraces(array $occurrences): array
+    protected function withRequestTraces(array $occurrences): array
     {
         $requests = array_values(array_filter(array_map(fn (array $row) => $row['source_type'] === 'request' ? $row['source_id'] : null, $occurrences), is_string(...)));
         $traced = $this->spyglass->enabled('request-traces') ? array_flip(app(RequestTraceQueries::class)->traced($requests)) : [];

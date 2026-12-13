@@ -59,6 +59,7 @@ final class TraceRules
                 ->where('expires_at', '>', Spyglass::stamp(Date::now()))
                 ->whereColumn('traces_count', '<', 'max_traces')
                 ->orderBy('id')
+                ->limit(100)
                 ->get(['id', 'pattern', 'user_id', 'scope', 'expires_at']);
         } catch (Throwable $e) {
             Spyglass::report('Spyglass failed to read the trace rules', $e);
