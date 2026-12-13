@@ -2,7 +2,9 @@
 
 namespace Keepsuit\Spyglass\Modules\RequestTraces;
 
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\Paginator;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Spyglass;
 use stdClass;
@@ -24,12 +26,14 @@ class RequestTraceQueries
      *
      * @return Paginator<int, object>
      */
-    public function traces(int $perPage = 25, int $page = 1): Paginator
+    public function traces(?CarbonInterface $from = null, ?string $scope = null, int $perPage = 25, int $page = 1): Paginator
     {
         return $this->spyglass->connection()->table(RequestTracesModule::ENTRIES)
             ->select(['id', 'source_id as uuid', 'message as request', 'source as route', 'level as status', 'recorded_at', 'user_id', 'scope'])
             ->selectRaw('substr(body, 1, '.self::HEAD.') as head')
             ->where('kind', 'request-trace')
+            ->when($from, fn (Builder $query, CarbonInterface $from) => $query->where('recorded_at', '>=', Spyglass::stamp($from)))
+            ->when($scope !== null, fn (Builder $query) => $query->where('scope', $scope))
             ->orderByDesc('recorded_at')
             ->orderByDesc('id')
             ->simplePaginate(max(1, min($perPage, 100)), page: $page);

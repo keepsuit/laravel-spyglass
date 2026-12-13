@@ -726,6 +726,7 @@ function agentRoutes(): array
     return array_values(array_filter(apiRoutes(), fn (Route $route) => in_array($route->getName(), [
         'spyglass.api.overview', 'spyglass.api.exceptions', 'spyglass.api.exceptions.show', 'spyglass.api.queue',
         'spyglass.api.queue.failed-jobs.show', 'spyglass.api.schedule', 'spyglass.api.schedule.show', 'spyglass.api.logs',
+        'spyglass.api.request-traces', 'spyglass.api.request-traces.show',
     ], true)));
 }
 
@@ -741,7 +742,7 @@ function apiFailedJobRow(string $uuid, array $values = []): void
 it('denies the agent format without authorization', function () {
     Spyglass::auth(fn () => false);
 
-    expect(agentRoutes())->toHaveCount(8);
+    expect(agentRoutes())->toHaveCount(10);
 
     foreach (agentRoutes() as $route) {
         $this->getJson(apiRequest($route)[1].'?format=agent')->assertForbidden();

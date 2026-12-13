@@ -164,7 +164,7 @@ final class TraceRecorder
 
         $recipients = array_map(fn (Address $address) => $address->getAddress(), [...$message->getTo(), ...$message->getCc(), ...$message->getBcc()]);
 
-        $this->record('mail', (string) $message->getSubject().', to '.implode(', ', $recipients), null);
+        $this->record('mail', (string) $message->getSubject(), null, ['recipients' => $recipients]);
     }
 
     public function jobQueued(JobQueued $event): void

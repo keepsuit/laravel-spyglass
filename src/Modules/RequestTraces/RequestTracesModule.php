@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Http\Controllers\RequestTracesController;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Support\Sources;
+use Keepsuit\Spyglass\Support\Text;
 
 /**
  * @internal
@@ -55,6 +56,33 @@ class RequestTracesModule extends Module
         Event::listen('Laravel\Octane\Events\RequestReceived', $recorder->reset(...));
         // Registered before Spyglass's own terminating flush, so the kept trace is in that flush.
         app()->terminating($recorder->terminate(...));
+    }
+
+    /** Shown for a request trace that no rule chose. */
+    public const string TRACE_WHEN = 'Spyglass::traceWhen()';
+
+    /**
+     * A request trace, with its scope label, as an agent report lists it.
+     *
+     * @param  array<string, mixed>  $trace  as `RequestTraceQueries::row()` or `trace()`
+     * @return array<string, mixed>
+     */
+    public static function reportItem(array $trace): array
+    {
+        return [
+            'uuid' => $trace['uuid'],
+            'recorded_at' => Text::iso($trace['recorded_at']),
+            'request' => $trace['request'],
+            'route' => $trace['route'],
+            'status' => $trace['status'],
+            'duration_ms' => $trace['duration_ms'],
+            'user_id' => $trace['user_id'],
+            'scope' => $trace['scope'],
+            'scope_label' => $trace['scope_label'] ?? null,
+            'events' => $trace['events'],
+            'dropped' => $trace['dropped'],
+            'rule' => $trace['rule'] ?? self::TRACE_WHEN,
+        ];
     }
 
     public function routes(): void

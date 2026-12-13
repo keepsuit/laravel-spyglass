@@ -204,6 +204,19 @@ function LogTools() {
     return null;
 }
 
+function RequestTraceTools() {
+    useRead({
+        name: 'spyglass_request_traces',
+        title: 'Request traces',
+        description:
+            'Request traces kept since `since`, newest first, or one request trace with its timeline of queries, logs, exceptions, HTTP calls, mails and queued jobs and the entries recorded during it when `uuid` is given. Never the query bindings, request headers or body, or mail recipients.',
+        inputSchema: { type: 'object', properties: { uuid: text('UUID of the request trace.'), since, scope, limit } },
+        path: ({ uuid, ...input }) => (uuid ? [`request-traces/${segment(uuid)}`, {}] : ['request-traces', input]),
+    });
+
+    return null;
+}
+
 /**
  * WebMCP tools by dashboard module, registered while mounted when the browser exposes `document.modelContext`.
  * The overview stands for the status, which every module feeds.
@@ -214,6 +227,7 @@ export const moduleTools: Record<string, ComponentType> = {
     queue: QueueTools,
     schedule: ScheduleTools,
     logs: LogTools,
+    'request-traces': RequestTraceTools,
 };
 
 let dialogs = 0;

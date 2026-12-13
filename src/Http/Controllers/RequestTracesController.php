@@ -6,8 +6,10 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Date;
+use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\RequestTraces\RequestTraceQueries;
+use Keepsuit\Spyglass\Modules\RequestTraces\RequestTracesModule;
 use Keepsuit\Spyglass\Modules\RequestTraces\TraceRules;
 use Keepsuit\Spyglass\Spyglass;
 use stdClass;
@@ -40,12 +42,18 @@ class RequestTracesController extends Controller
     /**
      * @return array<string, mixed>
      */
-    public function index(Request $request): array
+    public function index(Request $request): array|Response
     {
+        $report = $this->agent($request, 'Request traces', fn (Reports $reports) => $reports->requestTraces($this->since($request), $this->scope($request), $this->limit($request)));
+
+        if ($report !== null) {
+            return $report;
+        }
+
         $traces = $this->queries->traces(page: $this->page($request));
         $rows = $this->rows(array_map(fn (array $trace) => [
             ...$trace,
-            'rule' => $trace['rule'] ?? 'Spyglass::traceWhen()',
+            'rule' => $trace['rule'] ?? RequestTracesModule::TRACE_WHEN,
             'events' => $trace['dropped'] ? "{$trace['events']} (+{$trace['dropped']} dropped)" : $trace['events'],
         ], array_map(RequestTraceQueries::row(...), $traces->items())));
 
@@ -83,8 +91,12 @@ class RequestTracesController extends Controller
     /**
      * @return array<string, mixed>
      */
-    public function show(string $uuid): array
+    public function show(Request $request, string $uuid): array|Response
     {
+        if (($report = $this->agent($request, 'Request trace', fn (Reports $reports) => $reports->requestTrace($uuid))) !== null) {
+            return $report;
+        }
+
         $trace = $this->queries->trace($uuid);
 
         abort_if($trace === null, 404);
@@ -114,7 +126,7 @@ class RequestTracesController extends Controller
                 Widget::field('headers', 'Headers', 'json'),
                 Widget::field('body', 'Body', 'json'),
                 Widget::field('context', 'Context', 'json'),
-            ], [...$trace, 'rule' => $trace['rule'] ?? 'Spyglass::traceWhen()'], note: self::NOTE),
+            ], [...$trace, 'rule' => $trace['rule'] ?? RequestTracesModule::TRACE_WHEN], note: self::NOTE, prompt: 'request-traces/'.rawurlencode($uuid).'?format=agent-markdown'),
             Widget::table('timeline', 'Timeline', [
                 Widget::field('at', 'At (ms)', 'number'),
                 Widget::field('type', 'Type', 'tag'),

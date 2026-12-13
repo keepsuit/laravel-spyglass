@@ -42,6 +42,20 @@ describe('WebMCP tools', () => {
         expect(() => mount(Object.keys(moduleTools))).not.toThrow();
     });
 
+    it('reads the request traces, or one of them by uuid', async () => {
+        const registerTool = provide();
+        mount(['request-traces']);
+        const [tool] = registerTool.mock.calls.map(([tool]) => tool);
+
+        expect(tool.name).toBe('spyglass_request_traces');
+        expect(tool.annotations.readOnlyHint).toBe(true);
+
+        const fetch = respond('{"items":[]}');
+        await tool.execute({ scope: 'acme', limit: 5 }, call);
+        await tool.execute({ uuid: 'a/b', scope: 'acme' }, call);
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/request-traces?format=agent&scope=acme&limit=5', '/api/request-traces/a%2Fb?format=agent']);
+    });
+
     it('registers the tools of the mounted modules only, and unregisters them on unmount', async () => {
         const registerTool = provide();
         const { unmount } = mount(['overview', 'queue', 'logs']);

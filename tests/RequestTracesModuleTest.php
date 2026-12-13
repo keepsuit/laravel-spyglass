@@ -218,7 +218,7 @@ it('records outgoing HTTP calls, mails and queued jobs, without headers or bodie
 
     expect(traceEvents('http'))->toHaveCount(1)
         ->and(traceEvents('http')[0])->toMatchArray(['text' => 'GET api.example.com/charges?key=*** 503', 'status' => 503])
-        ->and(traceEvents('mail')[0])->toMatchArray(['text' => 'Your order, to a@example.com, b@example.com'])
+        ->and(traceEvents('mail')[0])->toMatchArray(['text' => 'Your order', 'recipients' => ['a@example.com', 'b@example.com']])
         ->and(traceEvents('job')[0])->toMatchArray(['text' => TestJob::class.' on database:emails'])
         ->and(json_encode($events))->not->toContain('secret')->not->toContain('sk_live')->not->toContain('Thanks');
 });
