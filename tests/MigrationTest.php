@@ -223,6 +223,29 @@ it('upgrades the 0.4 tables and their rows, and back', function () {
     expect(schemaOf([...SPYGLASS_SHARED_TABLES, 'spyglass_buckets']))->toBe($fresh);
 });
 
+it('gives a fresh install the 0.5 schema', function () {
+    $columns = fn (string $table) => collect(Schema::getColumns($table))->keyBy('name');
+    $indexes = fn (string $table) => collect(Schema::getIndexes($table))->map(fn (array $index) => [$index['columns'], $index['unique']])->all();
+    // SQLite keeps no length.
+    $length = fn (array $column) => preg_match('/\((\d+)\)/', $column['type'], $match) === 1 ? (int) $match[1] : null;
+
+    expect($columns('spyglass_entries')->keys()->all())->toContain('tag')->not->toContain('level', 'cause_class', 'cause_message')
+        ->and($indexes('spyglass_entries'))->toContain([['kind', 'tag', 'recorded_at'], false])
+        ->and($columns('spyglass_groups')->keys()->all())->toContain('tag', 'data')->not->toContain('class', 'file', 'line')
+        ->and($indexes('spyglass_groups'))->toContain([['kind', 'source_type', 'tag', 'last_seen_at'], false])
+        ->and($columns('spyglass_buckets')->keys()->all())->toContain('kind', 'bucket', 'scope', 'tag', 'subject', 'count', 'sum', 'max')
+        ->and($indexes('spyglass_buckets'))->toContain([['kind', 'bucket', 'scope', 'tag', 'subject'], true], [['tag'], false])
+        ->and($columns('spyglass_queue_failed_jobs')->only(['exception_class', 'fingerprint'])->pluck('nullable')->all())->toBe([true, true])
+        ->and(Schema::hasTable('spyglass_queue_aggregates'))->toBeFalse();
+
+    if (DB::getDriverName() !== 'sqlite') {
+        expect($length($columns('spyglass_entries')['tag']))->toBe(64)
+            ->and($length($columns('spyglass_groups')['tag']))->toBe(255)
+            ->and($length($columns('spyglass_buckets')['tag']))->toBe(191)
+            ->and($length($columns('spyglass_buckets')['subject']))->toBe(255);
+    }
+});
+
 it('sums the aggregates whose queues share a bucket key once clipped or joined', function () {
     installSpyglassV04();
     $counters = ['scope' => '', 'queued' => 0, 'processed' => 0, 'failed' => 0, 'released' => 0, 'timed_out' => 0, 'duration_sum' => 0, 'duration_max' => 0];
