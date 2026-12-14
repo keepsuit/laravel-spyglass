@@ -6,7 +6,7 @@ import { scaleLinear } from '@tanstack/charts/scales/linear';
 import { scaleOrdinal } from '@tanstack/charts/scales/ordinal';
 import { scaleUtc } from '@tanstack/charts/scales/time';
 import { tooltip } from '@tanstack/charts/tooltip';
-import { createContext, Fragment, useContext, useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import {
     api,
     ApiError,
@@ -22,7 +22,7 @@ import {
     type Action,
     type DetailsWidget,
     type Field,
-    type FormWidget,
+    type FormField,
     type GroupWidget,
     type MetricWidget,
     type Row,
@@ -315,12 +315,103 @@ function Actions({ actions, row = {} }: { actions: Action[]; row?: Row }) {
 
     return (
         <div className="flex items-center justify-end gap-2 whitespace-nowrap">
-            {actions.map((action) => (
-                <button key={action.key} type="button" disabled={mutation.isPending} onClick={() => mutation.mutate(action)} className="btn">
-                    {action.label}
-                </button>
-            ))}
+            {actions.map((action) =>
+                action.fields ? (
+                    <FormAction key={action.key} action={action} fields={action.fields} row={row} />
+                ) : (
+                    <button key={action.key} type="button" disabled={mutation.isPending} onClick={() => mutation.mutate(action)} className="btn">
+                        {action.label}
+                    </button>
+                ),
+            )}
         </div>
+    );
+}
+
+function FormAction({ action, fields, row }: { action: Action; fields: FormField[]; row: Row }) {
+    const [open, setOpen] = useState(false);
+
+    return (
+        <>
+            <button type="button" onClick={() => setOpen(true)} className="btn">
+                {action.label}
+            </button>
+            {open && <FormDialog action={action} fields={fields} row={row} onClose={() => setOpen(false)} />}
+        </>
+    );
+}
+
+/** Mounted while open: each opening starts from the current values. */
+function FormDialog({ action, fields, row, onClose }: { action: Action; fields: FormField[]; row: Row; onClose: () => void }) {
+    const dialog = useRef<HTMLDialogElement>(null);
+    const title = useId();
+    const client = useQueryClient();
+    const notify = useContext(NoticeContext);
+    const mutation = useMutation({
+        mutationFn: (form: HTMLFormElement) => {
+            const body = new FormData();
+            for (const [key, value] of new FormData(form)) if (value !== '') body.append(key, value);
+            return api(fill(action.url, row), { method: 'POST', body });
+        },
+        onSuccess: () => {
+            notify({ tone: 'ok', text: `${action.label}: done.` });
+            dialog.current?.close();
+            client.invalidateQueries();
+        },
+    });
+
+    useEffect(() => dialog.current?.showModal(), []);
+
+    return (
+        <dialog
+            ref={dialog}
+            aria-labelledby={title}
+            onClose={onClose}
+            className="m-auto w-[min(28rem,calc(100%-2rem))] rounded-[1.25rem] border border-line bg-surface p-5 text-left whitespace-normal text-ink backdrop:bg-ink/40"
+        >
+            <h1 id={title} className="font-semibold tracking-tight">
+                {action.label}
+            </h1>
+            <form
+                className="mt-4 grid gap-3"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    mutation.mutate(event.currentTarget);
+                }}
+            >
+                {fields.map((field, index) => {
+                    const value = field.value !== undefined ? field.value : row[field.key];
+
+                    return (
+                        <label key={field.key} className="flex flex-col gap-1 text-muted">
+                            {field.label}
+                            <input
+                                name={field.key}
+                                type={field.type}
+                                min={field.type === 'number' ? 1 : undefined}
+                                placeholder={field.placeholder}
+                                defaultValue={value == null ? undefined : String(value)}
+                                autoFocus={index === 0}
+                                className="h-9 rounded-lg border border-line bg-surface px-3 text-ink transition-colors duration-150 pointer-coarse:h-11"
+                            />
+                        </label>
+                    );
+                })}
+                {mutation.error && (
+                    <p role="alert" className="text-error">
+                        {mutation.error.message}
+                    </p>
+                )}
+                <div className="mt-2 flex justify-end gap-2">
+                    <button type="button" onClick={() => dialog.current?.close()} className="btn">
+                        Cancel
+                    </button>
+                    <button type="submit" disabled={mutation.isPending} className="btn">
+                        Save
+                    </button>
+                </div>
+            </form>
+        </dialog>
     );
 }
 
@@ -401,7 +492,7 @@ export function Table({ widget, ignored, filtered, page, sort = null }: { widget
     const pages = pagination?.total != null ? Math.max(1, Math.ceil(pagination.total / pagination.per_page)) : null;
 
     const open = (event: MouseEvent, row: Row, index: number) => {
-        if ((!link && !widget.expand) || (event.target as Element).closest('a, button, summary, pre')) return;
+        if ((!link && !widget.expand) || (event.target as Element).closest('a, button, summary, pre, dialog')) return;
         if (window.getSelection()?.toString()) return;
         if (link) navigate(href(fill(link, row)));
         else toggle(index);
@@ -413,6 +504,7 @@ export function Table({ widget, ignored, filtered, page, sort = null }: { widget
                 <div className="flex items-center gap-4">
                     {pagination?.total != null && <span className="text-muted tabular-nums">{formatNumber(pagination.total)} total</span>}
                     {widget.more && <ViewAll to={widget.more} />}
+                    {widget.toolbar && <Actions actions={widget.toolbar} />}
                 </div>
             </Heading>
             {widget.note && <Note text={widget.note} />}
@@ -568,53 +660,6 @@ export function Details({ widget, ignored = [] }: { widget: DetailsWidget; ignor
 }
 
 /** Posts the filled fields, and clears them once the server accepts them. */
-export function Form({ widget }: { widget: FormWidget }) {
-    const box = useBox();
-    const client = useQueryClient();
-    const notify = useContext(NoticeContext);
-    const mutation = useMutation({
-        mutationFn: (form: HTMLFormElement) => {
-            const body = new FormData();
-            for (const [key, value] of new FormData(form)) if (value !== '') body.append(key, value);
-            return api(widget.url, { method: 'POST', body }).then(() => form.reset());
-        },
-        onSuccess: () => notify({ tone: 'ok', text: `${widget.submit}: done.` }),
-        onError: (error) => notify({ tone: 'error', text: error.message }),
-        onSettled: () => client.invalidateQueries(),
-    });
-
-    return (
-        <section className={box}>
-            <Heading label={widget.label} ignored={[]} />
-            {widget.note && <Note text={widget.note} />}
-            <form
-                className="flex flex-wrap items-end gap-3 border-t border-line px-4 py-4"
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    mutation.mutate(event.currentTarget);
-                }}
-            >
-                {widget.fields.map((field) => (
-                    <label key={field.key} className="flex flex-col gap-1 text-muted">
-                        {field.label}
-                        <input
-                            name={field.key}
-                            type={field.type}
-                            min={field.type === 'number' ? 1 : undefined}
-                            placeholder={field.placeholder}
-                            defaultValue={field.value ?? undefined}
-                            className={`h-9 rounded-lg border border-line bg-surface px-3 text-ink transition-colors duration-150 pointer-coarse:h-11 ${field.type === 'number' ? 'w-28' : 'w-full sm:w-56'}`}
-                        />
-                    </label>
-                ))}
-                <button type="submit" disabled={mutation.isPending} className="btn">
-                    {widget.submit}
-                </button>
-            </form>
-        </section>
-    );
-}
-
 type Datum = { time: Date; end: Date; series: string; value: number };
 
 const chartHeight = 220;

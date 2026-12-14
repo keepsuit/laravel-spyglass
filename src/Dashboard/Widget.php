@@ -18,7 +18,8 @@ use InvalidArgumentException;
  * @experimental
  *
  * @phpstan-type Field array{key: string, label: string, type: string, tones?: array<string, string>, sortable?: true, width?: int}
- * @phpstan-type Action array{key: string, label: string, url: string}
+ * @phpstan-type FormField array{key: string, label: string, type: string, placeholder?: string, value?: string|int|null}
+ * @phpstan-type Action array{key: string, label: string, url: string, fields?: list<FormField>}
  * @phpstan-type Filter array{key: string, label: string, value: ?string, options: ?list<array{value: string, label: string}>, suggestions?: list<array{value: string, label: string}>}
  */
 final class Widget
@@ -72,6 +73,7 @@ final class Widget
     /**
      * `$more` leads to the full list of a shortened table, `$empty` replaces the generic text of an empty one,
      * and `$width` `half` lets two tables share a row. `$expand` fields are shown under a row the user opens. `$note` says how to read the values.
+     * `$actions` act on a row, `$toolbar` actions on the table: they are shown by its heading.
      *
      * @param  list<Field>  $columns
      * @param  list<Field>  $expand
@@ -79,6 +81,7 @@ final class Widget
      * @param  Paginator<int, mixed>|null  $paginator
      * @param  list<Action>  $actions
      * @param  list<string>  $filters
+     * @param  list<Action>  $toolbar
      * @return array<string, mixed>
      */
     public static function table(
@@ -95,16 +98,18 @@ final class Widget
         ?string $width = null,
         array $expand = [],
         ?string $note = null,
+        array $toolbar = [],
     ): array {
-        // Row values the templates need, shown or not.
+        // Row values the templates and the action forms need, shown or not.
         preg_match_all('/\{(\w+)\}/', $link.implode(' ', array_column($actions, 'url')), $placeholders);
+        $formKeys = array_column(array_merge(...array_map(fn (array $action) => $action['fields'] ?? [], $actions)), 'key');
 
         return [
             'type' => 'table',
             'key' => $key,
             'label' => $label,
             'columns' => $columns,
-            'rows' => self::rows([...$columns, ...$expand], $rows, $placeholders[1]),
+            'rows' => self::rows([...$columns, ...$expand], $rows, [...$placeholders[1], ...$formKeys]),
             'pagination' => $paginator === null ? null : [
                 'page' => $paginator->currentPage(),
                 'per_page' => $paginator->perPage(),
@@ -114,7 +119,7 @@ final class Widget
             'link' => $link,
             'actions' => $actions,
             'filters' => $filters,
-            ...array_filter(['more' => $more, 'empty' => $empty, 'width' => $width, 'expand' => $expand ?: null, 'note' => $note], fn ($option) => $option !== null),
+            ...array_filter(['more' => $more, 'empty' => $empty, 'width' => $width, 'expand' => $expand ?: null, 'note' => $note, 'toolbar' => $toolbar ?: null], fn ($option) => $option !== null),
         ];
     }
 
@@ -173,19 +178,6 @@ final class Widget
     public static function group(string $key, string $label, array $widgets, ?string $more = null, ?string $width = null): array
     {
         return ['type' => 'group', 'key' => $key, 'label' => $label, 'widgets' => $widgets, 'filters' => [], ...array_filter(compact('more', 'width'), fn ($option) => $option !== null)];
-    }
-
-    /**
-     * A form whose values are sent to `$url` as a POST request: an action that takes input. Its fields are of type
-     * text or number, with an optional `placeholder` and starting `value`, and are sent only when filled. `$note` says
-     * what it does.
-     *
-     * @param  list<array{key: string, label: string, type: string, placeholder?: string, value?: string|int|null}>  $fields
-     * @return array<string, mixed>
-     */
-    public static function form(string $key, string $label, array $fields, string $url, string $submit, ?string $note = null): array
-    {
-        return ['type' => 'form', 'key' => $key, 'label' => $label, 'fields' => $fields, 'url' => $url, 'submit' => $submit, 'filters' => [], ...($note === null ? [] : ['note' => $note])];
     }
 
     /**
@@ -265,11 +257,16 @@ final class Widget
     }
 
     /**
+     * With `$fields`, the action first opens a form in a dialog, then posts the filled fields. Fields are of type text
+     * or number, with an optional `placeholder`, and start with their `value`, or on a table row with the row's
+     * value of their key.
+     *
+     * @param  list<FormField>|null  $fields
      * @return Action
      */
-    public static function action(string $key, string $label, string $url): array
+    public static function action(string $key, string $label, string $url, ?array $fields = null): array
     {
-        return ['key' => $key, 'label' => $label, 'url' => $url];
+        return ['key' => $key, 'label' => $label, 'url' => $url, ...($fields === null ? [] : ['fields' => $fields])];
     }
 
     /**

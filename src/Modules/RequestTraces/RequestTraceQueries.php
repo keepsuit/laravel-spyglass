@@ -103,10 +103,9 @@ class RequestTraceQueries
      *
      * @return list<array<string, mixed>>
      */
-    public function rules(int $limit = 100, ?int $id = null): array
+    public function rules(int $limit = 100): array
     {
         return array_values($this->spyglass->connection()->table(TraceRules::TABLE)
-            ->when($id !== null, fn (Builder $query) => $query->where('id', $id))
             ->orderByDesc('id')
             ->limit($limit)
             ->get()
@@ -119,14 +118,6 @@ class RequestTraceQueries
                 },
             ])
             ->all());
-    }
-
-    /**
-     * @return array<string, mixed>|null
-     */
-    public function rule(int $id): ?array
-    {
-        return $this->rules(1, $id)[0] ?? null;
     }
 
     /**

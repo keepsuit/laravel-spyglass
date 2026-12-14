@@ -22,7 +22,7 @@ function pageWidget(array $page, string $key): array
     return collect($page['widgets'])->firstWhere('key', $key);
 }
 
-it('lists the request traces with their summary, and the trace rules with a form to add one', function () {
+it('lists the request traces with their summary, and the trace rules with forms to add and edit one', function () {
     Date::setTestNow('2026-03-01 12:00:00');
     Route::get('/orders/{order}', fn () => DB::select('select 1') ? 'ok' : '')->name('orders.show');
     $rule = test()->postJson('/spyglass/api/request-traces/rules', ['pattern' => 'orders.*', 'scope' => 'acme', 'max_traces' => 5])->json('id');
@@ -51,9 +51,10 @@ it('lists the request traces with their summary, and the trace rules with a form
             'traces' => '0 of 5',
             'status' => 'active',
         ])
-        ->and(pageWidget($page, 'rules')['link'])->toBe('request-traces/rules/{id}')
-        ->and(pageWidget($page, 'rules')['actions'][0]['url'])->toBe('request-traces/rules/{id}/delete')
-        ->and(pageWidget($page, 'new_rule'))->toMatchArray(['type' => 'form', 'url' => 'request-traces/rules']);
+        ->and(pageWidget($page, 'rules')['rows'][0])->toMatchArray(['scope' => 'acme', 'max_traces' => 5])
+        ->and(array_column(pageWidget($page, 'rules')['actions'], 'url', 'key'))->toBe(['edit' => 'request-traces/rules/{id}', 'delete' => 'request-traces/rules/{id}/delete'])
+        ->and(array_column(pageWidget($page, 'rules')['actions'][0]['fields'], 'key'))->toBe(['pattern', 'user_id', 'scope', 'minutes', 'max_traces'])
+        ->and(pageWidget($page, 'rules')['toolbar'][0])->toMatchArray(['key' => 'new', 'url' => 'request-traces/rules']);
 });
 
 it('shows a request trace with its timeline and the entries recorded during it', function () {
@@ -104,18 +105,11 @@ it('validates a new trace rule', function () {
     $this->postJson('/spyglass/api/request-traces/rules/999/delete')->assertNotFound();
 });
 
-it('edits a trace rule from its page, keeping its count', function () {
+it('edits a trace rule, keeping its count', function () {
     Date::setTestNow('2026-03-01 12:00:00');
     Route::get('/orders', fn () => 'ok');
     $rule = $this->postJson('/spyglass/api/request-traces/rules', ['pattern' => '/orders', 'user_id' => '7', 'minutes' => 5, 'max_traces' => 2])->json('id');
     DB::table('spyglass_trace_rules')->where('id', $rule)->update(['traces_count' => 2]);
-
-    $page = $this->getJson("/spyglass/api/request-traces/rules/{$rule}")->assertOk()->json();
-
-    expect($page['title'])->toBe('Trace rule /orders')
-        ->and(array_column(pageWidget($page, 'rule')['items'], 'value', 'key'))->toMatchArray(['pattern' => '/orders', 'user_id' => '7', 'traces' => '2 of 2', 'status' => 'full'])
-        ->and(pageWidget($page, 'edit_rule'))->toMatchArray(['type' => 'form', 'url' => "request-traces/rules/{$rule}"])
-        ->and(array_column(pageWidget($page, 'edit_rule')['fields'], 'value', 'key'))->toMatchArray(['pattern' => '/orders', 'user_id' => '7', 'scope' => null, 'max_traces' => 2]);
 
     $this->postJson("/spyglass/api/request-traces/rules/{$rule}", ['pattern' => '/orders/*', 'scope' => 'acme', 'minutes' => 30, 'max_traces' => 3])->assertNoContent();
     $edited = DB::table('spyglass_trace_rules')->find($rule);
@@ -136,7 +130,6 @@ it('edits a trace rule from its page, keeping its count', function () {
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['pattern', 'max_traces']);
     $this->postJson('/spyglass/api/request-traces/rules/999', ['pattern' => '/x'])->assertNotFound();
-    $this->getJson('/spyglass/api/request-traces/rules/999')->assertNotFound();
 });
 
 it('leaves the trace rules out with rules off', function () {
@@ -151,7 +144,6 @@ it('leaves the trace rules out with rules off', function () {
     $this->postJson('/spyglass/api/request-traces/rules', ['pattern' => '/x'])->assertNotFound()->assertJson(['message' => 'Trace rules are off.']);
     $this->postJson('/spyglass/api/request-traces/rules/1', ['pattern' => '/x'])->assertNotFound();
     $this->postJson('/spyglass/api/request-traces/rules/1/delete')->assertNotFound();
-    $this->getJson('/spyglass/api/request-traces/rules/1')->assertNotFound();
 });
 
 it('reads the summary of a trace only from the start of its body, not from its headers', function () {

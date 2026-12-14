@@ -97,7 +97,6 @@ class RequestTracesModule extends Module
         Route::get('/', [RequestTracesController::class, 'index']);
         Route::get('{uuid}', [RequestTracesController::class, 'show'])->name('show');
         Route::post('rules', [RequestTracesController::class, 'storeRule'])->name('rules.store');
-        Route::get('rules/{id}', [RequestTracesController::class, 'showRule'])->name('rules.show');
         Route::post('rules/{id}', [RequestTracesController::class, 'updateRule'])->name('rules.update');
         Route::post('rules/{id}/delete', [RequestTracesController::class, 'deleteRule'])->name('rules.delete');
     }

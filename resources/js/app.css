@@ -323,3 +323,13 @@ dialog::backdrop {
     overflow: hidden;
     overscroll-behavior: contain;
 }
+
+/* Scrolling over the backdrop or inside a modal does not scroll the page behind it. */
+dialog:modal {
+    overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+}

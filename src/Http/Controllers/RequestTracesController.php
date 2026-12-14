@@ -19,7 +19,7 @@ use stdClass;
  */
 class RequestTracesController extends Controller
 {
-    public const string RULE_NOTE = 'Traces the requests whose route name, or path or route URI (starting with `/`), matches the pattern; `*` matches any part. User and scope are checked once the request ends. The rule stops after its minutes or its request traces.';
+    public const string RULE_NOTE = 'Traces the requests whose route name, or path or route URI (starting with `/`), matches the pattern; `*` matches any part. User and scope are checked once the request ends, and an empty one matches any. The rule stops after its minutes or its request traces; editing it keeps its count.';
 
     public function __construct(Spyglass $spyglass, protected TraceRules $rules, protected RequestTraceQueries $queries)
     {
@@ -67,56 +67,38 @@ class RequestTracesController extends Controller
                 Widget::field('events', 'Events', 'number'),
                 Widget::field('rule', 'Rule', 'code'),
             ], $rows, $traces, link: 'request-traces/{uuid}', empty: RequestTracesModule::rules() ? 'No request traces kept: add a trace rule below.' : 'No request traces kept: Spyglass::traceWhen() chooses the requests to trace.', note: $this->note()),
-            RequestTracesModule::rules() ? Widget::table('rules', 'Trace rules', self::RULE_FIELDS, $this->ruleRows($this->queries->rules()),
-                link: 'request-traces/rules/{id}', actions: [Widget::action('delete', 'Delete', 'request-traces/rules/{id}/delete')], empty: 'No trace rules.') : null,
-            RequestTracesModule::rules() ? Widget::form('new_rule', 'New trace rule', [
-                ['key' => 'pattern', 'label' => 'Pattern', 'type' => 'text', 'placeholder' => '/orders/* or orders.show'],
-                ['key' => 'user_id', 'label' => 'User', 'type' => 'text', 'placeholder' => 'Any user'],
-                ['key' => 'scope', 'label' => 'Scope', 'type' => 'text', 'placeholder' => 'Any scope'],
-                ['key' => 'minutes', 'label' => 'Minutes', 'type' => 'number', 'placeholder' => '60'],
-                ['key' => 'max_traces', 'label' => 'Request traces', 'type' => 'number', 'placeholder' => '50'],
-            ], 'request-traces/rules', 'Add rule', note: self::RULE_NOTE) : null,
+            RequestTracesModule::rules() ? Widget::table('rules', 'Trace rules', [
+                Widget::field('pattern', 'Pattern', 'code'),
+                Widget::field('user_id', 'User'),
+                Widget::field('scope_label', 'Scope'),
+                Widget::field('traces', 'Request traces'),
+                Widget::field('expires_at', 'Expires at', 'datetime'),
+                Widget::field('status', 'Status', 'status', self::RULE_TONES),
+            ], $this->rows(array_map(fn (array $rule) => [...$rule, 'traces' => "{$rule['traces_count']} of {$rule['max_traces']}"], $this->queries->rules())),
+                actions: [
+                    Widget::action('edit', 'Edit', 'request-traces/rules/{id}', self::ruleFields(edit: true)),
+                    Widget::action('delete', 'Delete', 'request-traces/rules/{id}/delete'),
+                ],
+                empty: 'No trace rules.', note: self::RULE_NOTE, toolbar: [Widget::action('new', 'New rule', 'request-traces/rules', self::ruleFields(edit: false))]) : null,
         ])));
     }
 
     /**
-     * @return array<string, mixed>
+     * The fields of a new rule, or of a rule being edited, which start with its values.
+     *
+     * @return list<array{key: string, label: string, type: string, placeholder?: string}>
      */
-    public function showRule(string $id): array
+    protected static function ruleFields(bool $edit): array
     {
-        $this->abortWithoutRules();
-        $rule = ctype_digit($id) ? $this->queries->rule((int) $id) : null;
-
-        abort_if($rule === null, 404);
-
-        return Widget::page("Trace rule {$rule['pattern']}", [
-            Widget::details('rule', 'Trace rule', self::RULE_FIELDS, $this->ruleRows([$rule])[0], [Widget::action('delete', 'Delete', "request-traces/rules/{$id}/delete")], note: self::RULE_NOTE),
-            Widget::form('edit_rule', 'Edit trace rule', [
-                ['key' => 'pattern', 'label' => 'Pattern', 'type' => 'text', 'value' => $rule['pattern']],
-                ['key' => 'user_id', 'label' => 'User', 'type' => 'text', 'placeholder' => 'Any user', 'value' => $rule['user_id']],
-                ['key' => 'scope', 'label' => 'Scope', 'type' => 'text', 'placeholder' => 'Any scope', 'value' => $rule['scope']],
-                ['key' => 'minutes', 'label' => 'Minutes from now', 'type' => 'number', 'placeholder' => 'Keep the expiry', 'value' => null],
-                ['key' => 'max_traces', 'label' => 'Request traces', 'type' => 'number', 'value' => (int) $rule['max_traces']],
-            ], "request-traces/rules/{$id}", 'Save rule', note: 'An empty user or scope matches any. The count of kept request traces stays.'),
-        ]);
-    }
-
-    public const array RULE_FIELDS = [
-        ['key' => 'pattern', 'label' => 'Pattern', 'type' => 'code'],
-        ['key' => 'user_id', 'label' => 'User', 'type' => 'text'],
-        ['key' => 'scope_label', 'label' => 'Scope', 'type' => 'text'],
-        ['key' => 'traces', 'label' => 'Request traces', 'type' => 'text'],
-        ['key' => 'expires_at', 'label' => 'Expires at', 'type' => 'datetime'],
-        ['key' => 'status', 'label' => 'Status', 'type' => 'status', 'tones' => self::RULE_TONES],
-    ];
-
-    /**
-     * @param  list<array<string, mixed>>  $rules
-     * @return list<array<string, mixed>>
-     */
-    protected function ruleRows(array $rules): array
-    {
-        return $this->rows(array_map(fn (array $rule) => [...$rule, 'traces' => "{$rule['traces_count']} of {$rule['max_traces']}"], $rules));
+        return [
+            ['key' => 'pattern', 'label' => 'Pattern', 'type' => 'text', 'placeholder' => '/orders/* or orders.show'],
+            ['key' => 'user_id', 'label' => 'User', 'type' => 'text', 'placeholder' => 'Any user'],
+            ['key' => 'scope', 'label' => 'Scope', 'type' => 'text', 'placeholder' => 'Any scope'],
+            $edit
+                ? ['key' => 'minutes', 'label' => 'Minutes from now', 'type' => 'number', 'placeholder' => 'Keep the expiry']
+                : ['key' => 'minutes', 'label' => 'Minutes', 'type' => 'number', 'placeholder' => '60'],
+            ['key' => 'max_traces', 'label' => 'Request traces', 'type' => 'number', 'placeholder' => '50'],
+        ];
     }
 
     protected function abortWithoutRules(): void

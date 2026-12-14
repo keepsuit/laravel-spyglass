@@ -10,7 +10,9 @@ export const config = {
 export type Tone = 'ok' | 'info' | 'warning' | 'error';
 
 export type Field = { key: string; label: string; type: string; tones?: Record<string, Tone>; sortable?: boolean; width?: number };
-export type Action = { key: string; label: string; url: string };
+export type FormField = { key: string; label: string; type: 'text' | 'number'; placeholder?: string; value?: string | number | null };
+/** With `fields`, a form in a dialog first: they start with their `value`, or the row's value of their key. */
+export type Action = { key: string; label: string; url: string; fields?: FormField[] };
 export type Choice = { value: string; label: string };
 export type Filter = { key: string; label: string; value: string | null; options: Choice[] | null; suggestions?: Choice[] };
 export type Row = Record<string, unknown>;
@@ -41,6 +43,8 @@ export type TableWidget = {
     width?: 'half';
     expand?: Field[];
     note?: string;
+    /** Actions on the table rather than a row. */
+    toolbar?: Action[];
 };
 export type SeriesWidget = {
     type: 'series';
@@ -67,17 +71,6 @@ export type DetailsWidget = {
     /** API path of the Markdown the "Copy prompt" button copies. */
     prompt?: string;
 };
-/** A POST of the filled fields to `url`: an action that takes input. */
-export type FormWidget = {
-    type: 'form';
-    key: string;
-    label: string;
-    fields: { key: string; label: string; type: 'text' | 'number'; placeholder?: string; value?: string | number | null }[];
-    url: string;
-    submit: string;
-    filters: string[];
-    note?: string;
-};
 export type GroupWidget = {
     type: 'group';
     key: string;
@@ -87,7 +80,7 @@ export type GroupWidget = {
     more?: string;
     width?: 'half';
 };
-export type Widget = MetricWidget | TableWidget | SeriesWidget | DetailsWidget | FormWidget | GroupWidget;
+export type Widget = MetricWidget | TableWidget | SeriesWidget | DetailsWidget | GroupWidget;
 export type Page = { title: string; filters: Filter[]; widgets: Widget[] };
 
 /** Labels of the active filters that a widget applying `filters` ignores. */
