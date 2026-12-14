@@ -178,6 +178,28 @@ return [
             ],
         ],
 
+        // Records everything that happens in the HTTP requests chosen by a trace rule of the dashboard or by
+        // `Spyglass::traceWhen()`, query bindings included. Rules are read from the cache: share it between servers.
+        Modules\RequestTraces\RequestTracesModule::class => [
+            'enabled' => env('SPYGLASS_REQUEST_TRACES_ENABLED', false),
+            // Trace rules of the dashboard, read from the cache on every request. Off: only `Spyglass::traceWhen()`
+            // chooses the requests to trace, and a request that it does not choose costs nothing more.
+            'rules' => env('SPYGLASS_REQUEST_TRACE_RULES', true),
+            'retention' => [
+                'traces' => 1,
+            ],
+            // Request traces kept per minute, across processes.
+            'per_minute' => 10,
+            // Trace events kept per request trace: the others are only counted.
+            'max_events' => 500,
+            // Request headers stored as `***`, matched case-insensitively.
+            'mask_headers' => ['authorization', 'cookie', 'set-cookie', 'x-csrf-token', 'x-xsrf-token', 'php-auth-pw'],
+            // Store the request body, at most 16 KB, with the values of `mask_keys` stored as `***` at any depth and
+            // files reduced to their name, type and size. Turning it on is a privacy decision of the application.
+            'capture_body' => false,
+            'mask_keys' => ['password', 'password_confirmation', 'current_password', 'token', 'secret', '_token'],
+        ],
+
         Modules\Health\HealthModule::class => [
             'enabled' => env('SPYGLASS_HEALTH_ENABLED', true),
             // Deployed version (a git tag or commit), hidden when empty. The keepsuit/laravel chart sets APP_VERSION.

@@ -79,7 +79,7 @@ it('publishes the migrations in order, and each one once', function () {
     $published = glob(database_path('migrations/*_create_spyglass_*.php'));
 
     try {
-        expect(array_map(fn (string $file) => substr(basename($file), 18), $published))->toBe(['create_spyglass_tables.php', 'create_spyglass_alerts_table.php']);
+        expect(array_map(fn (string $file) => substr(basename($file), 18), $published))->toBe(['create_spyglass_tables.php', 'create_spyglass_alerts_table.php', 'create_spyglass_trace_rules_table.php']);
     } finally {
         array_map(unlink(...), $published);
     }

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { filterLabel, formatRelative, formatShort, ignoredFilters, type DetailsWidget, type Field, type Filter, type MetricWidget, type SeriesWidget, type TableWidget, type Widget } from './lib';
+import { filterLabel, formatRelative, formatShort, ignoredFilters, type DetailsWidget, type Field, type FormField, type Filter, type MetricWidget, type SeriesWidget, type TableWidget, type Widget } from './lib';
 import { bucketSize, Details, Group, merge, Metrics, NoticeContext, Series, Table, Value, type Notice } from './widgets';
 
 afterEach(cleanup);
@@ -291,6 +291,101 @@ describe('Actions', () => {
         await waitFor(() => expect(notices).toEqual([{ tone: 'error', text: message }]));
         expect(calls).toEqual(['/api/queue/failed-jobs/a%2Fb/retry']);
         expect(screen.queryByText(message)).toBeNull();
+    });
+});
+
+describe('Form actions', () => {
+    // Missing in jsdom.
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+        this.open = true;
+    };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+        this.open = false;
+        this.dispatchEvent(new Event('close'));
+    };
+
+    const fields: FormField[] = [
+        { key: 'pattern', label: 'Pattern', type: 'text', placeholder: '/orders/*' },
+        { key: 'scope', label: 'Scope', type: 'text' },
+        { key: 'minutes', label: 'Minutes', type: 'number' },
+    ];
+    const table: TableWidget = {
+        type: 'table',
+        key: 'rules',
+        label: 'Trace rules',
+        columns: [{ key: 'pattern', label: 'Pattern', type: 'code' }],
+        rows: [{ id: 3, pattern: '/orders', scope: 'acme' }],
+        pagination: null,
+        link: null,
+        actions: [{ key: 'edit', label: 'Edit', url: 'request-traces/rules/{id}', fields }],
+        filters: [],
+        toolbar: [{ key: 'new', label: 'New rule', url: 'request-traces/rules', fields }],
+    };
+
+    function post(status: number, body: object | null) {
+        const calls: [string, Record<string, string>][] = [];
+        globalThis.fetch = (async (url: string, init: RequestInit) => {
+            calls.push([url, Object.fromEntries(init.body as FormData) as Record<string, string>]);
+            return new Response(body && JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+        }) as typeof fetch;
+
+        return calls;
+    }
+
+    function show(notices: Notice[] = []) {
+        wrap(
+            <NoticeContext value={(notice) => notices.push(notice)}>
+                <Table widget={table} ignored={[]} filtered={false} page={null} />
+            </NoticeContext>,
+        );
+    }
+
+    it('opens an empty form from the toolbar, posts its filled fields and closes', async () => {
+        const calls = post(201, { id: 4 });
+        const notices: Notice[] = [];
+        show(notices);
+
+        fireEvent.click(screen.getByRole('button', { name: 'New rule' }));
+        const dialog = screen.getByRole('dialog', { name: 'New rule' });
+        expect((screen.getByLabelText('Pattern') as HTMLInputElement).value).toBe('');
+
+        fireEvent.change(screen.getByLabelText('Pattern'), { target: { value: '/orders/*' } });
+        fireEvent.change(screen.getByLabelText('Minutes'), { target: { value: '30' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(notices).toEqual([{ tone: 'ok', text: 'New rule: done.' }]));
+        expect(calls).toEqual([['/api/request-traces/rules', { pattern: '/orders/*', minutes: '30' }]]);
+        expect(dialog.isConnected).toBe(false);
+    });
+
+    it('opens a row form with the row values', async () => {
+        const calls = post(204, null);
+        show();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+        expect((screen.getByLabelText('Pattern') as HTMLInputElement).value).toBe('/orders');
+        expect((screen.getByLabelText('Scope') as HTMLInputElement).value).toBe('acme');
+        expect((screen.getByLabelText('Minutes') as HTMLInputElement).value).toBe('');
+
+        fireEvent.change(screen.getByLabelText('Scope'), { target: { value: '' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(calls).toEqual([['/api/request-traces/rules/3', { pattern: '/orders' }]]));
+    });
+
+    it('keeps the form open with the error when the server rejects it', async () => {
+        post(422, { errors: { pattern: ['The pattern field is required.'] } });
+        show();
+
+        fireEvent.click(screen.getByRole('button', { name: 'New rule' }));
+        fireEvent.change(screen.getByLabelText('Minutes'), { target: { value: '30' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+        expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'The pattern field is required.');
+        expect((screen.getByLabelText('Minutes') as HTMLInputElement).value).toBe('30');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        expect(screen.queryByRole('dialog')).toBeNull();
     });
 });
 

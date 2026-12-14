@@ -1,11 +1,11 @@
 ---
 name: spyglass
-description: 'Diagnose production problems from Spyglass data: an error or 500 reported in production, failing queue jobs, failing or missed scheduled tasks, warning and error logs, failing outgoing HTTP calls, unhealthy services.'
+description: 'Diagnose production problems from Spyglass data: an error or 500 reported in production, failing queue jobs, failing or missed scheduled tasks, warning and error logs, failing outgoing HTTP calls, unhealthy services, a request traced to see what it did.'
 ---
 
 # Spyglass
 
-Spyglass records the application's exceptions, failed jobs, scheduled task runs, logs, failed outgoing HTTP calls and health checks in production. Its `spyglass:*` Artisan commands read them: run them against production, not the local database.
+Spyglass records the application's exceptions, failed jobs, scheduled task runs, logs, failed outgoing HTTP calls and health checks in production, and on demand request traces: everything that happened in the requests a trace rule chose. Its `spyglass:*` Artisan commands read them: run them against production, not the local database.
 
 ## Running in production
 
@@ -35,6 +35,7 @@ Prefix every command with the production prefix documented in the application's 
 | `spyglass:schedule --failed` / `spyglass:schedule <key>` | Failing tasks (last run failed or interrupted, or a missed task), or one with its last failed run, its exception (trace shown as in `spyglass:exception`) and the end of its output |
 | `spyglass:logs` | Log entries at `--level` (default `warning`) and above |
 | `spyglass:http-calls` / `spyglass:http-calls <id>` | Failed outgoing HTTP calls (`--status`, `--host`), or one with the sources and latest failed calls of its group |
+| `spyglass:request-traces` / `spyglass:request-traces <uuid>` | Request traces (`--scope`), or one with its timeline (queries without bindings, logs, exceptions with their fingerprint, HTTP calls, mails, queued jobs) and the entries recorded during it; the list shows the trace rules too. Traces exist only for the requests a trace rule of the dashboard or `Spyglass::traceWhen()` chose: ask the user to add a rule and reproduce the problem |
 | `spyglass:retry <uuid>` / `spyglass:forget <uuid>` | Write: retries or deletes a failed job and updates the Spyglass list. `queue:retry` / `queue:forget` leave it listed |
 | `spyglass:resolve <fingerprint>` | Write: resolves the exception in every scope; `--reopen` reverses it |
 

@@ -17,6 +17,8 @@ use Keepsuit\Spyglass\Modules\Logs\LogsModule;
 use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
+use Keepsuit\Spyglass\Modules\RequestTraces\RequestTraceQueries;
+use Keepsuit\Spyglass\Modules\RequestTraces\RequestTracesModule;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleModule;
 use Keepsuit\Spyglass\Modules\Schedule\ScheduleQueries;
 use Keepsuit\Spyglass\Spyglass;
@@ -352,6 +354,73 @@ class Reports
             'sources' => $this->sources($queries->sources((string) $call['signature'], self::LISTED)),
             'calls_sampling' => 'at most one a minute per call group, scope and source; source counts are exact',
             'calls' => array_map(HttpCallsModule::reportItem(...), $this->spyglass->withScopeLabels($queries->calls(['signature' => (string) $call['signature']], perPage: $limit)->items())),
+        ];
+    }
+
+    /**
+     * Request traces since `$since`, newest first.
+     *
+     * @return array<string, mixed>
+     */
+    public function requestTraces(CarbonInterface $since, ?string $scope = null, int $limit = self::LIMIT): array
+    {
+        $traces = app(RequestTraceQueries::class)->traces($since, $scope, perPage: $limit);
+
+        return [
+            'since' => $this->datetime($since),
+            'scope' => $scope,
+            'items' => array_map(RequestTracesModule::reportItem(...), $this->spyglass->withScopeLabels(array_map(RequestTraceQueries::row(...), $traces->items()))),
+            'has_more' => $traces->hasMorePages(),
+            ...(RequestTracesModule::rules() ? ['rules' => array_map(fn (array $rule) => [
+                'id' => (int) $rule['id'],
+                'pattern' => $rule['pattern'],
+                'user_id' => $rule['user_id'],
+                'scope' => $rule['scope'],
+                'expires_at' => Text::iso($rule['expires_at']),
+                'traces_count' => (int) $rule['traces_count'],
+                'max_traces' => (int) $rule['max_traces'],
+                'status' => $rule['status'],
+            ], app(RequestTraceQueries::class)->rules())] : []),
+        ];
+    }
+
+    /**
+     * A request trace with its timeline and the entries recorded during it. Without the query bindings, request
+     * headers and body, and mail recipients: they can hold personal data, so they stay on the dashboard.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function requestTrace(string $uuid): ?array
+    {
+        $queries = app(RequestTraceQueries::class);
+        $trace = $queries->trace($uuid);
+
+        if ($trace === null) {
+            return null;
+        }
+
+        $trace = $this->spyglass->withScopeLabels([$trace])[0];
+
+        return [
+            ...RequestTracesModule::reportItem($trace),
+            'route_name' => $trace['route_name'],
+            'context' => $this->decode($trace['context']),
+            'omitted' => 'query bindings, request headers and body, mail recipients: open the trace on the dashboard',
+            'timeline' => array_map(fn (array $event) => array_filter([
+                'at_ms' => $event['at'] ?? null,
+                'type' => $event['type'] ?? null,
+                'text' => $this->text($event['text'] ?? null),
+                'duration_ms' => $event['duration_ms'] ?? null,
+                ...array_intersect_key($event, array_flip(['level', 'status', 'fingerprint', 'connection'])),
+            ], fn ($value) => $value !== null), array_values(array_filter((array) ($trace['timeline'] ?? []), is_array(...)))),
+            'entries' => array_map(fn (object $entry) => [
+                'kind' => $entry->kind,
+                'id' => $entry->kind === 'exception' ? null : (int) $entry->id,
+                'fingerprint' => $entry->kind === 'exception' ? $entry->signature : null,
+                'level' => $entry->level,
+                'message' => $this->text($entry->message),
+                'recorded_at' => $this->datetime($entry->recorded_at),
+            ], $queries->entries($uuid, self::MAX_LIMIT)),
         ];
     }
 

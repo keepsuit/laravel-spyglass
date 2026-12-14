@@ -4,6 +4,20 @@ All notable changes to `laravel-spyglass` will be documented in this file.
 
 ## [Unreleased](https://github.com/keepsuit/laravel-spyglass/compare/v0.4.0...HEAD)
 
+### Upgrade
+
+Publish and run the new migration (`php artisan vendor:publish --tag=spyglass-migrations`, then `php artisan migrate`), which creates `spyglass_trace_rules`. A published config file leaves the new request traces module out: copy its `Modules\RequestTraces\RequestTracesModule` entry from the package config to use it. The module is off by default.
+
+### Added
+
+- **Request traces module.** Off by default. Records everything that happens in the HTTP requests chosen by a trace rule, created, edited and deleted on its page with a pattern on the path, route URI or route name, an optional user and scope, an expiry (1 hour by default) and a maximum of request traces (50 by default), or by the new `Spyglass::traceWhen()` callback. `Spyglass::keepTraceWhen()` keeps only some of them once the response is sent. A request trace holds the request's route, status, duration, user, scope and masked headers (`mask_headers`), the request body only with `capture_body` (16 KB at most, `mask_keys` masked at any depth), and a timeline of queries with their bindings, log messages at every level, exceptions, outgoing HTTP calls, mails and queued jobs. The occurrences, log entries and failed calls recorded during the request take its uuid as source id: the trace lists them, and an occurrence links to its trace. At most 10 request traces a minute and 500 trace events each by default, kept 1 day. Active rules are read from the Spyglass cache store once per request: `rules` set to `false` (`SPYGLASS_REQUEST_TRACE_RULES=false`) leaves only `traceWhen()`, without that read (#28).
+- **Request traces for coding agents.** `spyglass:request-traces` lists the request traces, or shows one with `spyglass:request-traces {uuid}`: its timeline and the entries recorded during it, without the query bindings, request headers and body, and mail recipients. The request traces pages answer `?format=agent` and `agent-markdown`, a request trace has a "Copy prompt" button, the request traces report lists the trace rules, the dashboard registers the `spyglass_request_traces` WebMCP tool and the `spyglass_add_trace_rule`, `spyglass_update_trace_rule` and `spyglass_delete_trace_rule` tools, which ask the user to confirm, and the Boost skill lists the command.
+- `Widget::action()` takes `fields`: the action opens a form in a dialog, then posts the filled fields, which start with their `value` or the row's. `Widget::table()` takes `toolbar` actions, shown by its heading, that act on the table rather than a row.
+
+### Experimental API
+
+`Widget::action()` gains `fields` and `Widget::table()` gains `toolbar`.
+
 ## [v0.4.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.3.0...v0.4.0) - 2026-12-12
 
 ### Upgrade

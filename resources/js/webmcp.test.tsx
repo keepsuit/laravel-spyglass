@@ -42,6 +42,21 @@ describe('WebMCP tools', () => {
         expect(() => mount(Object.keys(moduleTools))).not.toThrow();
     });
 
+    it('reads the request traces, or one of them by uuid', async () => {
+        const registerTool = provide();
+        mount(['request-traces']);
+        const tools = registerTool.mock.calls.map(([tool]) => tool);
+        const [tool] = tools;
+
+        expect(tools.map((tool) => tool.name)).toEqual(['spyglass_request_traces', 'spyglass_add_trace_rule', 'spyglass_update_trace_rule', 'spyglass_delete_trace_rule']);
+        expect(tool.annotations.readOnlyHint).toBe(true);
+
+        const fetch = respond('{"items":[]}');
+        await tool.execute({ scope: 'acme', limit: 5 }, call);
+        await tool.execute({ uuid: 'a/b', scope: 'acme' }, call);
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/request-traces?format=agent&scope=acme&limit=5', '/api/request-traces/a%2Fb?format=agent']);
+    });
+
     it('registers the tools of the mounted modules only, and unregisters them on unmount', async () => {
         const registerTool = provide();
         const { unmount } = mount(['overview', 'queue', 'logs']);
@@ -86,5 +101,35 @@ describe('WebMCP tools', () => {
         expect(await result).toEqual(posts ? { outcome: 'done', message: null } : { done: false, message: 'The user declined.' });
         expect(fetch).toHaveBeenCalledTimes(posts);
         expect(document.querySelector('dialog')).toBeNull();
+    });
+
+    it('posts a trace rule with its values once the user confirms', async () => {
+        const registerTool = provide();
+        const fetch = respond('{"id":3}');
+        mount(['request-traces']);
+        const tool = (name: string) => registerTool.mock.calls.map(([tool]) => tool).find((tool) => tool.name === name)!;
+
+        const added = tool('spyglass_add_trace_rule').execute({ pattern: '/orders/*', scope: 'acme', minutes: 30 }, call);
+        await vi.waitFor(() => expect(document.querySelector('dialog')).not.toBeNull());
+        expect(document.querySelector('dialog')!.textContent).toContain('Trace the requests matching /orders/* of any user in scope acme for 30 minutes, at most 50 request traces?');
+        document.querySelector('dialog')!.close('confirm');
+        expect(await added).toEqual({ id: 3 });
+
+        const updated = tool('spyglass_update_trace_rule').execute({ id: 3, pattern: '/orders/*', user_id: '7' }, call);
+        await vi.waitFor(() => expect(document.querySelector('dialog')).not.toBeNull());
+        expect(document.querySelector('dialog')!.textContent).toContain('Change trace rule 3 to trace the requests matching /orders/* of user 7 in any scope, keeping its expiry and maximum?');
+        document.querySelector('dialog')!.close('confirm');
+        await updated;
+
+        expect(fetch.mock.calls.map(([url, init]) => [url, init?.method, String(init?.body)])).toEqual([
+            ['/api/request-traces/rules', 'POST', 'pattern=%2Forders%2F*&scope=acme&minutes=30'],
+            ['/api/request-traces/rules/3', 'POST', 'pattern=%2Forders%2F*&user_id=7'],
+        ]);
+
+        const deleted = tool('spyglass_delete_trace_rule').execute({ id: '3/../../queue' }, call);
+        await vi.waitFor(() => expect(document.querySelector('dialog')).not.toBeNull());
+        document.querySelector('dialog')!.close('confirm');
+        await deleted;
+        expect(fetch.mock.calls[2][0]).toBe('/api/request-traces/rules/3%2F..%2F..%2Fqueue/delete');
     });
 });
