@@ -265,17 +265,21 @@ class HealthQueries
     protected function run(string $key, Check $check): array
     {
         try {
-            $result = ($check->check)();
-
-            // Such as the `[status, value, message]` array of 0.4, which must not read as healthy.
-            if (! $result instanceof Result) {
-                throw new UnexpectedValueException('A health check must return a '.Result::class.'.');
-            }
+            $result = $this->result(($check->check)());
 
             return $this->check($key, $check->label, $result->status, $result->value, $result->message, $check->unit);
         } catch (Throwable $e) {
             return $this->check($key, $check->label, 'error', message: Text::clip($e::class.': '.SafeMessage::of($e), 1024));
         }
+    }
+
+    /**
+     * A module's closure is checked whatever its declared type: the `[status, value, message]` array of 0.4 must not read
+     * as healthy.
+     */
+    protected function result(mixed $result): Result
+    {
+        return $result instanceof Result ? $result : throw new UnexpectedValueException('A health check must return a '.Result::class.'.');
     }
 
     /**

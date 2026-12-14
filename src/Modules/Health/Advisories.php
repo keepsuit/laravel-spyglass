@@ -146,7 +146,6 @@ class Advisories
     /**
      * Warning with advisories or a refresh older than `STALE_AFTER` days, never error: an advisory must not fail the
      * health endpoint. The value is the number of advisories.
-     *
      */
     public function check(): Result
     {
