@@ -138,6 +138,24 @@ it('filters by connection, since queue names repeat across connections', functio
         ->and(collect(queueQueries()->failedJobs($filters)->items())->pluck('uuid')->all())->toBe(['uuid-1']);
 });
 
+it('matches the queue filter on the queue part of the tag, with the collation the failed jobs filter has', function () {
+    insertQueueAggregates([
+        ['bucket' => '2026-01-01 10:00:00', 'connection' => 'redis', 'queue' => 'high', 'job' => 'A', 'processed' => 1],
+        ['bucket' => '2026-01-01 10:00:00', 'connection' => 'redis', 'queue' => 'emails:high', 'job' => 'A', 'processed' => 2],
+        ['bucket' => '2026-01-01 10:00:00', 'connection' => 'database', 'queue' => 'high', 'job' => 'A', 'processed' => 4],
+    ]);
+    queueIndexFailedJob('uuid-1', ['queue' => 'high']);
+
+    $processed = fn (array $filters) => queueQueries()->totals(now()->parse('2026-01-01 10:00'), now()->parse('2026-01-01 11:00'), [], $filters)->sum('processed');
+    $failed = fn (array $filters) => queueQueries()->failedJobs($filters)->total();
+
+    expect($processed(['queue' => 'high']))->toBe(5)
+        ->and($processed(['queue' => 'emails:high']))->toBe(2)
+        ->and($processed(['connection' => 'redis']))->toBe(3)
+        ->and($processed(['connection' => 'redis', 'queue' => 'high']))->toBe(1)
+        ->and($processed(['queue' => 'HIGH']) > 0)->toBe($failed(['queue' => 'HIGH']) > 0);
+});
+
 it('reads totals unless a scope is given, never adding scoped rows to them', function () {
     queueAggregate('2026-01-01 10:00:00', 'default', 'A', ['processed' => 3]);
     insertQueueAggregates(['bucket' => '2026-01-01 10:00:00', 'connection' => 'database', 'queue' => 'default', 'job' => 'A', 'scope' => 'tenant:acme', 'processed' => 2]);

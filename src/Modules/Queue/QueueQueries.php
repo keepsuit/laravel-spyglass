@@ -247,7 +247,7 @@ class QueueQueries
     }
 
     /**
-     * The connection and queue of a `connection:queue` tag. Connection names have no `:`, queue names can.
+     * The connection and queue of a `connection:queue` tag, split at the first `:` as Laravel splits `connection:queue`.
      *
      * @return array{connection: string, queue: string}
      */
@@ -443,6 +443,8 @@ class QueueQueries
      */
     protected function aggregates(CarbonInterface $from, CarbonInterface $to, array $groups, array $filters): Builder
     {
+        [$connection, $queue] = [$filters['connection'] ?? null, $filters['queue'] ?? null];
+
         return $this->spyglass->connection()->table(Buckets::TABLE)
             ->select($groups)
             // A column per counter, as the dashboard reads them.
@@ -457,23 +459,24 @@ class QueueQueries
             // Unfiltered reads take the total rows: summing scoped rows too would count jobs twice.
             ->where('scope', $filters['scope'] ?? '')
             ->when(isset($filters['job']), fn (Builder $query) => $query->where('subject', $filters['job'] ?? null))
-            ->when(isset($filters['connection']) || isset($filters['queue']), fn (Builder $query) => $query->whereIn('tag', $this->tags($from, $filters)))
+            ->when($connection !== null && $queue !== null, fn (Builder $query) => $query->where('tag', "{$connection}:{$queue}"))
+            ->when(($connection === null) !== ($queue === null), fn (Builder $query) => $query->whereRaw($this->tagPart($connection !== null).' = ?', [$connection ?? $queue]))
             ->when($groups !== [], fn (Builder $query) => $query->groupBy($groups));
     }
 
     /**
-     * The tags of the queues seen since `$from` that match the connection and queue filters: matched whole, as a
-     * pattern on the tag would also match a queue whose name ends with `:{queue}`.
+     * The connection (before the first `:` of the tag) or the queue (after it), in SQL: the column's collation decides
+     * case, as for the failed jobs filter.
      *
-     * @param  array{connection?: string, queue?: string}  $filters
-     * @return list<string>
+     * @return literal-string
      */
-    protected function tags(CarbonInterface $from, array $filters): array
+    protected function tagPart(bool $connection): string
     {
-        return array_values($this->queues($from, null)
-            ->filter(fn (array $queue) => ($filters['connection'] ?? $queue['connection']) === $queue['connection'] && ($filters['queue'] ?? $queue['queue']) === $queue['queue'])
-            ->map(fn (array $queue) => "{$queue['connection']}:{$queue['queue']}")
-            ->all());
+        return match ($this->spyglass->connection()->getDriverName()) {
+            'mysql', 'mariadb' => $connection ? "substring_index(tag, ':', 1)" : "substr(tag, locate(':', tag) + 1)",
+            'pgsql' => $connection ? "split_part(tag, ':', 1)" : "substr(tag, strpos(tag, ':') + 1)",
+            default => $connection ? "substr(tag, 1, instr(tag, ':') - 1)" : "substr(tag, instr(tag, ':') + 1)",
+        };
     }
 
     /**

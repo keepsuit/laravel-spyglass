@@ -1,14 +1,18 @@
 <?php
 
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
+use Keepsuit\Spyglass\Support\Text;
 use Keepsuit\Spyglass\Tests\Fixtures\WithQueueModule;
 
 uses(WithQueueModule::class);
+
+const SPYGLASS_SHARED_TABLES = ['spyglass_entries', 'spyglass_groups', 'spyglass_queue_failed_jobs'];
 
 function spyglassMigration(string $name): Migration
 {
@@ -37,6 +41,43 @@ function rowsOf(string $table, array $columns): array
     return DB::table($table)->orderBy('id')->get($columns)->map(fn (object $row) => (array) $row)->all();
 }
 
+/**
+ * Bucket rows without their id, which a copy run again renumbers.
+ *
+ * @return list<array<string, mixed>>
+ */
+function bucketsOf(): array
+{
+    return DB::table('spyglass_buckets')->orderBy('kind')->orderBy('tag')->orderBy('scope')->orderBy('subject')->get(['kind', 'bucket', 'scope', 'tag', 'subject', 'count', 'sum', 'max'])
+        ->map(fn (object $row) => [...(array) $row, 'bucket' => substr($row->bucket, 0, 19), 'count' => (int) $row->count, 'sum' => (int) $row->sum, 'max' => (int) $row->max])->all();
+}
+
+/**
+ * The schema and every row of the tables the migration changes.
+ *
+ * @return array<string, mixed>
+ */
+function spyglassState(): array
+{
+    $tables = [...SPYGLASS_SHARED_TABLES, Schema::hasTable('spyglass_buckets') ? 'spyglass_buckets' : 'spyglass_queue_aggregates'];
+
+    return [
+        'schema' => schemaOf($tables),
+        ...array_combine(SPYGLASS_SHARED_TABLES, array_map(fn (string $table) => DB::table($table)->orderBy('id')->get()->map(fn (object $row) => (array) $row)->all(), SPYGLASS_SHARED_TABLES)),
+        'counters' => Schema::hasTable('spyglass_buckets') ? bucketsOf() : DB::table('spyglass_queue_aggregates')->orderBy('bucket')->orderBy('connection')->orderBy('queue')->orderBy('job')->orderBy('scope')
+            ->get()->map(fn (object $row) => Arr::except((array) $row, 'id'))->all(),
+    ];
+}
+
+function installSpyglassV04(): void
+{
+    foreach (['spyglass_entries', 'spyglass_groups', 'spyglass_buckets', 'spyglass_queue_aggregates', 'spyglass_queue_failed_jobs', 'spyglass_schedule_tasks', 'spyglass_schedule_runs'] as $table) {
+        Schema::dropIfExists($table);
+    }
+
+    spyglassMigration('create_spyglass_tables')->up();
+}
+
 function seedSpyglassV04(): void
 {
     DB::table('spyglass_entries')->insert([
@@ -57,6 +98,8 @@ function seedSpyglassV04(): void
             'message' => null, 'file' => null, 'line' => null, 'count' => 3, 'last_seen_at' => '2026-01-01 10:02:00.000'],
         ['kind' => 'health', 'signature' => str_repeat('c', 40), 'source_type' => '', 'source_hash' => '', 'source' => '{"advisory_id":"PKSA-1"}', 'class' => 'acme/cms',
             'message' => 'XSS', 'file' => null, 'line' => null, 'count' => 0, 'last_seen_at' => '2026-01-01 10:00:00.000'],
+        ['kind' => 'health', 'signature' => str_repeat('d', 40), 'source_type' => '', 'source_hash' => '', 'source' => 'not json', 'class' => 'acme/blog',
+            'message' => 'SQLi', 'file' => null, 'line' => null, 'count' => 0, 'last_seen_at' => '2026-01-01 10:00:00.000'],
         ['kind' => 'heartbeat', 'signature' => sha1('scheduler'), 'source_type' => '', 'source_hash' => '', 'source' => null, 'class' => null,
             'message' => null, 'file' => null, 'line' => null, 'count' => 0, 'last_seen_at' => '2026-01-01 10:00:00.000'],
     ]);
@@ -77,48 +120,67 @@ function seedSpyglassV04(): void
     ]);
 }
 
+/**
+ * Throws after the `$failAt`-th statement that writes, as a migration failing there would.
+ *
+ * @return object{writes: int, failAt: ?int}
+ */
+function injectMigrationFailure(): object
+{
+    $state = (object) ['writes' => 0, 'failAt' => null];
+
+    DB::listen(function (QueryExecuted $query) use ($state) {
+        if (preg_match('/\A\s*(select|pragma)\b/i', $query->sql) !== 1 && ++$state->writes === $state->failAt) {
+            throw new RuntimeException('Injected failure');
+        }
+    });
+
+    return $state;
+}
+
 afterEach(function () {
     RefreshDatabaseState::$migrated = false;
 });
 
-it('upgrades the 0.4 tables and their rows to the schema of a fresh install, and back', function () {
-    $shared = ['spyglass_entries', 'spyglass_groups', 'spyglass_queue_failed_jobs'];
-    $fresh = schemaOf([...$shared, 'spyglass_buckets']);
+it('upgrades the 0.4 tables and their rows, and back', function () {
+    // Migrated by the Migrator, as a fresh install is.
+    $fresh = schemaOf([...SPYGLASS_SHARED_TABLES, 'spyglass_buckets']);
 
-    foreach (['spyglass_entries', 'spyglass_groups', 'spyglass_buckets', 'spyglass_queue_failed_jobs', 'spyglass_schedule_tasks', 'spyglass_schedule_runs'] as $table) {
-        Schema::drop($table);
-    }
-
-    spyglassMigration('create_spyglass_tables')->up();
-    $old = schemaOf([...$shared, 'spyglass_queue_aggregates']);
+    installSpyglassV04();
+    $old = schemaOf([...SPYGLASS_SHARED_TABLES, 'spyglass_queue_aggregates']);
     seedSpyglassV04();
+    // More than one chunk of the rewrite.
+    DB::table('spyglass_entries')->insert(array_map(fn (int $i) => ['kind' => 'exception', 'signature' => str_repeat('e', 40), 'level' => null,
+        'recorded_at' => '2026-01-02 10:00:00.000', 'message' => "Bulk {$i}", 'body' => '[]', 'cause_class' => LogicException::class, 'cause_message' => "Bulk {$i}"], range(1, 600)));
     $aggregates = rowsOf('spyglass_queue_aggregates', ['bucket', 'connection', 'queue', 'job', 'scope', 'queued', 'processed', 'failed', 'released', 'timed_out', 'duration_sum', 'duration_max']);
     $update = spyglassMigration('update_spyglass_tables_for_0_5');
 
     $update->up();
 
-    expect(schemaOf([...$shared, 'spyglass_buckets']))->toBe($fresh)
-        ->and(Schema::hasTable('spyglass_queue_aggregates'))->toBeFalse()
-        ->and(array_map(fn (array $row) => [$row['tag'], json_decode($row['body'], true) ?? $row['body']], rowsOf('spyglass_entries', ['tag', 'body'])))->toBe([
+    expect(Schema::hasTable('spyglass_queue_aggregates'))->toBeFalse()
+        ->and(array_map(fn (array $row) => [$row['tag'], json_decode($row['body'], true) ?? $row['body']], array_slice(rowsOf('spyglass_entries', ['tag', 'body']), 0, 4)))->toBe([
             [null, ['trace' => [['file' => 'app/Foo.php', 'line' => 12, 'function' => 'handle']], 'cause' => ['class' => PDOException::class, 'message' => 'Gone away']]],
             [null, ['trace' => [], 'cause' => null]],
             [null, 'not json'],
             ['error', ['disk' => 'local']],
         ])
-        ->and(array_map(fn (array $row) => [$row['kind'], $row['tag'], json_decode((string) $row['data'], true)], rowsOf('spyglass_groups', ['kind', 'tag', 'data'])))->toBe([
-            ['exception', RuntimeException::class, ['file' => 'app/Foo.php', 'line' => 12]],
-            ['exception', null, null],
-            ['heartbeat', null, null],
+        ->and(DB::table('spyglass_entries')->where('message', 'like', 'Bulk %')->orderBy('id')->pluck('body')->map(fn (string $body) => json_decode($body, true)['cause']['message'] ?? null)->all())
+        ->toBe(array_map(fn (int $i) => "Bulk {$i}", range(1, 600)))
+        ->and(array_map(fn (array $row) => [$row['kind'], $row['tag'], $row['source'], json_decode((string) $row['data'], true)], rowsOf('spyglass_groups', ['kind', 'tag', 'source', 'data'])))->toBe([
+            ['exception', RuntimeException::class, null, ['file' => 'app/Foo.php', 'line' => 12]],
+            ['exception', null, 'A', null],
+            ['health', 'acme/cms', null, ['advisory_id' => 'PKSA-1']],
+            ['health', 'acme/blog', null, null],
+            ['heartbeat', null, null, null],
         ])
-        ->and(DB::table('spyglass_buckets')->orderBy('kind')->orderBy('tag')->orderBy('scope')->get(['kind', 'bucket', 'scope', 'tag', 'subject', 'count', 'sum', 'max'])
-            ->map(fn (object $row) => [...(array) $row, 'bucket' => substr($row->bucket, 0, 19), 'count' => (int) $row->count, 'sum' => (int) $row->sum, 'max' => (int) $row->max])->all())->toBe([
-                ['kind' => 'queue:failed', 'bucket' => '2026-01-01 10:00:00', 'scope' => '', 'tag' => 'database:default', 'subject' => 'A', 'count' => 1, 'sum' => 0, 'max' => 0],
-                ['kind' => 'queue:failed', 'bucket' => '2026-01-01 10:00:00', 'scope' => 'tenant:acme', 'tag' => 'database:default', 'subject' => 'A', 'count' => 1, 'sum' => 7, 'max' => 4],
-                ['kind' => 'queue:processed', 'bucket' => '2026-01-01 10:00:00', 'scope' => '', 'tag' => 'database:default', 'subject' => 'A', 'count' => 2, 'sum' => 30, 'max' => 20],
-                ['kind' => 'queue:queued', 'bucket' => '2026-01-01 10:00:00', 'scope' => '', 'tag' => 'database:default', 'subject' => 'A', 'count' => 3, 'sum' => 0, 'max' => 0],
-                ['kind' => 'queue:queued', 'bucket' => '2026-01-01 10:05:00', 'scope' => '', 'tag' => 'redis:emails:high', 'subject' => 'B', 'count' => 1, 'sum' => 0, 'max' => 0],
-                ['kind' => 'queue:released', 'bucket' => '2026-01-01 10:00:00', 'scope' => 'tenant:acme', 'tag' => 'database:default', 'subject' => 'A', 'count' => 2, 'sum' => 0, 'max' => 0],
-            ])
+        ->and(bucketsOf())->toBe([
+            ['kind' => 'queue:failed', 'bucket' => '2026-01-01 10:00:00', 'scope' => '', 'tag' => 'database:default', 'subject' => 'A', 'count' => 1, 'sum' => 0, 'max' => 0],
+            ['kind' => 'queue:failed', 'bucket' => '2026-01-01 10:00:00', 'scope' => 'tenant:acme', 'tag' => 'database:default', 'subject' => 'A', 'count' => 1, 'sum' => 7, 'max' => 4],
+            ['kind' => 'queue:processed', 'bucket' => '2026-01-01 10:00:00', 'scope' => '', 'tag' => 'database:default', 'subject' => 'A', 'count' => 2, 'sum' => 30, 'max' => 20],
+            ['kind' => 'queue:queued', 'bucket' => '2026-01-01 10:00:00', 'scope' => '', 'tag' => 'database:default', 'subject' => 'A', 'count' => 3, 'sum' => 0, 'max' => 0],
+            ['kind' => 'queue:queued', 'bucket' => '2026-01-01 10:05:00', 'scope' => '', 'tag' => 'redis:emails:high', 'subject' => 'B', 'count' => 1, 'sum' => 0, 'max' => 0],
+            ['kind' => 'queue:released', 'bucket' => '2026-01-01 10:00:00', 'scope' => 'tenant:acme', 'tag' => 'database:default', 'subject' => 'A', 'count' => 2, 'sum' => 0, 'max' => 0],
+        ])
         ->and(app(QueueQueries::class)->totals(now()->parse('2026-01-01 00:00'), now()->parse('2026-01-02 00:00'), ['queue', 'job'])->all())->toBe([
             ['connection' => 'database', 'queue' => 'default', 'job' => 'A', 'queued' => 3, 'processed' => 2, 'failed' => 1, 'released' => 0, 'timed_out' => 0, 'duration_sum' => 30, 'duration_max' => 20],
             ['connection' => 'redis', 'queue' => 'emails:high', 'job' => 'B', 'queued' => 1, 'processed' => 0, 'failed' => 0, 'released' => 0, 'timed_out' => 0, 'duration_sum' => 0, 'duration_max' => 0],
@@ -128,19 +190,26 @@ it('upgrades the 0.4 tables and their rows to the schema of a fresh install, and
             ['exception_class' => RuntimeException::class, 'fingerprint' => str_repeat('a', 40)],
         ]);
 
+    // Valid in 0.5, longer than `level` allows.
+    DB::table('spyglass_entries')->where('kind', 'log')->update(['tag' => str_repeat('t', 40)]);
+    DB::table('spyglass_buckets')->insert(['kind' => 'custom', 'bucket' => '2026-01-01 10:00:00', 'tag' => 'x', 'count' => 1]);
+
     $update->down();
 
-    expect(schemaOf([...$shared, 'spyglass_queue_aggregates']))->toBe($old)
-        ->and(array_map(fn (array $row) => [$row['level'], json_decode($row['body'], true) ?? $row['body'], $row['cause_class'], $row['cause_message']], rowsOf('spyglass_entries', ['level', 'body', 'cause_class', 'cause_message'])))->toBe([
+    expect(schemaOf([...SPYGLASS_SHARED_TABLES, 'spyglass_queue_aggregates']))->toBe($old)
+        ->and(array_map(fn (array $row) => [$row['level'], json_decode($row['body'], true) ?? $row['body'], $row['cause_class'], $row['cause_message']], array_slice(rowsOf('spyglass_entries', ['level', 'body', 'cause_class', 'cause_message']), 0, 4)))->toBe([
             [null, [['file' => 'app/Foo.php', 'line' => 12, 'function' => 'handle']], PDOException::class, 'Gone away'],
             [null, [], null, null],
             [null, 'not json', null, null],
-            ['error', ['disk' => 'local'], null, null],
+            [str_repeat('t', 16), ['disk' => 'local'], null, null],
         ])
-        ->and(rowsOf('spyglass_groups', ['class', 'file', 'line']))->toEqual([
-            ['class' => RuntimeException::class, 'file' => 'app/Foo.php', 'line' => 12],
-            ['class' => null, 'file' => null, 'line' => null],
-            ['class' => null, 'file' => null, 'line' => null],
+        ->and(array_map(fn (array $row) => [...$row, 'source' => json_decode((string) $row['source'], true) ?? $row['source']], rowsOf('spyglass_groups', ['class', 'source', 'file', 'line'])))->toEqual([
+            ['class' => RuntimeException::class, 'source' => null, 'file' => 'app/Foo.php', 'line' => 12],
+            ['class' => null, 'source' => 'A', 'file' => null, 'line' => null],
+            ['class' => 'acme/cms', 'source' => ['advisory_id' => 'PKSA-1'], 'file' => null, 'line' => null],
+            // Not valid JSON: no `data` could hold it.
+            ['class' => 'acme/blog', 'source' => null, 'file' => null, 'line' => null],
+            ['class' => null, 'source' => null, 'file' => null, 'line' => null],
         ])
         ->and(collect(rowsOf('spyglass_queue_aggregates', array_keys($aggregates[0])))->sortBy(['bucket', 'connection', 'scope'])->values()->all())->toEqual($aggregates)
         // PostgreSQL pads `char` columns.
@@ -151,5 +220,61 @@ it('upgrades the 0.4 tables and their rows to the schema of a fresh install, and
 
     $update->up();
 
-    expect(schemaOf([...$shared, 'spyglass_buckets']))->toBe($fresh);
+    expect(schemaOf([...SPYGLASS_SHARED_TABLES, 'spyglass_buckets']))->toBe($fresh);
 });
+
+it('sums the aggregates whose queues share a bucket key once clipped or joined', function () {
+    installSpyglassV04();
+    $counters = ['scope' => '', 'queued' => 0, 'processed' => 0, 'failed' => 0, 'released' => 0, 'timed_out' => 0, 'duration_sum' => 0, 'duration_max' => 0];
+    $long = str_repeat('q', 185);
+
+    DB::table('spyglass_queue_aggregates')->insert([
+        ['bucket' => '2026-01-01 10:00:00', 'connection' => 'database', 'queue' => "{$long}a", 'job' => 'A', ...$counters, 'processed' => 1, 'duration_sum' => 10, 'duration_max' => 10],
+        ['bucket' => '2026-01-01 10:00:00', 'connection' => 'database', 'queue' => "{$long}b", 'job' => 'A', ...$counters, 'processed' => 2, 'failed' => 1, 'duration_sum' => 5, 'duration_max' => 4],
+        ['bucket' => '2026-01-01 10:00:00', 'connection' => 'a', 'queue' => 'b:c', 'job' => 'J', ...$counters, 'queued' => 1],
+        ['bucket' => '2026-01-01 10:00:00', 'connection' => 'a:b', 'queue' => 'c', 'job' => 'J', ...$counters, 'queued' => 2, 'processed' => 1, 'duration_sum' => 3, 'duration_max' => 3],
+    ]);
+
+    spyglassMigration('update_spyglass_tables_for_0_5')->up();
+
+    // The tag the 0.5 writer stores for either queue.
+    $clipped = Text::clip("database:{$long}a", 191);
+
+    expect(bucketsOf())->toBe([
+        ['kind' => 'queue:failed', 'bucket' => '2026-01-01 10:00:00', 'scope' => '', 'tag' => $clipped, 'subject' => 'A', 'count' => 1, 'sum' => 0, 'max' => 0],
+        ['kind' => 'queue:processed', 'bucket' => '2026-01-01 10:00:00', 'scope' => '', 'tag' => 'a:b:c', 'subject' => 'J', 'count' => 1, 'sum' => 3, 'max' => 3],
+        ['kind' => 'queue:processed', 'bucket' => '2026-01-01 10:00:00', 'scope' => '', 'tag' => $clipped, 'subject' => 'A', 'count' => 3, 'sum' => 15, 'max' => 10],
+        ['kind' => 'queue:queued', 'bucket' => '2026-01-01 10:00:00', 'scope' => '', 'tag' => 'a:b:c', 'subject' => 'J', 'count' => 3, 'sum' => 0, 'max' => 0],
+    ]);
+});
+
+it('runs again after failing at any statement', function (string $direction) {
+    $failure = injectMigrationFailure();
+    $update = spyglassMigration('update_spyglass_tables_for_0_5');
+    $prepare = function () use ($update, $direction) {
+        installSpyglassV04();
+        seedSpyglassV04();
+
+        if ($direction === 'down') {
+            $update->up();
+        }
+    };
+
+    $prepare();
+    $failure->writes = 0;
+    $update->{$direction}();
+    $expected = spyglassState();
+    $statements = $failure->writes;
+
+    for ($failAt = 1; $failAt <= $statements; $failAt++) {
+        $prepare();
+        [$failure->writes, $failure->failAt] = [0, $failAt];
+
+        expect(fn () => $update->{$direction}())->toThrow(RuntimeException::class, 'Injected failure');
+
+        $failure->failAt = null;
+        $update->{$direction}();
+
+        expect(spyglassState())->toEqual($expected, "Failed after statement {$failAt}");
+    }
+})->with(['up', 'down']);
