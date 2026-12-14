@@ -289,6 +289,30 @@ const ruleNote = 'Only while trace rules are on: the request traces report then 
 type RuleInput = { pattern: string; user_id?: string; scope?: string; minutes?: number; max_traces?: number };
 
 /** A rule in words, for the user to confirm: an update keeps the expiry and maximum it leaves out. */
+function NotificationTools() {
+    useRead({
+        name: 'spyglass_notifications',
+        title: 'Mail and notification sends',
+        description:
+            'Mail and notification sends recorded since `since`, newest first, each with its outcome (sent, failed or skipped), class, channel and subject, or one send when `id` is given. Never the recipients or the notifiable.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                id: { type: 'integer', minimum: 1, description: 'Id of the send.' },
+                outcome: { type: 'string', enum: ['sent', 'failed', 'skipped'], description: 'Only sends with this outcome.' },
+                class: text('Only sends of this Mailable or Notification class.'),
+                channel: text('Only sends on this channel, such as mail or database.'),
+                since,
+                scope,
+                limit,
+            },
+        },
+        path: ({ id, ...input }) => (id ? [`notifications/${segment(String(id))}`, {}] : ['notifications', input]),
+    });
+
+    return null;
+}
+
 function describe({ pattern, user_id, scope, minutes, max_traces }: RuleInput, update = false): string {
     const who = `${pattern} of ${user_id ? `user ${user_id}` : 'any user'} in ${scope ? `scope ${scope}` : 'any scope'}`;
 
@@ -313,6 +337,7 @@ export const moduleTools: Record<string, ComponentType> = {
     'http-calls': HttpCallTools,
     'request-traces': RequestTraceTools,
     health: HealthTools,
+    notifications: NotificationTools,
 };
 
 let dialogs = 0;
