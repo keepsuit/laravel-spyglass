@@ -60,10 +60,7 @@ final class EntryCap
      */
     public function admit(string $prefix, string $key): ?bool
     {
-        if (($minute = intdiv(Date::now()->getTimestamp(), 60)) !== $this->minute) {
-            $this->minute = $minute;
-            $this->restart();
-        }
+        $this->tick();
 
         if ($this->stored >= self::MAX_ENTRIES) {
             return isset($this->seen[$key]) ? false : null;
@@ -78,5 +75,29 @@ final class EntryCap
         $this->stored++;
 
         return true;
+    }
+
+    /**
+     * True to store an entry, without the per-key throttle: only the cap per lifecycle or minute applies.
+     */
+    public function take(): bool
+    {
+        $this->tick();
+
+        if ($this->stored >= self::MAX_ENTRIES) {
+            return false;
+        }
+
+        $this->stored++;
+
+        return true;
+    }
+
+    private function tick(): void
+    {
+        if (($minute = intdiv(Date::now()->getTimestamp(), 60)) !== $this->minute) {
+            $this->minute = $minute;
+            $this->restart();
+        }
     }
 }
