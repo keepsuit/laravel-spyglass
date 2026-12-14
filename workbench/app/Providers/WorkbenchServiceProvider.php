@@ -7,18 +7,26 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Modules\Notifications\NotificationsModule;
 use Keepsuit\Spyglass\Modules\RequestTraces\RequestTracesModule;
 use RuntimeException;
+use Workbench\App\Mail\OrderShipped;
+use Workbench\App\Models\Customer;
+use Workbench\App\Notifications\InvoicePaid;
 
 class WorkbenchServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
         // Before Spyglass boots its modules.
-        config(['spyglass.modules.'.RequestTracesModule::class.'.enabled' => true]);
+        config([
+            'spyglass.modules.'.RequestTracesModule::class.'.enabled' => true,
+            'spyglass.modules.'.NotificationsModule::class.'.enabled' => true,
+        ]);
     }
 
     public function boot(): void
@@ -50,5 +58,20 @@ class WorkbenchServiceProvider extends ServiceProvider
 
             return "Order {$order}";
         })->name('demo.orders.show');
+
+        // Sends a mailable and a notification on `mail` and a chat channel: `?fail=1` fails the chat channel,
+        // `?skip=1` skips the notification, `?tenant=` sets the scope, `?trace=1` traces the request.
+        Route::middleware('web')->get('/demo/orders/{order}/notify', function (Request $request, string $order) {
+            if ($request->filled('tenant')) {
+                Context::add('tenant_id', $request->query('tenant'));
+            }
+
+            $customer = (new Customer)->forceFill(['id' => 42, 'email' => 'Mario.Rossi@example.com']);
+
+            Mail::to($customer->email)->send(new OrderShipped($order));
+            $customer->notify(new InvoicePaid($order, send: ! $request->boolean('skip')));
+
+            return "Order {$order}: notified";
+        })->name('demo.orders.notify');
     }
 }

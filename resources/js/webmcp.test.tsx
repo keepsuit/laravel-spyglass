@@ -76,6 +76,20 @@ describe('WebMCP tools', () => {
         ]);
     });
 
+    it('reads the sends, or one of them by id', async () => {
+        const registerTool = provide();
+        mount(['notifications']);
+        const [tool, ...others] = registerTool.mock.calls.map(([tool]) => tool);
+
+        expect([tool.name, others]).toEqual(['spyglass_notifications', []]);
+        expect(tool.annotations.readOnlyHint).toBe(true);
+
+        const fetch = respond('{"items":[]}');
+        await tool.execute({ outcome: 'failed', channel: 'mail', limit: 5 }, call);
+        await tool.execute({ id: 7, outcome: 'failed' }, call);
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/notifications?format=agent&outcome=failed&channel=mail&limit=5', '/api/notifications/7?format=agent']);
+    });
+
     it('registers the tools of the mounted modules only, and unregisters them on unmount', async () => {
         const registerTool = provide();
         const { unmount } = mount(['overview', 'queue', 'logs']);

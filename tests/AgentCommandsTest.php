@@ -477,6 +477,7 @@ it('exits with a clear message for a disabled module', function (string $command
     ['spyglass:logs', 'logs', []],
     ['spyglass:http-calls', 'http-calls', []],
     ['spyglass:http-calls', 'http-calls', ['id' => '1']],
+    ['spyglass:notifications', 'notifications', []],
     ['spyglass:health', 'health', []],
 ]);
 

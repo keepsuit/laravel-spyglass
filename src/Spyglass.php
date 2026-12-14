@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Modules\Modules;
+use Keepsuit\Spyglass\Modules\Notifications\Send;
 use Keepsuit\Spyglass\Storage\Buffer;
 use Keepsuit\Spyglass\Support\Text;
 use Symfony\Component\HttpFoundation\Response;
@@ -44,6 +45,9 @@ class Spyglass
 
     /** @var (Closure(list<string>): array<string, string>)|null */
     protected ?Closure $resolveScopeLabelsUsing = null;
+
+    /** @var (Closure(Send): bool)|null */
+    protected ?Closure $recordSendWhen = null;
 
     public function __construct(
         protected string $connection,
@@ -191,6 +195,27 @@ class Spyglass
     public function shouldKeepTrace(Request $request, Response $response): bool
     {
         return $this->keepTraceWhen === null || (bool) ($this->keepTraceWhen)($request, $response);
+    }
+
+    /**
+     * Record only the mail and notification sends the callback accepts; the others are neither stored nor counted.
+     * Needs the notifications module.
+     *
+     * @param  (Closure(Send): bool)|null  $callback
+     */
+    public function recordSendWhen(?Closure $callback): static
+    {
+        $this->recordSendWhen = $callback;
+
+        return $this;
+    }
+
+    /**
+     * @internal
+     */
+    public function shouldRecordSend(Send $send): bool
+    {
+        return $this->recordSendWhen === null || (bool) ($this->recordSendWhen)($send);
     }
 
     /**

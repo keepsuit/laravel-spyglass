@@ -15,6 +15,8 @@ use Keepsuit\Spyglass\Modules\HttpCalls\HttpCallsModule;
 use Keepsuit\Spyglass\Modules\Logs\LogQueries;
 use Keepsuit\Spyglass\Modules\Logs\LogsModule;
 use Keepsuit\Spyglass\Modules\Modules;
+use Keepsuit\Spyglass\Modules\Notifications\NotificationQueries;
+use Keepsuit\Spyglass\Modules\Notifications\NotificationsModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Modules\RequestTraces\RequestTraceQueries;
@@ -354,6 +356,50 @@ class Reports
             'sources' => $this->sources($queries->sources((string) $call['signature'], self::LISTED)),
             'calls_sampling' => 'at most one a minute per call group, scope and source; source counts are exact',
             'calls' => array_map(HttpCallsModule::reportItem(...), $this->spyglass->withScopeLabels($queries->calls(['signature' => (string) $call['signature']], perPage: $limit)->items())),
+        ];
+    }
+
+    /**
+     * Mail and notification sends since `$since`, newest first, without their recipients.
+     *
+     * @return array<string, mixed>
+     */
+    public function notifications(CarbonInterface $since, ?string $outcome = null, ?string $class = null, ?string $channel = null, ?string $scope = null, int $limit = self::LIMIT): array
+    {
+        $sends = app(NotificationQueries::class)->sends(array_filter(['from' => $since, 'outcome' => $outcome, 'class' => $class, 'channel' => $channel, 'scope' => $scope], fn ($value) => $value !== null), perPage: $limit);
+
+        return [
+            'since' => $this->datetime($since),
+            'outcome' => $outcome,
+            'class' => $class,
+            'channel' => $channel,
+            'scope' => $scope,
+            'items' => array_map(NotificationsModule::reportItem(...), $this->spyglass->withScopeLabels($sends->items())),
+            'has_more' => $sends->hasMorePages(),
+            'sampling' => 'at most 100 sends stored per request, job, scheduled task or minute',
+        ];
+    }
+
+    /**
+     * A mail or notification send with its context, without its recipients.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function notification(int $id): ?array
+    {
+        $send = app(NotificationQueries::class)->send($id);
+
+        if ($send === null) {
+            return null;
+        }
+
+        $send = NotificationsModule::row($this->spyglass->withScopeLabels([$send])[0]);
+
+        return [
+            ...NotificationsModule::reportItem($send),
+            'source_id' => $send['source_id'],
+            'context' => $this->decode($send['context']),
+            'omitted' => 'mail addresses: open the send on the dashboard',
         ];
     }
 

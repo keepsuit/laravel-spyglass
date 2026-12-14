@@ -202,6 +202,18 @@ return [
             'mask_keys' => ['password', 'password_confirmation', 'current_password', 'token', 'secret', '_token'],
         ],
 
+        // Records every mail and notification sent, failed or skipped, to debug sending: never a body or a
+        // header. `Spyglass::recordSendWhen()` chooses the sends recorded.
+        Modules\Notifications\NotificationsModule::class => [
+            'enabled' => env('SPYGLASS_NOTIFICATIONS_ENABLED', false),
+            'retention' => [
+                'sends' => 7,
+            ],
+            // Mail addresses: `masked` (m***@example.com) or `full`, which allows searching a recipient. Storing them
+            // in full is a privacy decision of the application.
+            'recipients' => env('SPYGLASS_NOTIFICATIONS_RECIPIENTS', 'masked'),
+        ],
+
         Modules\Health\HealthModule::class => [
             'enabled' => env('SPYGLASS_HEALTH_ENABLED', true),
             // Deployed version (a git tag or commit), hidden when empty. The keepsuit/laravel chart sets APP_VERSION.

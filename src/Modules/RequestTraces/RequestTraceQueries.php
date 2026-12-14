@@ -63,7 +63,7 @@ class RequestTraceQueries
     }
 
     /**
-     * The other entries recorded during the traced request: occurrences, log entries, failed calls.
+     * The other entries recorded during the traced request: occurrences, log entries, failed calls, sends.
      *
      * @return list<stdClass>
      */

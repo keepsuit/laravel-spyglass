@@ -35,6 +35,7 @@ class RequestTracesController extends Controller
         'exception' => ['exceptions', 'Occurrence'],
         'log' => ['logs', 'Log entry'],
         'http-calls' => ['http-calls', 'Failed call'],
+        'notifications' => ['notifications', 'Send'],
     ];
 
     /**

@@ -7,7 +7,7 @@ A monitoring dashboard that lives inside one Laravel application and shows what 
 ### Collection
 
 **Module**:
-One area of the dashboard with its own data, configuration and retention. Spyglass ships Schedule, Queue, Exceptions, Logs, HTTP calls, Request traces and Health; an application or a package can add a **Custom module**.
+One area of the dashboard with its own data, configuration and retention. Spyglass ships Schedule, Queue, Exceptions, Logs, HTTP calls, Request traces, Notifications and Health; an application or a package can add a **Custom module**.
 _Avoid_: Watcher, recorder, feature
 
 **Custom module**:
@@ -15,7 +15,7 @@ A **Module** added by an application or a package rather than shipped with Spygl
 _Avoid_: Plugin, extension
 
 **Entry**:
-One thing recorded by a **Module**: an **Occurrence**, a **Log entry**, a **Failed call**, a **Request trace**, a **Run**, a **Failed job** or a queue counter.
+One thing recorded by a **Module**: an **Occurrence**, a **Log entry**, a **Failed call**, a **Request trace**, a **Run**, a **Failed job**, a **Send** or a queue counter.
 _Avoid_: Record, event, row
 
 **Source**:
@@ -191,6 +191,16 @@ _Avoid_: Request, outgoing request, HTTP error
 **Call group**:
 All the **Failed calls** with the same method, host and status, `connection` for connection failures. The path stays on each **Failed call**.
 _Avoid_: Endpoint, integration
+
+### Notifications
+
+**Send**:
+One mail or notification handed to one channel, with its **Outcome**, recorded by the Notifications module. A notification sent by mail is one **Send** on the `mail` channel.
+_Avoid_: Delivery (Spyglass never knows whether it arrived), message, dispatch
+
+**Outcome**:
+How a **Send** ended: sent, failed or skipped (the notification declined to be sent). A plain mailable is only ever sent: its failures are **Occurrences**.
+_Avoid_: Status, result
 
 ### Request traces
 

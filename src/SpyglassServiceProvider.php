@@ -35,6 +35,7 @@ use Keepsuit\Spyglass\Commands\HttpCallsCommand;
 use Keepsuit\Spyglass\Commands\JobsCommand;
 use Keepsuit\Spyglass\Commands\LogsCommand;
 use Keepsuit\Spyglass\Commands\MonitorCommand;
+use Keepsuit\Spyglass\Commands\NotificationsCommand;
 use Keepsuit\Spyglass\Commands\PruneCommand;
 use Keepsuit\Spyglass\Commands\RequestTracesCommand;
 use Keepsuit\Spyglass\Commands\ResolveCommand;
@@ -74,6 +75,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
                 LogsCommand::class,
                 HealthCommand::class,
                 HttpCallsCommand::class,
+                NotificationsCommand::class,
                 RequestTracesCommand::class,
                 ResolveCommand::class,
                 RetryCommand::class,

@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Modules\HttpCalls\HttpCallsModule;
 use Keepsuit\Spyglass\Modules\Logs\LogsModule;
+use Keepsuit\Spyglass\Modules\Notifications\NotificationsModule;
 
 /**
  * Demo data for every module, relative to now: run `composer build` again to refresh it.
@@ -25,6 +26,7 @@ class DatabaseSeeder extends Seeder
         $this->exceptions();
         $this->logs();
         $this->httpCalls();
+        $this->notifications();
     }
 
     protected function schedule(): void
@@ -262,6 +264,52 @@ class DatabaseSeeder extends Seeder
                 'kind' => 'http-calls', 'signature' => $signature, 'source_type' => $type, 'source_hash' => sha1($source), 'source' => $source,
                 'count' => $count, 'last_seen_at' => $this->at($this->now->copy()->subMinutes($c * 29 + 4)),
             ]);
+        }
+    }
+
+    protected function notifications(): void
+    {
+        $sends = [
+            // class, channel, subject, recipients, notifiable, source, outcomes in turn
+            ['App\Mail\OrderShipped', 'mail', 'Your order has shipped', ['m***@example.com'], null, 'App\Jobs\ShipOrder', ['sent']],
+            ['App\Notifications\InvoicePaid', 'mail', 'Invoice paid', ['a***@example.com'], 'App\Models\User#17', 'POST /checkout', ['sent', 'sent', 'sent', 'failed']],
+            ['App\Notifications\InvoicePaid', 'database', null, [], 'App\Models\User#17', 'POST /checkout', ['sent']],
+            ['App\Notifications\WeeklyDigest', 'slack', null, [], null, 'digest:send', ['sent', 'skipped']],
+        ];
+
+        foreach ($sends as $s => [$class, $channel, $subject, $recipients, $notifiable, $source, $outcomes]) {
+            $type = match (true) {
+                str_contains($source, ' ') => 'request',
+                str_contains($source, ':') => 'schedule',
+                default => 'job',
+            };
+
+            for ($i = $s; $i < 60; $i += count($sends)) {
+                $outcome = $outcomes[intdiv($i, count($sends)) % count($outcomes)];
+                $at = $this->now->copy()->subMinutes($i * 37 + 3);
+                $scope = $i % 3 ? null : 'tenant:north';
+
+                DB::table('spyglass_entries')->insert([
+                    'kind' => NotificationsModule::KIND, 'signature' => NotificationsModule::signature($class), 'tag' => $outcome,
+                    'message' => $subject ?? $class,
+                    'recorded_at' => $this->at($at),
+                    'body' => json_encode([
+                        'class' => $class, 'channel' => $channel, 'subject' => $subject, 'recipients' => $recipients,
+                        'notifiable' => $notifiable, 'mailer' => $channel === 'mail' ? 'smtp' : null,
+                        'exception' => $outcome === 'failed' ? ['class' => 'Symfony\Component\Mailer\Exception\TransportException', 'fingerprint' => sha1('smtp-timeout')] : null,
+                    ], NotificationsModule::JSON),
+                    'source_type' => $type, 'source' => $source,
+                    'scope' => $scope, 'context' => $scope === null ? null : json_encode(['tenant_id' => 'north']),
+                ]);
+
+                // The total row, and the scoped one, as the recorder counts them.
+                foreach (array_unique(['', $scope ?? '']) as $bucketScope) {
+                    DB::table('spyglass_buckets')->upsert([
+                        'kind' => NotificationsModule::KIND, 'bucket' => $at->copy()->startOfHour()->toDateTimeString(),
+                        'scope' => $bucketScope, 'tag' => $outcome, 'subject' => $class, 'count' => 1,
+                    ], ['kind', 'bucket', 'scope', 'tag', 'subject'], ['count' => DB::raw('count + 1')]);
+                }
+            }
         }
     }
 

@@ -4,7 +4,7 @@
 [![GitHub Tests Action Status](https://img.shields.io/github/actions/workflow/status/keepsuit/laravel-spyglass/run-tests.yml?branch=main&label=tests&style=flat-square)](https://github.com/keepsuit/laravel-spyglass/actions?query=workflow%3Arun-tests+branch%3Amain)
 [![GitHub Code Style Action Status](https://img.shields.io/github/actions/workflow/status/keepsuit/laravel-spyglass/fix-php-code-style-issues.yml?branch=main&label=code%20style&style=flat-square)](https://github.com/keepsuit/laravel-spyglass/actions?query=workflow%3A"Fix+PHP+code+style+issues"+branch%3Amain)
 
-Spyglass is one dashboard for a Laravel application in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls, request traces and health checks. It is meant to replace Telescope, Horizon's dashboard and Pulse with something that is safe to keep enabled in production.
+Spyglass is one dashboard for a Laravel application in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls, request traces, mail and notification sends and health checks. It is meant to replace Telescope, Horizon's dashboard and Pulse with something that is safe to keep enabled in production.
 
 > [!NOTE]
 > Spyglass is in its `0.x` releases: a minor version can include breaking changes. Read the [changelog](CHANGELOG.md) before upgrading.
@@ -37,6 +37,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
 | **HTTP calls** | Outgoing calls of Laravel's HTTP client that fail, grouped by method, host and status, with their path, duration and sources |
 | **Request traces** | Off by default. Everything that happens in the HTTP requests chosen by a trace rule of the dashboard or by `Spyglass::traceWhen()`: queries with their bindings, logs at every level, exceptions, outgoing HTTP calls, mails and queued jobs, on a timeline |
+| **Notifications** | Off by default. Every mail and notification sent, failed or skipped, on every channel, with its class, subject and masked recipients, to debug sending |
 | **Health** | Database and cache latency, pending jobs per queue (with the Queue module), debug mode in production, PHP, Laravel and package versions, the deployed version, the checks of custom modules, and, once enabled, the security advisories of the installed packages |
 
 Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. [Monitoring endpoints](#monitoring-endpoints) give uptime monitors a health endpoint and Prometheus a metrics endpoint to scrape. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
@@ -197,11 +198,36 @@ Spyglass::keepTraceWhen(fn (Request $request, Response $response) => $response->
 
 Recording starts when the route is matched: queries run by global middleware before that are not traced. The user and the scope of a rule are checked when the request ends, once the session user is known, then `keepTraceWhen()`; a request trace that fails either is discarded. The dashboard's own requests are never traced.
 
-A request trace holds the request's route, status, duration, user and scope, its headers with those of `mask_headers` stored as `***`, and a timeline of trace events: queries with their bindings (strings cut at 256 characters, binary values replaced with their size) except those on the Spyglass connection, log messages at every level, even without the `spyglass` channel in the stack, exceptions linked to their exception group, outgoing HTTP calls of Laravel's HTTP client without headers or bodies and with masked query strings, mails with their subject and recipients, and queued jobs with their class and queue. The occurrences, log entries and failed calls recorded during the request share its uuid as their source id: the trace lists them, and an occurrence links to its trace. `spyglass:request-traces` and the [agent reports](#coding-agents) show request traces without the query bindings, request headers and body, and mail recipients, which stay on the dashboard.
+A request trace holds the request's route, status, duration, user and scope, its headers with those of `mask_headers` stored as `***`, and a timeline of trace events: queries with their bindings (strings cut at 256 characters, binary values replaced with their size) except those on the Spyglass connection, log messages at every level, even without the `spyglass` channel in the stack, exceptions linked to their exception group, outgoing HTTP calls of Laravel's HTTP client without headers or bodies and with masked query strings, mails with their subject and recipients, and queued jobs with their class and queue. The occurrences, log entries, failed calls and sends recorded during the request share its uuid as their source id: the trace lists them, and an occurrence links to its trace. `spyglass:request-traces` and the [agent reports](#coding-agents) show request traces without the query bindings, request headers and body, and mail recipients, which stay on the dashboard.
 
 With `capture_body` on, the request body is stored too, at most 16 KB: the values of `mask_keys` become `***` at any depth, matched case-insensitively, and files are reduced to their name, type and size. Setting `mask_headers` or `mask_keys` replaces the default list.
 
 At most `per_minute` request traces (10) are kept each minute and at most `max_events` trace events (500) each, the others counted as dropped. Request traces are kept for `retention.traces` days, 1 by default, and expired rules are pruned with them. Active rules are read from the cache once per request while the module is enabled: with several servers, use a shared cache store, or a rule reaches only the server that cached it last. The store is the one set by `SPYGLASS_CACHE_STORE`, the application's default without it (see [Storage and cache](#storage-and-cache)). With the `database` store that read is a query. With a store kept per process, such as `array`, each PHP-FPM request reads the rules from their table, and an Octane worker keeps the rules it read until the first one expires, or for good when it read none, without seeing those added since. With `rules` set to `false` (`SPYGLASS_REQUEST_TRACE_RULES=false`), only `traceWhen()` chooses the requests to trace: no cache read, no rules on the page, and their endpoints answer 404.
+
+### Notifications
+
+The Notifications module, off by default (`SPYGLASS_NOTIFICATIONS_ENABLED=true`), records a send for every mail and every notification handed to a channel: a `Mailable` or a mail sent with `Mail::send()`, and a notification on each of its channels, `mail`, `database`, Slack or any other. A notification sent by mail is one send on the `mail` channel, not two. Each send has an outcome:
+
+- `sent`: Laravel handed it to the mail transport or the channel, which does not mean it was delivered. A mail notification to a notifiable without a mail address is `sent` too, with no recipients: Laravel's mail channel sends nothing and still reports it sent;
+- `failed`: the channel threw, linked to the exception group of the exception it threw (the exception is reported as usual);
+- `skipped`: the notification's `shouldSend()`, or a `NotificationSending` listener, declined it. Only on Laravel 13: Laravel 12 fires no event for it, so a skipped send is not recorded.
+
+A plain mailable is only ever `sent`: Laravel signals no failure for it, and a failed transport shows up as an exception occurrence only.
+
+A send keeps its class, channel, outcome, subject, mailer, notifiable (a model as `App\Models\User#42`) and source, never the body, the headers or the attachments. Mail addresses (to, cc and bcc) are stored lowercase and masked, as `m***@example.com`. With `recipients` set to `full` (`SPYGLASS_NOTIFICATIONS_RECIPIENTS=full`) they are stored whole and the page can search an exact address: storing them is a privacy decision of the application. On the other channels only the notifiable is stored, never the route of an on-demand notification (`Notification::route()`): webhook URLs, phone numbers and tokens are secrets or personal data.
+
+At most 100 sends are stored per request, job, scheduled task or minute: the page's counts per hour and per class include the others. `Spyglass::recordSendWhen()` chooses the sends recorded. It receives a `Keepsuit\Spyglass\Modules\Notifications\Send` with `class`, `channel`, `outcome`, `notifiable` and the unmasked `recipients`; a send it rejects is neither stored nor counted:
+
+```php
+use App\Notifications\InvoicePaid;
+use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Modules\Notifications\Send;
+
+// Only the invoices, while debugging how they are sent.
+Spyglass::recordSendWhen(fn (Send $send) => $send->class === InvoicePaid::class);
+```
+
+The page lists the sends, filtered by outcome, class, channel, scope and, with `full`, recipient, with the counts per outcome and the classes sent the most. A send's own page shows its subject, recipients and notifiable; the list shows the recipients only with `full`. Recipients never leave the dashboard: `spyglass:notifications` and the [agent reports](#coding-agents) show sends without their mail addresses or notifiable. A [request trace](#request-traces) lists the sends recorded during its request. Sends and their counts are kept for `retention.sends` days, 7 by default.
 
 ### Security advisories
 
@@ -442,6 +468,8 @@ spec:
 Outside request traces, Spyglass never stores job payloads, query bindings or the driver message of query errors: only their SQLSTATE, the driver error code and the SQL with placeholders. It masks query string values unless they are allowed by `query_allowlist`, and never stores the bodies or headers of HTTP calls.
 
 A [request trace](#request-traces) stores much more, only for the requests a rule or `traceWhen()` chooses, while the module is enabled: the query bindings, unmasked, the request path, the request headers except those of `mask_headers`, every log message, the subject and recipients of the mails sent and, with `capture_body`, the request body except the values of `mask_keys`.
+
+The [Notifications module](#notifications), while enabled, stores the subject of every mail and the masked addresses of its recipients, or the whole addresses with `recipients` set to `full`.
 
 With the [security advisories](#security-advisories) on, the names of the installed packages are sent to packagist.org once a day.
 
@@ -689,6 +717,7 @@ The format of `--json` and `?format=agent` is not covered by semantic versioning
 | `spyglass:logs` | Log entries at `--level` (default `warning`) and above (`--since`, `--scope`, `--limit`) |
 | `spyglass:health` | The health checks, run now, and the stored [security advisories](#security-advisories) once enabled, without asking Packagist. It exits 0 even with a check in `error` |
 | `spyglass:http-calls` | Failed HTTP calls (`--since`, `--status`, `--host`, `--scope`, `--limit`), or one with the sources and latest failed calls of its group with `spyglass:http-calls {id}` |
+| `spyglass:notifications` | Mail and notification sends (`--since`, `--outcome`, `--class`, `--channel`, `--scope`, `--limit`), or one with `spyglass:notifications {id}`, without their recipients |
 | `spyglass:request-traces` | Request traces (`--since`, `--scope`, `--limit`), or one with its timeline and the entries recorded during it with `spyglass:request-traces {uuid}`, without the query bindings, request headers and body, and mail recipients |
 | `spyglass:retry {uuid}`, `spyglass:forget {uuid}` | Retries or deletes a failed job, as the dashboard does. Laravel's `queue:retry` and `queue:forget` leave the job in the Spyglass list until it is pruned |
 | `spyglass:resolve {fingerprint}` | Resolves an exception in every scope, or reopens it with `--reopen` |
@@ -709,7 +738,7 @@ The same reports are available from the browser, behind the same authorization:
 
 - **JSON API.** The read endpoints under `/spyglass/api` (`overview`, `exceptions`, `exceptions/{fingerprint}`, `queue`, `queue/failed-jobs/{uuid}`, `schedule`, `schedule/{key}`, `logs`, `http-calls`, `http-calls/{id}`, `request-traces`, `request-traces/{uuid}`, `health`) answer `?format=agent` with the report of the matching command, and `?format=agent-markdown` with its Markdown. They take the command options as query values: `since`, `scope`, `limit`, `unresolved`, `failed`, `level`, `status`, `host`. `health` reports the same as `spyglass:health`: its checks, run on the request, and its [security advisories](#security-advisories) once enabled.
 - **Copy prompt.** The pages of an exception, of a failed job, of a failed HTTP call, of a request trace and of a scheduled task whose last run failed or was interrupted have a "Copy prompt" button. It copies an instruction and the Markdown report of the page, within the page's scope filter, to paste into a coding agent. A failed job missing from the Spyglass index, because it failed before the queue module was enabled, has no report and no "Copy prompt".
-- **WebMCP tools.** When the browser exposes [WebMCP](https://github.com/webmachinelearning/webmcp) (`document.modelContext`), the dashboard registers tools for the enabled modules: `spyglass_status`, `spyglass_list_exceptions`, `spyglass_get_exception`, `spyglass_failed_jobs`, `spyglass_schedule`, `spyglass_search_logs`, `spyglass_http_calls`, `spyglass_request_traces` and `spyglass_health` to read, and `spyglass_resolve_exception`, `spyglass_reopen_exception`, `spyglass_retry_job`, `spyglass_forget_job`, `spyglass_add_trace_rule`, `spyglass_update_trace_rule` and `spyglass_delete_trace_rule` to write. Each write asks the user to confirm in the page first. Without WebMCP the dashboard is unchanged.
+- **WebMCP tools.** When the browser exposes [WebMCP](https://github.com/webmachinelearning/webmcp) (`document.modelContext`), the dashboard registers tools for the enabled modules: `spyglass_status`, `spyglass_list_exceptions`, `spyglass_get_exception`, `spyglass_failed_jobs`, `spyglass_schedule`, `spyglass_search_logs`, `spyglass_http_calls`, `spyglass_request_traces`, `spyglass_notifications` and `spyglass_health` to read, and `spyglass_resolve_exception`, `spyglass_reopen_exception`, `spyglass_retry_job`, `spyglass_forget_job`, `spyglass_add_trace_rule`, `spyglass_update_trace_rule` and `spyglass_delete_trace_rule` to write. Each write asks the user to confirm in the page first. Without WebMCP the dashboard is unchanged.
 
 ## Known limitations
 
