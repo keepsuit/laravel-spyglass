@@ -11,7 +11,6 @@ use Keepsuit\Spyglass\Modules\Module;
  * @method static \Keepsuit\Spyglass\Spyglass resolveScopeLabelsUsing(\Closure|null $callback)
  * @method static \Keepsuit\Spyglass\Spyglass traceWhen(\Closure|null $callback)
  * @method static \Keepsuit\Spyglass\Spyglass keepTraceWhen(\Closure|null $callback)
- * @method static array<string, string> scopeLabels(array<int, string> $scopes)
  * @method static array{scope: ?string, context: ?string} captureContext(?array<string, mixed> $context = null)
  * @method static \Illuminate\Database\Connection connection()
  * @method static string connectionName()

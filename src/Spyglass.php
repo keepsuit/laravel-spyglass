@@ -108,6 +108,9 @@ class Spyglass
         return $this->connection;
     }
 
+    /**
+     * @internal
+     */
     public function cacheStore(): string
     {
         return $this->cacheStore;
@@ -213,6 +216,8 @@ class Spyglass
     /**
      * Rows as arrays, with the label of their scope as `scope_label`.
      *
+     * @internal
+     *
      * @param  iterable<object|array<string, mixed>>  $rows
      * @return list<array<string, mixed>>
      */
@@ -232,6 +237,8 @@ class Spyglass
     }
 
     /**
+     * @internal
+     *
      * @param  list<string>  $scopes
      * @return array<string, string> scope => label
      */
@@ -358,7 +365,8 @@ class Spyglass
     }
 
     /**
-     * A datetime as stored: UTC, to the second.
+     * A datetime to the second, in UTC as `Y-m-d H:i:s`: for the datetime columns of a module's own tables that have
+     * second precision. Use `stamp()` for the shared tables.
      */
     public static function utc(CarbonInterface $time): string
     {
@@ -366,7 +374,9 @@ class Spyglass
     }
 
     /**
-     * A datetime as stored in the columns with milliseconds: UTC, as `Y-m-d H:i:s.v`.
+     * A datetime with milliseconds, in UTC as `Y-m-d H:i:s.v`: required by the shared tables, whose datetime columns
+     * have millisecond precision. On SQLite, a value to the second compares as earlier than the same second with
+     * milliseconds.
      */
     public static function stamp(CarbonInterface $time): string
     {

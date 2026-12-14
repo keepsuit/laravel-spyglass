@@ -510,7 +510,7 @@ Write entries through the Spyglass buffer, never straight to the database: it st
 - `Spyglass::connectionName()` is the database connection of the Spyglass tables, to read them back, and `Spyglass::connection()` the connection itself.
 - `Spyglass::ignore(Closure $callback)` runs the callback without recording, so the queries and logs of your own reads never feed back into Spyglass.
 - `Spyglass::enabled(string $module)` tells whether the module with that name is enabled, such as `exceptions` before linking to its page.
-- `Spyglass::utc(CarbonInterface $time)` is a datetime as stored to the second, `Spyglass::stamp(CarbonInterface $time)` with milliseconds.
+- `Spyglass::stamp(CarbonInterface $time)` is a datetime in UTC with milliseconds, `Y-m-d H:i:s.v`, required by the [shared tables](#storage). `Spyglass::utc(CarbonInterface $time)` is a datetime in UTC to the second, `Y-m-d H:i:s`, for the datetime columns with second precision of a module's own tables.
 
 ### Storage
 
@@ -521,7 +521,7 @@ A module stores its entries in one of two ways:
   In `spyglass_entries`, a custom kind can use `level` (16 characters), `message` (text), `body` (text or JSON, up to 16 MB), `source_type` (16), `source` (text), `source_id` (64), `route` (255), `user_id` (191) and `cause_class` (255) / `cause_message` (text) with meanings of its own. `scope` and `context` are reserved: `Spyglass::insert()` fills them from the Context keys, so a module's own context goes in `body`.
 
   Datetimes in the shared tables are UTC with milliseconds: write and compare them as `Spyglass::stamp($time)`. On SQLite, a value to the second compares as earlier than the same second with milliseconds.
-- **Tables of its own.** Create them with standard Laravel migrations in the package or application, on the Spyglass connection: return `Spyglass::connectionName()` from the migration's `getConnection()`, as the Spyglass migration does.
+- **Tables of its own.** Create them with standard Laravel migrations in the package or application, on the Spyglass connection: return `Spyglass::connectionName()` from the migration's `getConnection()`, as the Spyglass migration does. Write their datetimes in UTC: `Spyglass::utc($time)` for a column to the second, such as Laravel's `dateTime()`, `Spyglass::stamp($time)` for a column with milliseconds, `dateTime(precision: 3)`.
 
 ### Pages
 
