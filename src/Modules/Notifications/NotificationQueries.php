@@ -13,7 +13,7 @@ use Keepsuit\Spyglass\Support\Buckets;
  *
  * @internal
  *
- * @phpstan-type Filters array{outcome?: string, class?: string, channel?: string, recipient?: string, scope?: string, from?: CarbonInterface}
+ * @phpstan-type Filters array{outcome?: string, class?: string, channel?: string, recipient?: string, source?: string, scope?: string, from?: CarbonInterface}
  */
 class NotificationQueries
 {
@@ -120,7 +120,12 @@ class NotificationQueries
             $query->where('scope', $filters['scope']);
         }
 
-        // Matched in the stored body, encoded as the recorder encodes it: `!` escapes the wildcards.
+        if (isset($filters['source'])) {
+            $query->where('source', $filters['source']);
+        }
+
+        // Matched in the stored body, encoded as the recorder encodes it: `!` escapes the wildcards. The `,` relies
+        // on `channel` never being the body's last key.
         if (isset($filters['channel'])) {
             $this->contains($query, '"channel":'.json_encode($filters['channel'], NotificationsModule::JSON | JSON_THROW_ON_ERROR).',');
         }

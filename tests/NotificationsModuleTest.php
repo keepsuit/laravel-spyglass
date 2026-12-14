@@ -23,6 +23,9 @@ use Keepsuit\Spyglass\Tests\Fixtures\Customer;
 use Keepsuit\Spyglass\Tests\Fixtures\InvoicePaid;
 use Keepsuit\Spyglass\Tests\Fixtures\OrderShipped;
 use Keepsuit\Spyglass\Tests\Fixtures\WithNotificationsModule;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\SentMessage;
+use Symfony\Component\Mailer\Transport\AbstractTransport;
 
 uses(WithNotificationsModule::class);
 
@@ -163,7 +166,7 @@ it('filters the sends by outcome, class, channel, scope and range', function () 
 
     $page = $this->getJson('/spyglass/api/notifications')->assertOk()->json();
 
-    expect(collect($page['filters'])->pluck('key')->all())->toBe(['range', 'outcome', 'class', 'channel', 'scope'])
+    expect(collect($page['filters'])->pluck('key')->all())->toBe(['range', 'outcome', 'class', 'channel', 'source', 'scope'])
         ->and(notificationsWidget($page, 'sends')['link'])->toBe('notifications/{id}')
         ->and(notificationsWidget($page, 'classes')['rows'])->toBe([
             ['class' => InvoicePaid::class, 'sent' => 2, 'failed' => 0, 'skipped' => 2, 'total' => 4],
@@ -252,7 +255,7 @@ it('reports the sends to agents and the console, never their recipients', functi
     $markdown = $this->get("/spyglass/api/notifications/{$id}?format=agent-markdown")->assertOk()->getContent();
 
     expect(array_column($report['items'], 'class'))->toBe([InvoicePaid::class, OrderShipped::class])
-        ->and($report['items'][0])->toMatchArray(['outcome' => 'sent', 'channel' => 'mail', 'subject' => 'Invoice paid', 'notifiable' => Customer::class.'#42'])
+        ->and($report['items'][0])->toMatchArray(['outcome' => 'sent', 'channel' => 'mail', 'subject' => 'Invoice paid'])->not->toHaveKey('notifiable')
         ->and(array_column(json_decode($list, true)['items'], 'channel'))->toBe([ChatChannel::class, 'mail', 'mail'])
         ->and(json_decode($send, true))->toMatchArray(['id' => $id, 'subject' => 'Invoice paid'])
         ->and(Artisan::call('spyglass:notifications', ['--outcome' => 'skipped', '--json' => true]))->toBe(0)
@@ -263,7 +266,7 @@ it('reports the sends to agents and the console, never their recipients', functi
         ->and(Artisan::output())->toBe("Error: No mail or notification send [999].\n");
 
     foreach ([json_encode($report), $list, $send, $markdown] as $output) {
-        expect($output)->not->toContain('anna@')->not->toContain('mario.rossi@')->not->toContain('recipients');
+        expect($output)->not->toContain('anna@')->not->toContain('mario.rossi@')->not->toContain('recipients')->not->toContain('Customer#42');
     }
 });
 
@@ -297,4 +300,45 @@ it('records nothing while the module is disabled, the default', function () {
     config()->set(moduleKey('notifications').'.enabled', false);
     $this->getJson('/spyglass/api/notifications')->assertNotFound();
     expect(Artisan::call('spyglass:notifications'))->toBe(1);
+});
+
+it('records a mail notification whose transport fails with its subject and recipients', function () {
+    Mail::extend('failing', fn () => new class extends AbstractTransport
+    {
+        protected function doSend(SentMessage $message): void
+        {
+            throw new TransportException('Connection refused');
+        }
+
+        public function __toString(): string
+        {
+            return 'failing';
+        }
+    });
+    config()->set('mail.mailers.failing', ['transport' => 'failing']);
+
+    expect(fn () => customer()->notify(new InvoicePaid(['mail'], mailer: 'failing')))->toThrow(TransportException::class);
+
+    $rows = sends();
+
+    expect(array_map(fn (array $row) => [$row['outcome'], $row['subject'], $row['recipients']], $rows))->toBe([['failed', 'Invoice paid', 'm***@example.com']]);
+
+    $details = collect(notificationsWidget($this->getJson("/spyglass/api/notifications/{$rows[0]['id']}")->assertOk()->json(), 'send')['items'])->pluck('value', 'key')->all();
+
+    expect($details['mailer'])->toBe('failing');
+});
+
+it('records a mailable sent from a queued job with the job as its source', function () {
+    Mail::to('anna@example.com')->queue(new OrderShipped);
+    $uuid = json_decode(DB::table('jobs')->value('payload'), true)['uuid'];
+    Artisan::call('queue:work', ['connection' => 'database', '--once' => true, '--tries' => 1, '--sleep' => 0]);
+
+    $rows = sends();
+    $details = collect(notificationsWidget($this->getJson("/spyglass/api/notifications/{$rows[0]['id']}")->assertOk()->json(), 'send')['items'])->pluck('value', 'key')->all();
+
+    expect($rows)->toHaveCount(1)
+        ->and($rows[0])->toMatchArray(['outcome' => 'sent', 'class' => OrderShipped::class, 'recipients' => 'a***@example.com', 'source_type' => 'job', 'source' => OrderShipped::class])
+        ->and($details['source_id'])->toBe($uuid)
+        ->and(sends('source='.urlencode((string) $rows[0]['source'])))->toHaveCount(1)
+        ->and(sends('source=other'))->toBe([]);
 });

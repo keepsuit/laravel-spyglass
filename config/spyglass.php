@@ -202,7 +202,7 @@ return [
             'mask_keys' => ['password', 'password_confirmation', 'current_password', 'token', 'secret', '_token'],
         ],
 
-        // Records every mail and notification sent, failed or skipped, for debugging delivery: never a body or a
+        // Records every mail and notification sent, failed or skipped, to debug sending: never a body or a
         // header. `Spyglass::recordSendWhen()` chooses the sends recorded.
         Modules\Notifications\NotificationsModule::class => [
             'enabled' => env('SPYGLASS_NOTIFICATIONS_ENABLED', false),

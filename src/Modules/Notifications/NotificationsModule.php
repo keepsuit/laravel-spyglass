@@ -2,6 +2,7 @@
 
 namespace Keepsuit\Spyglass\Modules\Notifications;
 
+use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Notifications\Events\NotificationFailed;
 use Illuminate\Notifications\Events\NotificationSending;
@@ -43,6 +44,7 @@ class NotificationsModule extends Module
     {
         $recorder = new SendRecorder;
 
+        Event::listen(MessageSending::class, $recorder->messageSending(...));
         Event::listen(MessageSent::class, $recorder->messageSent(...));
         Event::listen(NotificationSending::class, $recorder->notificationSending(...));
         Event::listen(NotificationSent::class, $recorder->notificationSent(...));
@@ -74,7 +76,7 @@ class NotificationsModule extends Module
     }
 
     /**
-     * A send with the fields of its stored body, its recipients joined.
+     * A send with the fields of its stored body, its recipients joined. A row already read keeps them.
      *
      * @param  object|array<string, mixed>  $send  as `NotificationQueries::sends()`
      * @return array<string, mixed>
@@ -82,32 +84,40 @@ class NotificationsModule extends Module
     public static function row(object|array $send): array
     {
         $send = (array) $send;
-        $body = json_decode((string) ($send['body'] ?? ''), true);
+
+        if (! array_key_exists('body', $send)) {
+            return $send;
+        }
+
+        $body = json_decode((string) $send['body'], true);
         $body = is_array($body) ? $body : [];
         $recipients = array_filter((array) ($body['recipients'] ?? []), is_string(...));
+        $row = array_diff_key($send, ['body' => true]);
+
+        foreach (['class', 'channel', 'subject', 'notifiable', 'mailer'] as $key) {
+            $row[$key] = is_string($body[$key] ?? null) ? $body[$key] : null;
+        }
+
+        $exception = $body['exception'] ?? null;
 
         return [
-            ...array_diff_key($send, ['body' => true]),
-            'class' => is_string($body['class'] ?? null) ? $body['class'] : null,
-            'channel' => is_string($body['channel'] ?? null) ? $body['channel'] : null,
-            'subject' => is_string($body['subject'] ?? null) ? $body['subject'] : null,
+            ...$row,
             'recipients' => $recipients === [] ? null : implode(', ', $recipients),
-            'notifiable' => is_string($body['notifiable'] ?? null) ? $body['notifiable'] : null,
-            'mailer' => is_string($body['mailer'] ?? null) ? $body['mailer'] : null,
-            'exception' => is_string($body['exception']['class'] ?? null) ? $body['exception']['class'] : null,
-            'fingerprint' => is_string($body['exception']['fingerprint'] ?? null) ? $body['exception']['fingerprint'] : null,
+            'exception' => is_string($exception['class'] ?? null) ? $exception['class'] : null,
+            'fingerprint' => is_string($exception['fingerprint'] ?? null) ? $exception['fingerprint'] : null,
         ];
     }
 
     /**
-     * A send, with its scope label, as an agent report lists it: never its recipients, which stay on the dashboard.
+     * A send, with its scope label, as an agent report lists it: never its recipients or notifiable, which stay on the
+     * dashboard.
      *
      * @param  array<string, mixed>  $send  as `NotificationQueries::sends()`, or `row()`
      * @return array<string, mixed>
      */
     public static function reportItem(array $send): array
     {
-        $send = isset($send['channel']) ? $send : self::row($send);
+        $send = self::row($send);
 
         return [
             'id' => (int) $send['id'],
@@ -116,7 +126,6 @@ class NotificationsModule extends Module
             'class' => $send['class'],
             'channel' => $send['channel'],
             'subject' => $send['subject'],
-            'notifiable' => $send['notifiable'],
             'mailer' => $send['mailer'],
             'exception' => $send['exception'],
             'fingerprint' => $send['fingerprint'],

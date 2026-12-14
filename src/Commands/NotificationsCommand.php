@@ -4,6 +4,7 @@ namespace Keepsuit\Spyglass\Commands;
 
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Agent\Reports;
+use Keepsuit\Spyglass\Modules\Notifications\NotificationsModule;
 
 class NotificationsCommand extends ReportCommand
 {
@@ -25,7 +26,7 @@ class NotificationsCommand extends ReportCommand
 
         $outcome = $this->text($this->option('outcome'));
 
-        if ($outcome !== null && ! in_array($outcome, ['sent', 'failed', 'skipped'], true)) {
+        if ($outcome !== null && ! isset(NotificationsModule::OUTCOMES[$outcome])) {
             throw new InvalidArgumentException('--outcome must be sent, failed or skipped.');
         }
 

@@ -11,7 +11,7 @@ class InvoicePaid extends Notification
     /**
      * @param  list<string>  $channels
      */
-    public function __construct(public array $channels = ['mail', ChatChannel::class], public bool $send = true) {}
+    public function __construct(public array $channels = ['mail', ChatChannel::class], public bool $send = true, public ?string $mailer = null) {}
 
     /**
      * @return list<string>
@@ -28,6 +28,6 @@ class InvoicePaid extends Notification
 
     public function toMail(object $notifiable): MailMessage|Mailable
     {
-        return (new MailMessage)->subject('Invoice paid')->line('Secret body');
+        return (new MailMessage)->mailer($this->mailer)->subject('Invoice paid')->line('Secret body');
     }
 }

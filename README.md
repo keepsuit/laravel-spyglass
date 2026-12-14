@@ -37,7 +37,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | **Logs** | What the application logs at `warning` and above through the `spyglass` channel |
 | **HTTP calls** | Outgoing calls of Laravel's HTTP client that fail, grouped by method, host and status, with their path, duration and sources |
 | **Request traces** | Off by default. Everything that happens in the HTTP requests chosen by a trace rule of the dashboard or by `Spyglass::traceWhen()`: queries with their bindings, logs at every level, exceptions, outgoing HTTP calls, mails and queued jobs, on a timeline |
-| **Notifications** | Off by default. Every mail and notification sent, failed or skipped, on every channel, with its class, subject and masked recipients, for debugging delivery |
+| **Notifications** | Off by default. Every mail and notification sent, failed or skipped, on every channel, with its class, subject and masked recipients, to debug sending |
 | **Health** | Database and cache latency, pending jobs per queue (with the Queue module), debug mode in production, PHP, Laravel and package versions, the deployed version, the checks of custom modules, and, once enabled, the security advisories of the installed packages |
 
 Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. [Monitoring endpoints](#monitoring-endpoints) give uptime monitors a health endpoint and Prometheus a metrics endpoint to scrape. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
@@ -208,7 +208,7 @@ At most `per_minute` request traces (10) are kept each minute and at most `max_e
 
 The Notifications module, off by default (`SPYGLASS_NOTIFICATIONS_ENABLED=true`), records a send for every mail and every notification handed to a channel: a `Mailable` or a mail sent with `Mail::send()`, and a notification on each of its channels, `mail`, `database`, Slack or any other. A notification sent by mail is one send on the `mail` channel, not two. Each send has an outcome:
 
-- `sent`: Laravel handed it to the mail transport or the channel, which does not mean it was delivered;
+- `sent`: Laravel handed it to the mail transport or the channel, which does not mean it was delivered. A mail notification to a notifiable without a mail address is `sent` too, with no recipients: Laravel's mail channel sends nothing and still reports it sent;
 - `failed`: the channel threw, linked to the exception group of the exception it threw (the exception is reported as usual);
 - `skipped`: the notification's `shouldSend()`, or a `NotificationSending` listener, declined it.
 
@@ -223,11 +223,11 @@ use App\Notifications\InvoicePaid;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Modules\Notifications\Send;
 
-// Only the invoices, while debugging their delivery.
+// Only the invoices, while debugging how they are sent.
 Spyglass::recordSendWhen(fn (Send $send) => $send->class === InvoicePaid::class);
 ```
 
-The page lists the sends, filtered by outcome, class, channel, scope and, with `full`, recipient, with the counts per outcome and the classes sent the most. Mail recipients never leave the dashboard: `spyglass:notifications` and the [agent reports](#coding-agents) show sends without them. A [request trace](#request-traces) lists the sends recorded during its request. Sends and their counts are kept for `retention.sends` days, 7 by default.
+The page lists the sends, filtered by outcome, class, channel, source, scope and, with `full`, recipient, with the counts per outcome and the classes sent the most. Recipients never leave the dashboard: `spyglass:notifications` and the [agent reports](#coding-agents) show sends without their mail addresses or notifiable. A [request trace](#request-traces) lists the sends recorded during its request. Sends and their counts are kept for `retention.sends` days, 7 by default.
 
 ### Security advisories
 

@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Modules\Notifications;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\Events\NotificationFailed;
@@ -31,8 +32,8 @@ use Throwable;
 class SendRecorder
 {
     /**
-     * The mail sent by the notification being sent on the `mail` channel: its `MessageSent` comes first, and is
-     * recorded with the notification instead of on its own.
+     * The mail of the notification being sent on the `mail` channel, recorded with the notification instead of on
+     * its own. Taken from `MessageSending`: a transport that throws fires no `MessageSent`.
      *
      * @var array{mailer: ?string, email: ?Email}|null
      */
@@ -49,21 +50,24 @@ class SendRecorder
         $this->mail = null;
     }
 
+    public function messageSending(MessageSending $event): void
+    {
+        if ($this->notifyingByMail) {
+            $this->mail = ['mailer' => self::mailer($event->data), 'email' => $event->message];
+        }
+    }
+
     public function messageSent(MessageSent $event): void
     {
-        $email = $event->sent->getOriginalMessage();
-        $email = $email instanceof Email ? $email : null;
-        $mailer = is_string($event->data['mailer'] ?? null) ? $event->data['mailer'] : null;
-
         if ($this->notifyingByMail) {
-            $this->mail = ['mailer' => $mailer, 'email' => $email];
-
             return;
         }
 
+        $email = $event->sent->getOriginalMessage();
+        $email = $email instanceof Email ? $email : null;
         $class = $event->data['__laravel_mailable'] ?? null;
 
-        $this->record(new Send(is_string($class) ? $class : null, 'mail', 'sent', null, self::addresses($email)), $email?->getSubject(), $mailer);
+        $this->record(new Send(is_string($class) ? $class : null, 'mail', 'sent', null, self::addresses($email)), $email?->getSubject(), self::mailer($event->data));
     }
 
     public function notificationSending(NotificationSending $event): void
@@ -114,7 +118,7 @@ class SendRecorder
         }
 
         // Guarded: the filter, the cache and the context resolver run application code, which can send in turn.
-        $entry = Spyglass::ignore(function () use ($send, $subject, $mailer, $exception) {
+        $pending = Spyglass::ignore(function () use ($send, $subject, $mailer, $exception) {
             try {
                 if (! app(SpyglassInstance::class)->shouldRecordSend($send)) {
                     return null;
@@ -144,7 +148,7 @@ class SendRecorder
             }
         });
 
-        if ($entry === null) {
+        if ($pending === null) {
             return;
         }
 
@@ -161,21 +165,29 @@ class SendRecorder
         Spyglass::upsert(Buckets::TABLE, [...$key, 'scope' => ''], increment: ['count' => 1]);
 
         // Clipped first: a scope that clips to '' would count in the total twice.
-        if (($scope = Text::clip($entry['source']['scope'] ?? '', 191)) !== '') {
+        if (($scope = Text::clip($pending['source']['scope'] ?? '', 191)) !== '') {
             Spyglass::upsert(Buckets::TABLE, [...$key, 'scope' => $scope], increment: ['count' => 1]);
         }
 
-        if ($entry['stored']) {
+        if ($pending['stored']) {
             Spyglass::insert(NotificationsModule::ENTRIES, [
                 'kind' => NotificationsModule::KIND,
                 'signature' => NotificationsModule::signature($send->class),
                 'tag' => $send->outcome,
-                'message' => Text::clip($entry['message']),
-                'body' => json_encode($entry['body'], NotificationsModule::JSON),
+                'message' => Text::clip($pending['message']),
+                'body' => json_encode($pending['body'], NotificationsModule::JSON),
                 'recorded_at' => Spyglass::stamp(Date::now()),
-                ...Arr::except($entry['source'], ['route', 'name']),
+                ...Arr::except($pending['source'], ['route', 'name']),
             ]);
         }
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $data
+     */
+    protected static function mailer(array $data): ?string
+    {
+        return is_string($data['mailer'] ?? null) ? $data['mailer'] : null;
     }
 
     /**
