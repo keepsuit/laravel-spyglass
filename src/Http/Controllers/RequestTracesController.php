@@ -19,7 +19,6 @@ use stdClass;
  */
 class RequestTracesController extends Controller
 {
-    public const string NOTE = 'Kept request traces: at most `per_minute` a minute, with query bindings. Requests are traced from routing on: queries of global middleware are not.';
 
     public const string RULE_NOTE = 'Traces the requests whose route name, or path or route URI (starting with `/`), matches the pattern; `*` matches any part. User and scope are checked once the request ends. The rule stops after its minutes or its request traces.';
 
@@ -68,7 +67,7 @@ class RequestTracesController extends Controller
                 Widget::field('scope_label', 'Scope'),
                 Widget::field('events', 'Events', 'number'),
                 Widget::field('rule', 'Rule', 'code'),
-            ], $rows, $traces, link: 'request-traces/{uuid}', empty: RequestTracesModule::rules() ? 'No request traces kept: add a trace rule below.' : 'No request traces kept: Spyglass::traceWhen() chooses the requests to trace.', note: self::NOTE),
+            ], $rows, $traces, link: 'request-traces/{uuid}', empty: RequestTracesModule::rules() ? 'No request traces kept: add a trace rule below.' : 'No request traces kept: Spyglass::traceWhen() chooses the requests to trace.', note: $this->note()),
             RequestTracesModule::rules() ? Widget::table('rules', 'Trace rules', self::RULE_FIELDS, $this->ruleRows($this->queries->rules()),
                 link: 'request-traces/rules/{id}', actions: [Widget::action('delete', 'Delete', 'request-traces/rules/{id}/delete')], empty: 'No trace rules.') : null,
             RequestTracesModule::rules() ? Widget::form('new_rule', 'New trace rule', [
@@ -164,7 +163,7 @@ class RequestTracesController extends Controller
                 Widget::field('headers', 'Headers', 'json'),
                 Widget::field('body', 'Body', 'json'),
                 Widget::field('context', 'Context', 'json'),
-            ], [...$trace, 'rule' => $trace['rule'] ?? RequestTracesModule::TRACE_WHEN], note: self::NOTE, prompt: 'request-traces/'.rawurlencode($uuid).'?format=agent-markdown'),
+            ], [...$trace, 'rule' => $trace['rule'] ?? RequestTracesModule::TRACE_WHEN], note: $this->note(), prompt: 'request-traces/'.rawurlencode($uuid).'?format=agent-markdown'),
             Widget::table('timeline', 'Timeline', [
                 Widget::field('at', 'At (ms)', 'number'),
                 Widget::field('type', 'Type', 'tag'),
@@ -182,6 +181,13 @@ class RequestTracesController extends Controller
                 'entry' => Widget::link((string) $entry->message, $this->entryUrl($entry)),
             ], $this->queries->entries($uuid)), empty: 'No other entries recorded during the request.'),
         ]);
+    }
+
+    protected function note(): string
+    {
+        $limit = (int) RequestTracesModule::config('per_minute', 10);
+
+        return "At most {$limit} request traces are kept each minute, with the values of their queries. Tracing starts once the request is routed: queries run by global middleware are not recorded.";
     }
 
     protected function entryUrl(stdClass $entry): ?string
