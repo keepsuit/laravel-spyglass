@@ -26,6 +26,9 @@ it('keeps entries when the application transaction rolls back', function () {
 })->skip($sharesApplicationConnection, 'SQLite storage shares the application connection');
 
 it('opens the storage connection only when there is something to store', function () {
+    // The first test of a process migrates the schema through this connection in setUp.
+    DB::purge('spyglass');
+
     Route::get('/idle', fn () => 'ok');
     Route::get('/record', function () {
         Spyglass::insert('spyglass_test_entries', ['name' => 'a']);
