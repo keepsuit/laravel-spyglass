@@ -241,6 +241,41 @@ function RequestTraceTools() {
     return null;
 }
 
+function HttpCallTools() {
+    useRead({
+        name: 'spyglass_http_calls',
+        title: 'Failed HTTP calls',
+        description:
+            "Failed outgoing calls of Laravel's HTTP client since `since`, newest first, or one failed call with the sources and latest failed calls of its group when `id` is given. Never bodies or headers; query string values are masked.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                id: { type: 'integer', minimum: 1, description: 'Id of the failed call.' },
+                status: text('Only this response status, such as 503, or connection for connection failures.'),
+                host: text('Only calls to this host.'),
+                since,
+                scope,
+                limit,
+            },
+        },
+        path: ({ id, ...input }) => (id ? [`http-calls/${segment(String(id))}`, {}] : ['http-calls', input]),
+    });
+
+    return null;
+}
+
+function HealthTools() {
+    useRead({
+        name: 'spyglass_health',
+        title: 'Health checks',
+        description: 'Runs the health checks now: databases, caches, queues, versions and the checks of the modules, with the stored security advisories once enabled.',
+        inputSchema: { type: 'object', properties: {} },
+        path: () => ['health', {}],
+    });
+
+    return null;
+}
+
 const ruleId = { type: 'integer', minimum: 1, description: 'Id of the trace rule, from the rules of spyglass_request_traces.' } as const;
 const rule = {
     pattern: text('A route name, or a path or route URI starting with `/`; `*` matches any part.'),
@@ -275,7 +310,9 @@ export const moduleTools: Record<string, ComponentType> = {
     queue: QueueTools,
     schedule: ScheduleTools,
     logs: LogTools,
+    'http-calls': HttpCallTools,
     'request-traces': RequestTraceTools,
+    health: HealthTools,
 };
 
 let dialogs = 0;

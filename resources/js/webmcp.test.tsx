@@ -57,6 +57,25 @@ describe('WebMCP tools', () => {
         expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/request-traces?format=agent&scope=acme&limit=5', '/api/request-traces/a%2Fb?format=agent']);
     });
 
+    it('reads the failed HTTP calls, or one of them by id, and the health checks', async () => {
+        const registerTool = provide();
+        mount(['http-calls', 'health']);
+        const tools = registerTool.mock.calls.map(([tool]) => tool);
+
+        expect(tools.map((tool) => tool.name)).toEqual(['spyglass_http_calls', 'spyglass_health']);
+        expect(tools.every((tool) => tool.annotations.readOnlyHint)).toBe(true);
+
+        const fetch = respond('{"items":[]}');
+        await tools[0].execute({ status: '503', host: 'api.stripe.com', limit: 5 }, call);
+        await tools[0].execute({ id: 7, status: '503' }, call);
+        await tools[1].execute({}, call);
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+            '/api/http-calls?format=agent&status=503&host=api.stripe.com&limit=5',
+            '/api/http-calls/7?format=agent',
+            '/api/health?format=agent',
+        ]);
+    });
+
     it('registers the tools of the mounted modules only, and unregisters them on unmount', async () => {
         const registerTool = provide();
         const { unmount } = mount(['overview', 'queue', 'logs']);
