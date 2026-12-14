@@ -182,6 +182,8 @@ A request is traced when a trace rule matches it, or when the `Spyglass::traceWh
 - **Trace rules** are created, edited and deleted in the "Trace rules" table of the module's page, the first two in a dialog. A pattern starting with `/` matches the path or the route URI (`/orders/*`, `/orders/{order}`), any other the route name (`orders.*`); `*` matches any part. A rule can be limited to one user id and one scope, and stops after its minutes (60 by default) or once it has kept its maximum of request traces (50 by default). Changing a rule replaces its pattern, user and scope, restarts its expiry when minutes are given and keeps its count of request traces.
 - **`traceWhen()`** covers what a rule cannot express. It receives the request once it is routed.
 
+Each request trace says what chose it: the number of its rule, such as `#3`, with the pattern on hover, or `Code` for `traceWhen()`. Agent reports give `traced_by` (`rule #3` or `code`) and the rule's pattern.
+
 ```php
 use Illuminate\Http\Request;
 use Keepsuit\Spyglass\Facades\Spyglass;

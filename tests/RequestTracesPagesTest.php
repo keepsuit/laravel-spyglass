@@ -41,13 +41,14 @@ it('lists the request traces with their summary, and the trace rules with forms 
             'route' => 'GET /orders/{order}',
             'status' => '200',
             'events' => 1,
-            'rule' => 'Spyglass::traceWhen()',
+            'traced_by' => ['label' => 'Code', 'url' => null, 'title' => 'Spyglass::traceWhen()'],
         ])
         ->and($traces['link'])->toBe('request-traces/{uuid}')
         ->and(pageWidget($page, 'rules')['rows'][0])->toMatchArray([
             'id' => $rule,
             'pattern' => 'orders.*',
             'scope_label' => 'acme',
+            'number' => "#{$rule}",
             'traces' => '0 of 5',
             'status' => 'active',
         ])
@@ -152,7 +153,7 @@ it('reads the summary of a trace only from the start of its body, not from its h
 
     Route::get('/ruled', fn () => 'ok');
     $this->postJson('/spyglass/api/request-traces/rules', ['pattern' => '/rul"ed'])->assertCreated();
-    $this->postJson('/spyglass/api/request-traces/rules', ['pattern' => '/ruled'])->assertCreated();
+    $ruled = $this->postJson('/spyglass/api/request-traces/rules', ['pattern' => '/ruled'])->assertCreated()->json('id');
 
     $this->withHeaders(['Rule' => 'forged', 'Rule-Id' => '99', 'Events' => '1000'])->get('/plain')->assertOk();
     Spyglass::traceWhen(null);
@@ -160,6 +161,7 @@ it('reads the summary of a trace only from the start of its body, not from its h
 
     $rows = pageWidget($this->getJson('/spyglass/api/request-traces')->json(), 'traces')['rows'];
 
-    expect(array_column($rows, 'rule'))->toBe(['/ruled', 'Spyglass::traceWhen()'])
+    expect(array_column(array_column($rows, 'traced_by'), 'label'))->toBe(["#{$ruled}", 'Code'])
+        ->and($rows[0]['traced_by']['title'])->toBe('/ruled')
         ->and($rows[1]['events'])->toBe(0);
 });

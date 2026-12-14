@@ -51,7 +51,7 @@ class RequestTracesController extends Controller
         $traces = $this->queries->traces(page: $this->page($request));
         $rows = $this->rows(array_map(fn (array $trace) => [
             ...$trace,
-            'rule' => $trace['rule'] ?? RequestTracesModule::TRACE_WHEN,
+            'traced_by' => self::tracedBy($trace),
             'events' => $trace['dropped'] ? "{$trace['events']} (+{$trace['dropped']} dropped)" : $trace['events'],
         ], array_map(RequestTraceQueries::row(...), $traces->items())));
 
@@ -65,16 +65,17 @@ class RequestTracesController extends Controller
                 Widget::field('user_id', 'User'),
                 Widget::field('scope_label', 'Scope'),
                 Widget::field('events', 'Events', 'number'),
-                Widget::field('rule', 'Rule', 'code'),
+                Widget::field('traced_by', 'Traced by', 'link'),
             ], $rows, $traces, link: 'request-traces/{uuid}', empty: RequestTracesModule::rules() ? 'No request traces kept: add a trace rule below.' : 'No request traces kept: Spyglass::traceWhen() chooses the requests to trace.', note: $this->note()),
             RequestTracesModule::rules() ? Widget::table('rules', 'Trace rules', [
+                Widget::field('number', 'Rule', 'code'),
                 Widget::field('pattern', 'Pattern', 'code'),
                 Widget::field('user_id', 'User'),
                 Widget::field('scope_label', 'Scope'),
                 Widget::field('traces', 'Request traces'),
                 Widget::field('expires_at', 'Expires at', 'datetime'),
                 Widget::field('status', 'Status', 'status', self::RULE_TONES),
-            ], $this->rows(array_map(fn (array $rule) => [...$rule, 'traces' => "{$rule['traces_count']} of {$rule['max_traces']}"], $this->queries->rules())),
+            ], $this->rows(array_map(fn (array $rule) => [...$rule, 'number' => "#{$rule['id']}", 'traces' => "{$rule['traces_count']} of {$rule['max_traces']}"], $this->queries->rules())),
                 actions: [
                     Widget::action('edit', 'Edit', 'request-traces/rules/{id}', self::ruleFields(edit: true)),
                     Widget::action('delete', 'Delete', 'request-traces/rules/{id}/delete'),
@@ -99,6 +100,20 @@ class RequestTracesController extends Controller
                 : ['key' => 'minutes', 'label' => 'Minutes', 'type' => 'number', 'placeholder' => '60'],
             ['key' => 'max_traces', 'label' => 'Request traces', 'type' => 'number', 'placeholder' => '50'],
         ];
+    }
+
+    /**
+     * The rule that chose the request trace, by number, its pattern on hover: the pattern was saved with the trace,
+     * so it outlives the rule.
+     *
+     * @param  array<string, mixed>  $trace
+     * @return array{label: string, url: null, title: ?string}
+     */
+    protected static function tracedBy(array $trace): array
+    {
+        return isset($trace['rule_id'])
+            ? ['label' => "#{$trace['rule_id']}", 'url' => null, 'title' => is_string($trace['rule'] ?? null) ? $trace['rule'] : null]
+            : ['label' => 'Code', 'url' => null, 'title' => 'Spyglass::traceWhen()'];
     }
 
     protected function abortWithoutRules(): void
@@ -139,12 +154,12 @@ class RequestTracesController extends Controller
                 Widget::field('duration_ms', 'Duration', 'duration'),
                 Widget::field('user_id', 'User'),
                 Widget::field('scope_label', 'Scope'),
-                Widget::field('rule', 'Rule', 'code'),
+                Widget::field('traced_by', 'Traced by', 'link'),
                 Widget::field('dropped', 'Events dropped', 'number'),
                 Widget::field('headers', 'Headers', 'json'),
                 Widget::field('body', 'Body', 'json'),
                 Widget::field('context', 'Context', 'json'),
-            ], [...$trace, 'rule' => $trace['rule'] ?? RequestTracesModule::TRACE_WHEN], note: $this->note(), prompt: 'request-traces/'.rawurlencode($uuid).'?format=agent-markdown'),
+            ], [...$trace, 'traced_by' => self::tracedBy($trace)], note: $this->note(), prompt: 'request-traces/'.rawurlencode($uuid).'?format=agent-markdown'),
             Widget::table('timeline', 'Timeline', [
                 Widget::field('at', 'At (ms)', 'number'),
                 Widget::field('type', 'Type', 'tag'),

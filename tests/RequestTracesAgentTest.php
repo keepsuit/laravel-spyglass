@@ -52,7 +52,8 @@ it('lists the request traces of a scope with their summary', function () {
             'status' => '500',
             'scope' => 'acme',
             'events' => 3,
-            'rule' => 'Spyglass::traceWhen()',
+            'traced_by' => 'code',
+            'rule' => null,
         ])
         ->and($report['items'][0]['uuid'])->toBeString()
         ->and($report['has_more'])->toBeFalse();
@@ -72,6 +73,16 @@ it('lists the trace rules with the request traces', function () {
         'max_traces' => 50,
         'status' => 'active',
     ]]);
+
+    Spyglass::traceWhen(null);
+    Route::get('/orders', function () {
+        Context::add('tenant', 'acme');
+
+        return 'ok';
+    });
+    $this->get('/orders')->assertOk();
+
+    expect(traceJson()['items'][0])->toMatchArray(['traced_by' => "rule #{$rule}", 'rule' => '/orders']);
 });
 
 it('shows a request trace with its timeline and entries, without bindings, headers, body or mail recipients', function () {

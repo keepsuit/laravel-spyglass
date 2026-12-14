@@ -65,9 +65,6 @@ class RequestTracesModule extends Module
         app()->terminating($recorder->terminate(...));
     }
 
-    /** Shown for a request trace that no rule chose. */
-    public const string TRACE_WHEN = 'Spyglass::traceWhen()';
-
     /**
      * A request trace, with its scope label, as an agent report lists it.
      *
@@ -88,7 +85,8 @@ class RequestTracesModule extends Module
             'scope_label' => $trace['scope_label'] ?? null,
             'events' => $trace['events'],
             'dropped' => $trace['dropped'],
-            'rule' => $trace['rule'] ?? self::TRACE_WHEN,
+            'traced_by' => $trace['rule_id'] === null ? 'code' : "rule #{$trace['rule_id']}",
+            'rule' => $trace['rule'],
         ];
     }
 
