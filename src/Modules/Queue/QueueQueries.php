@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Queue;
 use Keepsuit\Spyglass\Spyglass;
+use Keepsuit\Spyglass\Support\Buckets;
 use Keepsuit\Spyglass\Support\Candidates;
 use Keepsuit\Spyglass\Support\QueueName;
 use Throwable;
@@ -68,7 +69,7 @@ class QueueQueries
     public function totals(CarbonInterface $from, CarbonInterface $to, array $groupBy = ['queue'], array $filters = [], int $limit = 100): Collection
     {
         return $this->aggregates($from, $to, $this->groupColumns($groupBy), $filters)
-            ->orderByRaw('sum(processed) + sum(failed) + sum(released) + sum(timed_out) desc')
+            ->orderByRaw("sum(case when kind <> 'queue:queued' then count else 0 end) desc")
             ->limit($this->clamp($limit, 1000))
             ->get()
             ->map($this->castCounters(...));
@@ -234,15 +235,27 @@ class QueueQueries
      */
     public function queues(CarbonInterface $since, ?int $limit = self::MAX_QUEUES): Collection
     {
-        return $this->spyglass->connection()->table(QueueModule::AGGREGATES)
+        return $this->spyglass->connection()->table(Buckets::TABLE)
+            ->whereIn('kind', QueueModule::kinds())
             ->where('scope', '')
             ->where('bucket', '>=', Spyglass::utc($since))
             ->distinct()
-            ->orderBy('connection')
-            ->orderBy('queue')
+            ->orderBy('tag')
             ->when($limit !== null, fn (Builder $query) => $query->limit((int) $limit))
-            ->get(['connection', 'queue'])
-            ->map(fn (object $row) => ['connection' => (string) $row->connection, 'queue' => (string) $row->queue]);
+            ->pluck('tag')
+            ->map(fn ($tag) => self::queue((string) $tag));
+    }
+
+    /**
+     * The connection and queue of a `connection:queue` tag, split at the first `:` as Laravel splits `connection:queue`.
+     *
+     * @return array{connection: string, queue: string}
+     */
+    protected static function queue(string $tag): array
+    {
+        [$connection, $queue] = explode(':', $tag, 2) + [1 => ''];
+
+        return ['connection' => $connection, 'queue' => $queue];
     }
 
     /**
@@ -408,13 +421,12 @@ class QueueQueries
     }
 
     /**
-     * Rows added from the failer have no exception class or fingerprint, stored as empty strings.
+     * Rows added from the failer have no fingerprint, and no exception class when it cannot be read.
      */
     protected function failedJobsTable(): Builder
     {
         return $this->spyglass->connection()->table(QueueModule::FAILED_JOBS)
-            ->select(['id', 'uuid', 'connection', 'queue', 'job', 'attempts', 'scope', 'context', 'failed_at'])
-            ->selectRaw("nullif(exception_class, '') as exception_class, nullif(fingerprint, '') as fingerprint");
+            ->select(['id', 'uuid', 'connection', 'queue', 'job', 'attempts', 'exception_class', 'fingerprint', 'scope', 'context', 'failed_at']);
     }
 
     protected function forgetIndexRow(string $uuid, ?CarbonInterface $failedBefore = null): void
@@ -431,31 +443,51 @@ class QueueQueries
      */
     protected function aggregates(CarbonInterface $from, CarbonInterface $to, array $groups, array $filters): Builder
     {
-        return $this->spyglass->connection()->table(QueueModule::AGGREGATES)
+        [$connection, $queue] = [$filters['connection'] ?? null, $filters['queue'] ?? null];
+
+        return $this->spyglass->connection()->table(Buckets::TABLE)
             ->select($groups)
-            ->selectRaw('sum(queued) as queued, sum(processed) as processed, sum(failed) as failed, sum(released) as released, '
-                .'sum(timed_out) as timed_out, sum(duration_sum) as duration_sum, max(duration_max) as duration_max')
+            // A column per counter, as the dashboard reads them.
+            ->selectRaw("sum(case when kind = 'queue:queued' then count else 0 end) as queued, "
+                ."sum(case when kind = 'queue:processed' then count else 0 end) as processed, "
+                ."sum(case when kind = 'queue:failed' then count else 0 end) as failed, "
+                ."sum(case when kind = 'queue:released' then count else 0 end) as released, "
+                ."sum(case when kind = 'queue:timed_out' then count else 0 end) as timed_out, "
+                .'sum(sum) as duration_sum, max(max) as duration_max')
+            ->whereIn('kind', QueueModule::kinds())
             ->whereBetween('bucket', [Spyglass::utc($from), Spyglass::utc($to)])
             // Unfiltered reads take the total rows: summing scoped rows too would count jobs twice.
-            ->where($this->filters($filters + ['scope' => '']))
+            ->where('scope', $filters['scope'] ?? '')
+            ->when(isset($filters['job']), fn (Builder $query) => $query->where('subject', $filters['job'] ?? null))
+            ->when($connection !== null && $queue !== null, fn (Builder $query) => $query->where('tag', "{$connection}:{$queue}"))
+            ->when(($connection === null) !== ($queue === null), fn (Builder $query) => $query->whereRaw($this->tagPart($connection !== null).' = ?', [$connection ?? $queue]))
             ->when($groups !== [], fn (Builder $query) => $query->groupBy($groups));
     }
 
     /**
-     * Queue names are only unique within a connection.
+     * The connection (before the first `:` of the tag) or the queue (after it), in SQL: the column's collation decides
+     * case, as for the failed jobs filter.
+     *
+     * @return literal-string
+     */
+    protected function tagPart(bool $connection): string
+    {
+        return match ($this->spyglass->connection()->getDriverName()) {
+            'mysql', 'mariadb' => $connection ? "substring_index(tag, ':', 1)" : "substr(tag, locate(':', tag) + 1)",
+            'pgsql' => $connection ? "split_part(tag, ':', 1)" : "substr(tag, strpos(tag, ':') + 1)",
+            default => $connection ? "substr(tag, 1, instr(tag, ':') - 1)" : "substr(tag, instr(tag, ':') + 1)",
+        };
+    }
+
+    /**
+     * The tag holds the connection and the queue: queue names are only unique within a connection.
      *
      * @param  list<'queue'|'job'>  $groupBy
      * @return list<string>
      */
     protected function groupColumns(array $groupBy): array
     {
-        $columns = [];
-
-        foreach ($groupBy as $group) {
-            array_push($columns, ...($group === 'queue' ? ['connection', 'queue'] : ['job']));
-        }
-
-        return $columns;
+        return array_map(fn (string $group) => $group === 'queue' ? 'tag' : 'subject', $groupBy);
     }
 
     /**
@@ -468,19 +500,23 @@ class QueueQueries
     }
 
     /**
-     * Sums come back as strings on some drivers.
+     * Sums come back as strings on some drivers. The tag and subject become `connection`, `queue` and `job`.
      *
      * @return array<string, mixed>
      */
     protected function castCounters(object $row): array
     {
         $row = (array) $row;
+        $groups = [
+            ...(isset($row['tag']) ? self::queue((string) $row['tag']) : []),
+            ...(isset($row['subject']) ? ['job' => (string) $row['subject']] : []),
+        ];
 
         foreach (self::COUNTERS as $column) {
             $row[$column] = (int) $row[$column];
         }
 
-        return $row;
+        return [...$groups, ...array_diff_key($row, ['tag' => true, 'subject' => true])];
     }
 
     /**

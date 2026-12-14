@@ -62,7 +62,7 @@ php artisan vendor:publish --tag="spyglass-migrations"
 php artisan migrate
 ```
 
-When upgrading from 0.2, publish the tag again and run `php artisan migrate`: it adds `create_spyglass_alerts_table`, which creates `spyglass_alerts`, and leaves the migration already published as it is.
+When upgrading, publish the tag again and run `php artisan migrate`: it adds the migrations of the new version, such as `create_spyglass_alerts_table` from 0.3 or `update_spyglass_tables_for_0_5` from 0.5, and leaves those already published as they are. The [changelog](CHANGELOG.md) lists the steps of each version.
 
 The tables are created on the `SPYGLASS_DB_CONNECTION` connection, or on the default connection when it is not set. In a multi-tenant application, keep the migration with the central migrations (for example `database/migrations`, not a tenant migrations path): Spyglass stores the entries of every tenant in one place, filterable by scope.
 
@@ -496,7 +496,7 @@ The module's static `name()` is its key in URLs and in the API, and the kind of 
 | `alerts(): array` | Its alert conditions, a list of `Condition` (see [Alert conditions](#alert-conditions)) |
 | `metrics(): array` | Its metric families on the metrics endpoint, a list of `Family` (see [Metric families](#metric-families)) |
 | `healthChecks(): array` | Its health checks, a list of `Check` (see [Health checks](#health-checks)) |
-| `prunable(): array` | Tables pruned by `spyglass:prune`: `[table => ['column' => ..., 'retention' => key, 'kind' => ...]]` deletes the rows whose datetime column (in UTC) is older than `retention.{key}` days, only those of `kind` when it is set |
+| `prunable(): array` | Tables pruned by `spyglass:prune`: `[table => ['column' => ..., 'retention' => key, 'kind' => ...]]` deletes the rows whose datetime column (in UTC) is older than `retention.{key}` days, only those of `kind` when it is set, a kind or a list of kinds |
 | `prune(): array` | Cleanup that a retention cannot express, run by `spyglass:prune`. Returns the outcome by table: a count of deleted rows, or a text |
 | `static config(string $key, mixed $default = null)` | Reads an option from the module's entry in `spyglass.modules` |
 
@@ -518,11 +518,25 @@ Write entries through the Spyglass buffer, never straight to the database: it st
 
 A module stores its entries in one of two ways:
 
-- **The shared tables.** `spyglass_entries` holds single entries and `spyglass_groups` counts per group, both told apart by `kind`: the module's name, optionally followed by `:` and a suffix (`deploys`, `deploys:failed`), 16 characters at most. Their schema is part of the experimental API: read it in the package migration. `spyglass_entries` requires `kind`, `signature` (40 characters, such as a `sha1()`), `recorded_at` and `message`. `spyglass_groups` is unique on `kind`, `signature`, `source_type` and `source_hash` (both `''` on the total row) and requires `last_seen_at`. Give `prunable()` the `kind`, so pruning leaves the other modules' rows alone.
+- **The shared tables.** `spyglass_entries` holds single entries, `spyglass_groups` counts per group and `spyglass_buckets` counters per time bucket, all told apart by `kind`: the module's name, optionally followed by `:` and a suffix (`deploys`, `deploys:failed`), 16 characters at most. Their schema is part of the experimental API: read it in the package migrations. In all three, `tag` is a short, indexed category to filter on, such as a log level, an HTTP status, an exception class or a queue. `spyglass_entries` requires `kind`, `signature` (40 characters, such as a `sha1()`), `recorded_at` and `message`. `spyglass_groups` is unique on `kind`, `signature`, `source_type` and `source_hash` (both `''` on the total row) and requires `last_seen_at`. `spyglass_buckets` is unique on `kind`, `bucket`, `scope`, `tag` and `subject`, so `Spyglass::upsert()` counts into it. Give `prunable()` the `kind`, or the list of the module's kinds, so pruning leaves the other modules' rows alone.
 
-  In `spyglass_entries`, a custom kind can use `level` (16 characters), `message` (text), `body` (text or JSON, up to 16 MB), `source_type` (16), `source` (text), `source_id` (64), `route` (255), `user_id` (191) and `cause_class` (255) / `cause_message` (text) with meanings of its own. `scope` and `context` are reserved: `Spyglass::insert()` fills them from the Context keys, so a module's own context goes in `body`.
+  In `spyglass_entries`, a custom kind can use `tag` (64 characters), `message` (text), `body` (text or JSON, up to 16 MB), `source_type` (16), `source` (text), `source_id` (64), `route` (255) and `user_id` (191) with meanings of its own. `scope` and `context` are reserved: `Spyglass::insert()` fills them from the Context keys, so a module's own context goes in `body`.
 
-  Datetimes in the shared tables are UTC with milliseconds: write and compare them as `Spyglass::stamp($time)`. On SQLite, a value to the second compares as earlier than the same second with milliseconds.
+  In `spyglass_groups`, a custom kind can use `tag` (255), `message` (text), `data` (JSON) for the values it shows but never filters on, `count`, `first_seen_at`, and `resolved_at` as a state of its own.
+
+  In `spyglass_buckets`, `bucket` is a UTC datetime cut to the bucket size the module chooses, `scope` is `''` on the total of every scope, `tag` (191) and `subject` (255) are its two dimensions, both `''` by default, and `count`, `sum` and `max` its counters. `Spyglass::upsert()` captures no context: write the total row, and a row per scope only when the module keeps them, with `scope` in the key. The Queue module writes a row per outcome, as `queue:processed`, with the `connection:queue` as `tag`, the job class as `subject` and the duration as `sum` and `max`:
+
+  ```php
+  Spyglass::upsert('spyglass_buckets', [
+      'kind' => 'deploys:finished',
+      'bucket' => Spyglass::utc(now('UTC')->startOfHour()),
+      'scope' => '',
+      'tag' => $environment,
+      'subject' => $application,
+  ], increment: ['count' => 1, 'sum' => $milliseconds], max: ['max' => $milliseconds]);
+  ```
+
+  Datetimes in the shared tables are UTC with milliseconds: write and compare them as `Spyglass::stamp($time)`. On SQLite, a value to the second compares as earlier than the same second with milliseconds. The `bucket` of `spyglass_buckets` is the exception, to the second: write it as `Spyglass::utc($time)`.
 - **Tables of its own.** Create them with standard Laravel migrations in the package or application, on the Spyglass connection: return `Spyglass::connectionName()` from the migration's `getConnection()`, as the Spyglass migration does. Write their datetimes in UTC: `Spyglass::utc($time)` for a column to the second, such as Laravel's `dateTime()`, `Spyglass::stamp($time)` for a column with milliseconds, `dateTime(precision: 3)`.
 
 ### Pages

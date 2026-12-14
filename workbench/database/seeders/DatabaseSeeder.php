@@ -104,17 +104,25 @@ class DatabaseSeeder extends Seeder
                 $processed = (int) round($rate * (0.4 + 0.6 * sin(((int) $bucket->format('G') - 6) / 24 * 2 * M_PI) ** 2) + $b * 13 % 5);
                 $failed = ($b * 31 + $rate) % 23 === 0 ? 1 + $b % 3 : 0;
 
-                $rows[] = [
-                    'bucket' => $bucket->format('Y-m-d H:i:s'), 'connection' => 'database', 'queue' => $queue, 'job' => $job,
-                    'queued' => $processed + $failed, 'processed' => $processed, 'failed' => $failed,
-                    'released' => $b % 17 === 0 ? 1 : 0, 'timed_out' => $b % 61 === 0 ? 1 : 0,
-                    'duration_sum' => $processed * 340, 'duration_max' => 200 + $b * 97 % 4000,
+                $counters = [
+                    'queued' => [$processed + $failed, 0, 0],
+                    'processed' => [$processed, $processed * 340, 200 + $b * 97 % 4000],
+                    'failed' => [$failed, 0, 0],
+                    'released' => [$b % 17 === 0 ? 1 : 0, 0, 0],
+                    'timed_out' => [$b % 61 === 0 ? 1 : 0, 0, 0],
                 ];
+
+                foreach (array_filter($counters, fn (array $counter) => $counter[0] > 0) as $counter => [$count, $sum, $max]) {
+                    $rows[] = [
+                        'kind' => "queue:{$counter}", 'bucket' => $bucket->format('Y-m-d H:i:s'), 'tag' => "database:{$queue}", 'subject' => $job,
+                        'count' => $count, 'sum' => $sum, 'max' => $max,
+                    ];
+                }
             }
         }
 
         foreach (array_chunk($rows, 200) as $chunk) {
-            DB::table('spyglass_queue_aggregates')->insert($chunk);
+            DB::table('spyglass_buckets')->insert($chunk);
         }
 
         $failures = [
@@ -158,7 +166,7 @@ class DatabaseSeeder extends Seeder
             $last = $this->now->copy()->subMinutes($count % 50 + 3);
 
             DB::table('spyglass_groups')->insert([
-                'kind' => 'exception', 'signature' => $fingerprint, 'class' => $class, 'message' => $message, 'file' => $file, 'line' => $line,
+                'kind' => 'exception', 'signature' => $fingerprint, 'tag' => $class, 'message' => $message, 'data' => json_encode(['file' => $file, 'line' => $line]),
                 'count' => $count, 'first_seen_at' => $this->at($this->now->copy()->subDays(6)), 'last_seen_at' => $this->at($last),
                 'resolved_at' => $resolved ? $this->at($last->copy()->addMinute()) : null,
             ]);
@@ -177,7 +185,7 @@ class DatabaseSeeder extends Seeder
 
                 DB::table('spyglass_entries')->insert([
                     'kind' => 'exception', 'signature' => $fingerprint, 'recorded_at' => $this->at($last->copy()->subMinutes((int) $minutes)), 'message' => $message,
-                    'body' => json_encode([['file' => $file, 'line' => $line, 'function' => 'handle'], ['file' => 'vendor/laravel/framework/src/Illuminate/Container/BoundMethod.php', 'line' => 36, 'function' => '{closure}']]),
+                    'body' => json_encode(['trace' => [['file' => $file, 'line' => $line, 'function' => 'handle'], ['file' => 'vendor/laravel/framework/src/Illuminate/Container/BoundMethod.php', 'line' => 36, 'function' => '{closure}']], 'cause' => null]),
                     'source_type' => $o % 3 ? 'job' : 'request', 'source' => $o % 3 ? 'App\Jobs\SyncCatalog' : 'POST /checkout',
                     'user_id' => $o % 3 ? null : '1042', 'scope' => "tenant:{$tenant}", 'context' => json_encode(['tenant_id' => $tenant]),
                 ]);
@@ -204,7 +212,7 @@ class DatabaseSeeder extends Seeder
                 $count++;
 
                 DB::table('spyglass_entries')->insert([
-                    'kind' => 'log', 'signature' => $signature, 'level' => $level, 'message' => $message,
+                    'kind' => 'log', 'signature' => $signature, 'tag' => $level, 'message' => $message,
                     'recorded_at' => $this->at($this->now->copy()->subMinutes($i * 23 + 2)),
                     'body' => json_encode(['sku' => 'TS-'.(1000 + $i), 'attempt' => $i % 3 + 1]),
                     'source_type' => $type, 'source' => $source,
@@ -238,7 +246,7 @@ class DatabaseSeeder extends Seeder
                 $count += 3;
 
                 DB::table('spyglass_entries')->insert([
-                    'kind' => 'http-calls', 'signature' => $signature, 'level' => $status,
+                    'kind' => 'http-calls', 'signature' => $signature, 'tag' => $status,
                     'message' => "{$method} {$host}{$path}".($query === null ? '' : "?{$query}"),
                     'recorded_at' => $this->at($this->now->copy()->subMinutes($i * 29 + 4)),
                     'body' => json_encode([

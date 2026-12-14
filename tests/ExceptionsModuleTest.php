@@ -53,12 +53,12 @@ function sameSiteException(string $message = 'Boom'): RuntimeException
 
 function exceptionGroup(): array
 {
-    return toSeconds(exceptionGroupsTable()->sole());
+    return toSeconds(withLocation(exceptionGroupsTable()->sole()));
 }
 
 function exceptionOccurrences(): array
 {
-    return exceptionOccurrencesTable()->orderBy('id')->get()->map(toSeconds(...))->all();
+    return exceptionOccurrencesTable()->orderBy('id')->get()->map(fn (object $row) => toSeconds(withTrace($row)))->all();
 }
 
 function reportAndFlush(Throwable $e): void
@@ -263,7 +263,7 @@ it('stores at most one occurrence per minute and fingerprint, and counts all of 
     SpyglassFacade::flush();
 
     expect(exceptionOccurrences())->toHaveCount(2)
-        ->and(exceptionGroupsTable()->orderBy('class')->pluck('count')->all())->toBe([1, 3]);
+        ->and(exceptionGroupsTable()->orderBy('tag')->pluck('count')->all())->toBe([1, 3]);
 
     $this->travel(61)->seconds();
     reportAndFlush(sameSiteException());
@@ -512,11 +512,11 @@ it('locates an exception thrown in a queued closure at its line, one group per c
     }
     SpyglassFacade::flush();
 
-    expect(exceptionGroupsTable()->orderBy('line')->get()->map(fn (object $group) => ['file' => $group->file, 'line' => (int) $group->line])->all())->toBe([
+    expect(exceptionGroupsTable()->get()->map(fn (object $group) => withLocation($group))->sortBy('line')->map(fn (object $group) => ['file' => $group->file, 'line' => (int) $group->line])->values()->all())->toBe([
         ['file' => 'tests/ExceptionsModuleTest.php', 'line' => $first],
         ['file' => 'tests/ExceptionsModuleTest.php', 'line' => $second],
     ])
-        ->and(exceptionOccurrencesTable()->pluck('trace')->implode(''))->not->toContain('LogicException');
+        ->and(exceptionOccurrencesTable()->pluck('body')->implode(''))->not->toContain('LogicException');
 });
 
 it('names the job after its class, not a display name that can embed ids', function () {

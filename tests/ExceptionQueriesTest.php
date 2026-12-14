@@ -16,7 +16,7 @@ function exceptionQueries(): ExceptionQueries
 
 beforeEach(function () {
     seedExceptionGroup(str_repeat('a', 40), ['last_seen_at' => '2026-03-01 12:00:00'], ['tenant:acme', 'tenant:acme']);
-    seedExceptionGroup(str_repeat('b', 40), ['class' => LogicException::class, 'resolved_at' => '2026-03-02 10:00:00'], ['tenant:other']);
+    seedExceptionGroup(str_repeat('b', 40), ['tag' => LogicException::class, 'resolved_at' => '2026-03-02 10:00:00'], ['tenant:other']);
     seedExceptionGroup(str_repeat('c', 40), ['last_seen_at' => '2026-03-01 11:00:00'], ['tenant:acme', 'tenant:other']);
 });
 
@@ -155,8 +155,8 @@ describe('in a scope', function () {
 });
 
 it('suggests classes and scopes, bounded and in order', function () {
-    seedExceptionGroup(sha1('suggest-logic'), ['class' => LogicException::class], ['tenant:b', 'tenant:a']);
-    seedExceptionGroup(sha1('suggest-domain'), ['class' => DomainException::class], ['tenant:a']);
+    seedExceptionGroup(sha1('suggest-logic'), ['tag' => LogicException::class], ['tenant:b', 'tenant:a']);
+    seedExceptionGroup(sha1('suggest-domain'), ['tag' => DomainException::class], ['tenant:a']);
     Spyglass::connection()->enableQueryLog();
 
     $classes = exceptionQueries()->classes(1000);

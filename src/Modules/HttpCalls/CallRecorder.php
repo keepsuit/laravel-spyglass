@@ -95,7 +95,7 @@ class CallRecorder
             Spyglass::insert(HttpCallsModule::ENTRIES, [
                 'kind' => 'http-calls',
                 'signature' => $call['signature'],
-                'level' => $status,
+                'tag' => $status,
                 'message' => $call['message'],
                 'body' => json_encode($call['body'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
                 'recorded_at' => Spyglass::stamp(Date::now()),

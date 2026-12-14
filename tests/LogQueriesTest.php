@@ -14,11 +14,11 @@ function seedLogEntry(string $message, string $loggedAt, array $values = []): vo
     DB::table(LogsModule::ENTRIES)->insert([
         'kind' => 'log',
         'signature' => sha1($message),
-        'level' => 'error',
+        'tag' => $values['level'] ?? 'error',
         'message' => $message,
         // As stored: compared as strings on SQLite.
         'recorded_at' => $loggedAt.'.000',
-        ...$values,
+        ...array_diff_key($values, ['level' => true]),
     ]);
 }
 

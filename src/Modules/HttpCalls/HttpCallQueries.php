@@ -65,12 +65,12 @@ class HttpCallQueries
     {
         return Candidates::of(
             fn (?array $keys) => $this->spyglass->connection()->table(HttpCallsModule::ENTRIES)
-                ->select('signature', 'level as status')
+                ->select('signature', 'tag as status')
                 ->selectRaw('count(*) as count, max(id) as id, max(message) as message, max(recorded_at) as last_seen_at')
                 ->where('kind', 'http-calls')
                 ->where('recorded_at', '>=', Spyglass::stamp($since))
                 ->when($keys !== null, fn (Builder $query) => $query->whereIn('signature', $keys))
-                ->groupBy('signature', 'level'),
+                ->groupBy('signature', 'tag'),
             $signatures,
             'signature',
             'last_seen_at',
@@ -87,7 +87,7 @@ class HttpCallQueries
      */
     public function hourly(CarbonInterface $from, array $filters = []): array
     {
-        return Buckets::entries('http-calls', $from, fn (Builder $query) => $this->filter($query, $filters), by: 'level');
+        return Buckets::entries('http-calls', $from, fn (Builder $query) => $this->filter($query, $filters), by: 'tag');
     }
 
     /**
@@ -107,7 +107,7 @@ class HttpCallQueries
      */
     public function statuses(int $limit = 100): array
     {
-        return $this->distinct('level', $limit);
+        return $this->distinct('tag', $limit);
     }
 
     /**
@@ -121,7 +121,7 @@ class HttpCallQueries
         }
 
         if (isset($filters['status'])) {
-            $query->where('level', $filters['status']);
+            $query->where('tag', $filters['status']);
         }
 
         if (isset($filters['scope'])) {
@@ -141,7 +141,7 @@ class HttpCallQueries
     }
 
     /**
-     * @param  'scope'|'level'  $column
+     * @param  'scope'|'tag'  $column
      * @return list<string>
      */
     protected function distinct(string $column, int $limit): array
@@ -160,7 +160,7 @@ class HttpCallQueries
     protected function callsTable(): Builder
     {
         return $this->spyglass->connection()->table(HttpCallsModule::ENTRIES)
-            ->select(['id', 'signature', 'level as status', 'message as call', 'body', 'recorded_at as called_at', 'source_type', 'source', 'source_id', 'scope', 'context'])
+            ->select(['id', 'signature', 'tag as status', 'message as call', 'body', 'recorded_at as called_at', 'source_type', 'source', 'source_id', 'scope', 'context'])
             ->where('kind', 'http-calls');
     }
 }

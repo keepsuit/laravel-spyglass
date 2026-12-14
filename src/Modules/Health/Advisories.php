@@ -106,9 +106,9 @@ class Advisories
                     'signature' => $signature,
                     'source_type' => '',
                     'source_hash' => '',
-                    'class' => $package,
+                    'tag' => $package,
                     'message' => $advisory['title'],
-                    'source' => json_encode([
+                    'data' => json_encode([
                         'advisory_id' => $id,
                         'installed_version' => $installed[$package]['pretty'],
                         'affected_versions' => $advisory['affectedVersions'],
@@ -129,7 +129,7 @@ class Advisories
 
             // A stored advisory whose constraint is unreadable now keeps its row as it was, even with a readable copy.
             if (($upserts = array_diff_key($rows, $unreadable)) !== []) {
-                $table()->upsert(array_values($upserts), ['kind', 'signature', 'source_type', 'source_hash'], ['class', 'message', 'source', 'last_seen_at']);
+                $table()->upsert(array_values($upserts), ['kind', 'signature', 'source_type', 'source_hash'], ['tag', 'message', 'data', 'last_seen_at']);
             }
 
             $table()->where('kind', self::KIND)->whereNotIn('signature', [...array_keys($rows), ...array_keys($unreadable)])->delete();
@@ -203,17 +203,17 @@ class Advisories
     {
         $rows = $this->spyglass->connection()->table(Sources::GROUPS)
             ->where('kind', self::KIND)
-            ->orderBy('class')
+            ->orderBy('tag')
             ->orderBy('id')
-            ->get(['signature', 'class', 'message', 'source', 'first_seen_at', 'last_seen_at'])
+            ->get(['signature', 'tag', 'message', 'data', 'first_seen_at', 'last_seen_at'])
             ->all();
 
         return array_values(array_map(function (object $row) {
-            $source = (array) json_decode((string) data_get($row, 'source'), true);
+            $source = (array) json_decode((string) data_get($row, 'data'), true);
 
             return [
                 'signature' => (string) data_get($row, 'signature'),
-                'package' => (string) data_get($row, 'class'),
+                'package' => (string) data_get($row, 'tag'),
                 'title' => (string) data_get($row, 'message'),
                 'advisory_id' => (string) ($source['advisory_id'] ?? ''),
                 'installed_version' => (string) ($source['installed_version'] ?? ''),

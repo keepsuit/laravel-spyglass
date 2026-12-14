@@ -268,7 +268,7 @@ describe('exceptions', function () {
         }
 
         monitor();
-        newExceptionGroup(str_repeat('a', 40), ['class' => LogicException::class, 'last_seen_at' => '2026-03-01 11:58:00']);
+        newExceptionGroup(str_repeat('a', 40), ['tag' => LogicException::class, 'last_seen_at' => '2026-03-01 11:58:00']);
         monitor();
 
         expect(sentAlerts())->toHaveCount(101)->toContain('[Shop] New exception: LogicException');
@@ -630,7 +630,7 @@ it('sends only the conditions on by default when a module has no alerts option',
 
     newExceptionGroup(str_repeat('a', 40));
     alertFailedJob('1', 'App\Jobs\SendInvoice');
-    DB::table('spyglass_entries')->insert(['kind' => 'log', 'signature' => sha1('x'), 'level' => 'critical', 'message' => 'Payment gateway down', 'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v')]);
+    DB::table('spyglass_entries')->insert(['kind' => 'log', 'signature' => sha1('x'), 'tag' => 'critical', 'message' => 'Payment gateway down', 'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v')]);
 
     monitor();
 
@@ -640,7 +640,7 @@ it('sends only the conditions on by default when a module has no alerts option',
 it('alerts for log messages at critical and above, once enabled', function () {
     config()->set(moduleKey('logs').'.alerts.critical', true);
     $log = fn (string $level, string $message) => DB::table('spyglass_entries')->insert([
-        'kind' => 'log', 'signature' => sha1($level.$message), 'level' => $level, 'message' => $message, 'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v'),
+        'kind' => 'log', 'signature' => sha1($level.$message), 'tag' => $level, 'message' => $message, 'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v'),
     ]);
     $log('error', 'Payment declined');
     $log('critical', "Payment gateway down\nStack trace:\n#0 /app/Secret.php");
@@ -808,7 +808,7 @@ describe('channels', function () {
         config()->set('spyglass.alerts.channels', ['chat' => 'ops']);
         $channels['travel'] = 300;
         newExceptionGroup(str_repeat('a', 40));
-        newExceptionGroup(str_repeat('b', 40), ['class' => LogicException::class]);
+        newExceptionGroup(str_repeat('b', 40), ['tag' => LogicException::class]);
 
         monitor();
 
@@ -993,7 +993,7 @@ describe('state', function () {
 
         failAlertDeletes();
         updateExceptionGroup(str_repeat('a', 40), ['resolved_at' => '2026-03-01 11:59:30']);
-        newExceptionGroup(str_repeat('b', 40), ['class' => LogicException::class]);
+        newExceptionGroup(str_repeat('b', 40), ['tag' => LogicException::class]);
         monitor();
         monitor();
 
@@ -1121,7 +1121,7 @@ describe('content', function () {
 
     it('never puts a trace or a context in an alert', function () {
         newExceptionGroup(str_repeat('a', 40), scopes: ['tenant:acme']);
-        DB::table('spyglass_entries')->update(['body' => json_encode([['file' => 'app/Secret.php']]), 'context' => json_encode(['token' => 'secret'])]);
+        DB::table('spyglass_entries')->update(['body' => json_encode(['trace' => [['file' => 'app/Secret.php']], 'cause' => null]), 'context' => json_encode(['token' => 'secret'])]);
 
         monitor();
 

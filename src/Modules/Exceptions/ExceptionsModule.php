@@ -128,15 +128,14 @@ class ExceptionsModule extends Module
                 return [
                     'fingerprint' => $fingerprint,
                     'source' => $source,
-                    'group' => ['class' => Text::clip($e::class, 255), 'message' => $message, 'file' => Text::clip($file), 'line' => $line],
+                    'group' => ['tag' => Text::clip($e::class, 255), 'message' => $message, 'data' => json_encode(['file' => Text::clip($file), 'line' => $line], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)],
                     'now' => $now,
                     'occurrence' => $this->throttle->acquire('spyglass:exception:'.sha1($fingerprint.'|'.$source['scope'])) ? [
                         'kind' => 'exception',
                         'signature' => $fingerprint,
                         'recorded_at' => $now,
                         'message' => $message,
-                        'body' => json_encode($this->trace($e), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
-                        ...$this->cause($e),
+                        'body' => json_encode(['trace' => $this->trace($e), 'cause' => $this->cause($e)], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
                         'user_id' => $this->userId(),
                         ...Arr::except($source, 'name'),
                     ] : null,
@@ -170,9 +169,9 @@ class ExceptionsModule extends Module
     }
 
     /**
-     * @return array{cause_class: ?string, cause_message: ?string}
+     * @return array{class: string, message: string}|null
      */
-    protected function cause(Throwable $e): array
+    protected function cause(Throwable $e): ?array
     {
         $cause = null;
 
@@ -182,9 +181,7 @@ class ExceptionsModule extends Module
             $cause = $previous;
         }
 
-        return $cause === null
-            ? ['cause_class' => null, 'cause_message' => null]
-            : ['cause_class' => Text::clip($cause::class, 255), 'cause_message' => $this->message($cause)];
+        return $cause === null ? null : ['class' => Text::clip($cause::class, 255), 'message' => $this->message($cause)];
     }
 
     protected function message(Throwable $e): string

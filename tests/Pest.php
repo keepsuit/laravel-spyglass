@@ -6,6 +6,8 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\DB;
+use Keepsuit\Spyglass\Modules\Queue\QueueModule;
+use Keepsuit\Spyglass\Support\Buckets;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Tests\Fixtures\TestModule;
 use Keepsuit\Spyglass\Tests\TestCase;
@@ -68,30 +70,60 @@ function runToProcessEnd(string $scenario): Connection
 }
 
 /**
- * Exception group totals, with the columns `ExceptionQueries` returns.
+ * Exception group totals, with the columns `ExceptionQueries` returns but `data` for `file` and `line`: see `withLocation()`.
  */
 function exceptionGroupsTable(?Connection $db = null): Builder
 {
     return ($db ?? DB::connection())->table(Sources::GROUPS)
-        ->select(['id', 'signature as fingerprint', 'class', 'message', 'file', 'line', 'count', 'first_seen_at', 'last_seen_at', 'resolved_at'])
+        ->select(['id', 'signature as fingerprint', 'tag as class', 'message', 'data', 'count', 'first_seen_at', 'last_seen_at', 'resolved_at'])
         ->where('kind', 'exception')
         ->where('source_type', '');
 }
 
+/**
+ * Exception occurrences, with the columns `ExceptionQueries` returns but `body` for `trace` and the cause: see `withTrace()`.
+ */
 function exceptionOccurrencesTable(?Connection $db = null): Builder
 {
     return ($db ?? DB::connection())->table(Sources::ENTRIES)
         ->select([
-            'id', 'signature as fingerprint', 'recorded_at as occurred_at', 'message', 'body as trace', 'cause_class', 'cause_message',
+            'id', 'signature as fingerprint', 'recorded_at as occurred_at', 'message', 'body',
             'source_type', 'source', 'source_id', 'route', 'user_id', 'scope', 'context',
         ])
         ->where('kind', 'exception');
 }
 
+/**
+ * An exception group row with its `data` as `file` and `line`.
+ */
+function withLocation(object $group): object
+{
+    $data = json_decode((string) $group->data, true);
+    unset($group->data);
+    $group->file = $data['file'] ?? null;
+    $group->line = $data['line'] ?? null;
+
+    return $group;
+}
+
+/**
+ * An occurrence row with its `body` as `trace` (JSON), `cause_class` and `cause_message`.
+ */
+function withTrace(object $occurrence): object
+{
+    $body = json_decode((string) $occurrence->body, true);
+    unset($occurrence->body);
+    $occurrence->trace = json_encode($body['trace'] ?? null, JSON_UNESCAPED_SLASHES);
+    $occurrence->cause_class = $body['cause']['class'] ?? null;
+    $occurrence->cause_message = $body['cause']['message'] ?? null;
+
+    return $occurrence;
+}
+
 function logEntriesTable(): Builder
 {
     return DB::table(Sources::ENTRIES)
-        ->select(['id', 'level', 'message', 'body as log_context', 'recorded_at as logged_at', 'source_type', 'source', 'source_id', 'scope', 'context'])
+        ->select(['id', 'tag as level', 'message', 'body as log_context', 'recorded_at as logged_at', 'source_type', 'source', 'source_id', 'scope', 'context'])
         ->where('kind', 'log');
 }
 
@@ -113,10 +145,9 @@ function seedExceptionGroup(string $fingerprint, array $group = [], array $scope
     DB::table(Sources::GROUPS)->insert([
         'kind' => 'exception',
         'signature' => $fingerprint,
-        'class' => RuntimeException::class,
+        'tag' => RuntimeException::class,
         'message' => 'Boom',
-        'file' => 'app/Foo.php',
-        'line' => 1,
+        'data' => json_encode(['file' => 'app/Foo.php', 'line' => 1]),
         'count' => 1,
         'first_seen_at' => '2026-03-01 10:00:00',
         'last_seen_at' => '2026-03-01 10:00:00',
@@ -129,7 +160,7 @@ function seedExceptionGroup(string $fingerprint, array $group = [], array $scope
             'signature' => $fingerprint,
             'recorded_at' => '2026-03-01 10:00:00',
             'message' => 'Boom',
-            'body' => '[]',
+            'body' => '{"trace":[],"cause":null}',
             'source_type' => 'command',
             'scope' => $scope,
         ]);
@@ -142,4 +173,68 @@ function seedExceptionGroup(string $fingerprint, array $group = [], array $scope
 function toSeconds(object $row): array
 {
     return array_map(fn ($value) => is_string($value) && preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/', $value) ? substr($value, 0, 19) : $value, (array) $row);
+}
+
+/**
+ * Store queue counters given as one row per bucket, queue, job and scope, with a column per counter, `duration_sum`
+ * and `duration_max`, as the queue module's `spyglass_buckets` rows. The durations go on the first attempt counter.
+ *
+ * @param  array<string, mixed>|list<array<string, mixed>>  $rows
+ */
+function insertQueueAggregates(array $rows): void
+{
+    $inserts = [];
+
+    foreach (array_is_list($rows) ? $rows : [$rows] as $row) {
+        $counters = array_intersect_key($row, QueueModule::COUNTERS) ?: ['queued' => 0];
+        $durations = ['sum' => $row['duration_sum'] ?? 0, 'max' => $row['duration_max'] ?? 0];
+
+        if (array_keys($counters) === ['queued'] && $durations !== ['sum' => 0, 'max' => 0]) {
+            $counters['processed'] = 0;
+        }
+
+        foreach ($counters as $counter => $count) {
+            $inserts[] = [
+                'kind' => "queue:{$counter}",
+                'bucket' => $row['bucket'],
+                'scope' => $row['scope'] ?? '',
+                'tag' => "{$row['connection']}:{$row['queue']}",
+                'subject' => $row['job'],
+                'count' => $count,
+                ...($counter === 'queued' ? ['sum' => 0, 'max' => 0] : $durations),
+            ];
+
+            if ($counter !== 'queued') {
+                $durations = ['sum' => 0, 'max' => 0];
+            }
+        }
+    }
+
+    foreach (array_chunk($inserts, 100) as $chunk) {
+        DB::table(Buckets::TABLE)->insert($chunk);
+    }
+}
+
+/**
+ * The queue module's `spyglass_buckets` rows, back to one row per bucket, queue, job and scope, with `$columns` among
+ * `bucket`, `connection`, `queue`, `job`, `scope`, a column per counter, `duration_sum` and `duration_max`.
+ *
+ * @param  list<string>|null  $columns
+ * @return list<array<string, mixed>>
+ */
+function queueAggregates(?array $columns = null): array
+{
+    $rows = [];
+
+    foreach (DB::table(Buckets::TABLE)->whereIn('kind', QueueModule::kinds())->orderBy('id')->get() as $row) {
+        [$connection, $queue] = explode(':', $row->tag, 2);
+        $key = implode("\0", [$row->bucket, $row->scope, $row->tag, $row->subject]);
+        $rows[$key] ??= ['bucket' => $row->bucket, 'connection' => $connection, 'queue' => $queue, 'job' => $row->subject, 'scope' => $row->scope]
+            + array_fill_keys(array_keys(QueueModule::COUNTERS), 0) + ['duration_sum' => 0, 'duration_max' => 0];
+        $rows[$key][substr($row->kind, strlen('queue:'))] += (int) $row->count;
+        $rows[$key]['duration_sum'] += (int) $row->sum;
+        $rows[$key]['duration_max'] = max($rows[$key]['duration_max'], (int) $row->max);
+    }
+
+    return array_values(array_map(fn (array $row) => $columns === null ? $row : array_combine($columns, array_map(fn (string $column) => $row[$column], $columns)), $rows));
 }

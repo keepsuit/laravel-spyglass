@@ -66,7 +66,7 @@ it('keeps a trace of a request chosen by traceWhen, with its queries and binding
             'source_type' => 'request',
             'source' => 'GET /orders/{order}?token=***',
             'route' => 'orders.show',
-            'level' => '200',
+            'tag' => '200',
             'message' => 'GET /orders/12',
         ])
         ->and($traces[0]['source_id'])->toBeString()
@@ -202,7 +202,7 @@ it('keeps only the traces keepTraceWhen accepts', function () {
     $this->get('/ok')->assertOk();
     $this->get('/broken')->assertStatus(503);
 
-    expect(array_column(requestTraces(), 'level'))->toBe(['503']);
+    expect(array_column(requestTraces(), 'tag'))->toBe(['503']);
 });
 
 it('keeps at most per_minute traces a minute and max_events events a trace', function () {

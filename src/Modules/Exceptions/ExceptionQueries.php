@@ -49,7 +49,7 @@ class ExceptionQueries
                 ->addSelect(['scoped.count as scoped_count', 'scoped.first_seen_at as scoped_first_seen_at', 'scoped.last_seen_at as scoped_last_seen_at']))
             ->when(($filters['status'] ?? null) === 'unresolved', fn (Builder $query) => $this->whereUnresolved($query))
             ->when(($filters['status'] ?? null) === 'resolved', fn (Builder $query) => $this->whereResolved($query))
-            ->when(isset($filters['class']), fn (Builder $query) => $query->where(ExceptionsModule::GROUPS.'.class', $filters['class'] ?? null))
+            ->when(isset($filters['class']), fn (Builder $query) => $query->where(ExceptionsModule::GROUPS.'.tag', $filters['class'] ?? null))
             ->when($filters['from'] ?? null, fn (Builder $query, CarbonInterface $from) => $query->where("{$table}.last_seen_at", '>=', Spyglass::stamp($from)))
             ->when($sort, fn (Builder $query, array $sort) => $query->orderBy("{$table}.{$sort[0]}", $sort[1] ? 'desc' : 'asc'))
             ->orderByDesc("{$table}.last_seen_at")
@@ -57,6 +57,7 @@ class ExceptionQueries
             ->simplePaginate($this->clamp($perPage), page: $page);
 
         foreach ($groups->items() as $group) {
+            $this->withLocation($group);
             $this->withStatus($group);
 
             if ($scope !== null) {
@@ -85,6 +86,7 @@ class ExceptionQueries
             return null;
         }
 
+        $this->withLocation($group);
         $this->withStatus($group);
 
         if ($scope !== null) {
@@ -110,7 +112,7 @@ class ExceptionQueries
         $groups = ExceptionsModule::GROUPS;
         $from = Spyglass::stamp($since);
 
-        return Candidates::of(
+        return array_map($this->withLocation(...), Candidates::of(
             fn (?array $keys) => $this->whereUnresolved($this->groupsTable())->when(
                 $keys !== null,
                 fn (Builder $query) => $query->whereIn("{$groups}.signature", $keys),
@@ -129,7 +131,7 @@ class ExceptionQueries
             'fingerprint',
             "{$groups}.last_seen_at",
             $this->clamp($limit),
-        );
+        ));
     }
 
     public function countUnresolved(): int
@@ -148,15 +150,16 @@ class ExceptionQueries
     }
 
     /**
-     * Stored occurrences of a group, newest first. `trace` is a JSON list of `{file, line, function}`.
+     * Stored occurrences of a group, newest first. `trace` is a JSON list of `{file, line, function}`, `cause_class` and
+     * `cause_message` those of the cause, if any.
      *
      * @return Paginator<int, object>
      */
     public function occurrences(string $fingerprint, int $perPage = 25, int $page = 1, ?string $scope = null): Paginator
     {
-        return $this->spyglass->connection()->table(ExceptionsModule::OCCURRENCES)
+        $occurrences = $this->spyglass->connection()->table(ExceptionsModule::OCCURRENCES)
             ->select([
-                'id', 'signature as fingerprint', 'recorded_at as occurred_at', 'message', 'body as trace', 'cause_class', 'cause_message',
+                'id', 'signature as fingerprint', 'recorded_at as occurred_at', 'message', 'body',
                 'source_type', 'source', 'source_id', 'route', 'user_id', 'scope', 'context',
             ])
             ->where('kind', 'exception')
@@ -165,6 +168,18 @@ class ExceptionQueries
             ->orderByDesc('recorded_at')
             ->orderByDesc('id')
             ->simplePaginate($this->clamp($perPage), page: $page);
+
+        foreach ($occurrences->items() as $occurrence) {
+            $body = json_decode((string) data_get($occurrence, 'body'), true);
+            $cause = is_array($body['cause'] ?? null) ? $body['cause'] : [];
+            unset($occurrence->body);
+
+            data_set($occurrence, 'trace', json_encode($body['trace'] ?? [], JSON_UNESCAPED_SLASHES));
+            data_set($occurrence, 'cause_class', $cause['class'] ?? null);
+            data_set($occurrence, 'cause_message', $cause['message'] ?? null);
+        }
+
+        return $occurrences;
     }
 
     /**
@@ -231,7 +246,7 @@ class ExceptionQueries
                 ->select('signature')
                 ->where('kind', 'exception')
                 ->where('source_type', '')
-                ->where('class', $filters['class'] ?? null))));
+                ->where('tag', $filters['class'] ?? null))));
     }
 
     /**
@@ -244,11 +259,11 @@ class ExceptionQueries
         return array_values($this->spyglass->connection()->table(ExceptionsModule::GROUPS)
             ->where('kind', 'exception')
             ->where('source_type', '')
-            ->whereNotNull('class')
+            ->whereNotNull('tag')
             ->distinct()
-            ->orderBy('class')
+            ->orderBy('tag')
             ->limit($this->clamp($limit))
-            ->pluck('class')
+            ->pluck('tag')
             ->map(fn ($class) => (string) $class)
             ->all());
     }
@@ -276,7 +291,7 @@ class ExceptionQueries
      */
     protected function groupsTable(): Builder
     {
-        $columns = ['id', 'signature as fingerprint', 'class', 'message', 'file', 'line', 'count', 'first_seen_at', 'last_seen_at', 'resolved_at'];
+        $columns = ['id', 'signature as fingerprint', 'tag as class', 'message', 'data', 'count', 'first_seen_at', 'last_seen_at', 'resolved_at'];
 
         return $this->spyglass->connection()->table(ExceptionsModule::GROUPS)
             ->select(array_map(fn (string $column) => ExceptionsModule::GROUPS.'.'.$column, $columns))
@@ -327,6 +342,20 @@ class ExceptionQueries
         $groups = ExceptionsModule::GROUPS;
 
         return $query->whereNotNull("{$groups}.resolved_at")->whereColumn("{$groups}.last_seen_at", '<=', "{$groups}.resolved_at");
+    }
+
+    /**
+     * `file` and `line` of the group's location, from its `data`.
+     */
+    protected function withLocation(object $group): object
+    {
+        $data = json_decode((string) data_get($group, 'data'), true);
+        unset($group->data);
+
+        data_set($group, 'file', is_array($data) ? $data['file'] ?? null : null);
+        data_set($group, 'line', is_array($data) ? $data['line'] ?? null : null);
+
+        return $group;
     }
 
     protected function withStatus(object $group): object

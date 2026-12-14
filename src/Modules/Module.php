@@ -108,9 +108,9 @@ abstract class Module
 
     /**
      * Tables pruned by `spyglass:prune`: rows whose datetime column (stored in UTC) is older than
-     * `retention.{key}` days of the module config are deleted, only those of `kind` in a shared table.
+     * `retention.{key}` days of the module config are deleted, only those of `kind` (one or a list) in a shared table.
      *
-     * @return array<string, array{column: string, retention: string, kind?: string}>
+     * @return array<string, array{column: string, retention: string, kind?: string|list<string>}>
      */
     public function prunable(): array
     {

@@ -185,7 +185,7 @@ describe('metrics', function () {
         Date::setTestNow('2026-03-01 12:00:00');
         config()->set('app.debug', false);
         Queue::connection('database')->push(new QueueJob);
-        DB::table(QueueModule::AGGREGATES)->insert(['bucket' => '2026-03-01 12:00:00', 'connection' => 'sync', 'queue' => 'default', 'job' => 'A', 'queued' => 1]);
+        insertQueueAggregates(['bucket' => '2026-03-01 12:00:00', 'connection' => 'sync', 'queue' => 'default', 'job' => 'A', 'queued' => 1]);
         $this->artisan('spyglass:monitor')->assertSuccessful();
         seedExceptionGroup(str_repeat('a', 40));
         seedExceptionGroup(str_repeat('b', 40), ['resolved_at' => '2026-03-01 09:00:00']);
@@ -260,7 +260,7 @@ describe('metrics', function () {
     });
 
     it('scrubs label values that are not UTF-8', function () {
-        DB::table(QueueModule::AGGREGATES)->insert(['bucket' => now()->toDateTimeString(), 'connection' => 'database', 'queue' => "bad\xff", 'job' => 'A', 'queued' => 1]);
+        insertQueueAggregates(['bucket' => now()->toDateTimeString(), 'connection' => 'database', 'queue' => "bad\xff", 'job' => 'A', 'queued' => 1]);
 
         $body = $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])->assertOk()->getContent();
 
@@ -270,7 +270,7 @@ describe('metrics', function () {
 
     it('exposes the stuck threshold of each queue', function () {
         config()->set(moduleKey('queue').'.stuck_after', ['*' => 600, 'database:emails' => 60]);
-        DB::table(QueueModule::AGGREGATES)->insert(['bucket' => now()->toDateTimeString(), 'connection' => 'database', 'queue' => 'emails', 'job' => 'A', 'queued' => 1]);
+        insertQueueAggregates(['bucket' => now()->toDateTimeString(), 'connection' => 'database', 'queue' => 'emails', 'job' => 'A', 'queued' => 1]);
 
         $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])
             ->assertSee("# TYPE spyglass_queue_stuck_after_seconds gauge\nspyglass_queue_stuck_after_seconds{connection=\"database\",queue=\"default\"} 600\nspyglass_queue_stuck_after_seconds{connection=\"database\",queue=\"emails\"} 60\n", escape: false);
@@ -357,7 +357,7 @@ describe('metrics', function () {
     });
 
     it('escapes label values', function () {
-        DB::table(QueueModule::AGGREGATES)->insert(['bucket' => now()->toDateTimeString(), 'connection' => 'database', 'queue' => "we\"ird\\q\nx", 'job' => 'A', 'queued' => 1]);
+        insertQueueAggregates(['bucket' => now()->toDateTimeString(), 'connection' => 'database', 'queue' => "we\"ird\\q\nx", 'job' => 'A', 'queued' => 1]);
 
         $this->get('/spyglass/monitoring/metrics', ['Authorization' => 'Bearer metrics-secret'])
             ->assertSee('spyglass_queue_oldest_pending_job_age_seconds{connection="database",queue="we\"ird\\\\q\nx"} 0', escape: false);
