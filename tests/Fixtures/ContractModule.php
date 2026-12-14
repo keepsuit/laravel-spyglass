@@ -48,6 +48,13 @@ class ContractModule extends Module
                 ...Spyglass::captureContext(context: ['tenant' => 'acme']),
             ]);
             Spyglass::upsert('spyglass_test_counters', ['bucket' => 'all', 'name' => 'contract'], values: ['label' => $name], increment: ['count' => 1], max: ['peak' => strlen($name)], min: ['low' => strlen($name)]);
+            Spyglass::upsert('spyglass_buckets', [
+                'kind' => str_starts_with($name, 'failed') ? 'contract:failed' : 'contract',
+                'bucket' => Spyglass::utc(Date::now('UTC')->startOfHour()),
+                'scope' => '',
+                'tag' => 'production',
+                'subject' => 'shop',
+            ], increment: ['count' => 1, 'sum' => strlen($name)], max: ['max' => strlen($name)]);
         });
     }
 
@@ -178,7 +185,10 @@ class ContractModule extends Module
 
     public function prunable(): array
     {
-        return ['spyglass_entries' => ['column' => 'recorded_at', 'retention' => 'entries', 'kind' => 'contract']];
+        return [
+            'spyglass_entries' => ['column' => 'recorded_at', 'retention' => 'entries', 'kind' => 'contract'],
+            'spyglass_buckets' => ['column' => 'bucket', 'retention' => 'entries', 'kind' => ['contract', 'contract:failed']],
+        ];
     }
 
     public function prune(): array

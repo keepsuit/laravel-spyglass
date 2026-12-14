@@ -44,7 +44,7 @@ _Avoid_: User code, project code
 
 **Tag**:
 The short category an **Entry** or a counter is filtered by, with the same meaning in every shared table: a log level, an HTTP status, an exception class, a queue.
-_Avoid_: Level, class, label, category
+_Avoid_: Label, category
 
 **Bucket**:
 A span of time, in UTC, that a counter adds up its **Entries** over, such as the 5 minutes of a queue counter. Each **Module** chooses the size of its buckets.

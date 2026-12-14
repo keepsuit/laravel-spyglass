@@ -44,7 +44,12 @@ it('records through the buffer with insert, upsert and the captured context', fu
         ->and($shared->pluck('message')->all())->toBe(['first', 'failed-second'])
         ->and(Date::parse($shared[0]->recorded_at, 'UTC')->toIso8601ZuluString('millisecond'))->toBe('2026-03-01T12:00:00.000Z')
         ->and(json_decode($shared[0]->context, true))->toBe(['tenant' => 'acme'])
-        ->and([$counter->label, (int) $counter->count, (int) $counter->peak, (int) $counter->low])->toBe(['failed-second', 2, 13, 5]);
+        ->and([$counter->label, (int) $counter->count, (int) $counter->peak, (int) $counter->low])->toBe(['failed-second', 2, 13, 5])
+        ->and(DB::table('spyglass_buckets')->orderBy('kind')->get(['kind', 'bucket', 'tag', 'subject', 'count', 'sum', 'max'])
+            ->map(fn (object $row) => [$row->kind, substr($row->bucket, 0, 19), $row->tag, $row->subject, (int) $row->count, (int) $row->sum, (int) $row->max])->all())->toBe([
+                ['contract', '2026-03-01 12:00:00', 'production', 'shop', 1, 5, 5],
+                ['contract:failed', '2026-03-01 12:00:00', 'production', 'shop', 1, 13, 13],
+            ]);
 });
 
 it('serves its page with every widget and every option', function () {
@@ -177,9 +182,11 @@ it('is pruned by spyglass:prune with its retention and its own cleanup', functio
 
     $this->artisan('spyglass:prune')
         ->expectsOutputToContain('spyglass_entries (contract)')
+        ->expectsOutputToContain('spyglass_buckets (contract, contract:failed)')
         ->expectsOutputToContain('nothing to archive')
         ->assertSuccessful();
 
     expect(DB::table('spyglass_test_entries')->pluck('name')->all())->toBe(['recent'])
-        ->and(DB::table('spyglass_entries')->where('kind', 'contract')->pluck('message')->all())->toBe(['recent']);
+        ->and(DB::table('spyglass_entries')->where('kind', 'contract')->pluck('message')->all())->toBe(['recent'])
+        ->and(DB::table('spyglass_buckets')->pluck('bucket')->map(fn (string $bucket) => substr($bucket, 0, 19))->all())->toBe(['2026-04-01 12:00:00']);
 });

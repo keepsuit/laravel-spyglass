@@ -9,10 +9,13 @@ use Keepsuit\Spyglass\Facades\Spyglass;
 
 /**
  * The 0.5 schema: `tag` in the shared tables, `data` in `spyglass_groups`, `spyglass_buckets` instead of
- * `spyglass_queue_aggregates`. Each step is a statement of its own: MySQL commits every schema change.
+ * `spyglass_queue_aggregates`.
  */
 return new class extends Migration
 {
+    /** One transaction would lock the shared tables, and every request flushing into them, until the rewrite ends. */
+    public $withinTransaction = false;
+
     protected const array COUNTERS = ['queued', 'processed', 'failed', 'released', 'timed_out'];
 
     public function getConnection(): ?string
