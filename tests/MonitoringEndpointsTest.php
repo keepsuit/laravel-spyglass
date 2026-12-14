@@ -206,7 +206,7 @@ describe('metrics', function () {
             ->toContain("spyglass_queue_oldest_pending_job_age_available{connection=\"database\",queue=\"default\"} 1\nspyglass_queue_oldest_pending_job_age_available{connection=\"sync\",queue=\"default\"} 0\n")
             ->toContain("# TYPE spyglass_queue_failed_jobs gauge\nspyglass_queue_failed_jobs 2\n")
             ->toContain("# TYPE spyglass_exception_groups_unresolved gauge\nspyglass_exception_groups_unresolved 2\n")
-            ->toContain("# TYPE spyglass_schedule_failing_tasks gauge\nspyglass_schedule_failing_tasks 1\n")
+            ->toContain("# TYPE spyglass_schedule_tasks_failing gauge\nspyglass_schedule_tasks_failing 1\n")
             ->toContain("spyglass_health_check_status{check=\"debug\",status=\"ok\"} 1\nspyglass_health_check_status{check=\"debug\",status=\"info\"} 0\nspyglass_health_check_status{check=\"debug\",status=\"warning\"} 0\nspyglass_health_check_status{check=\"debug\",status=\"error\"} 0\n")
             ->toContain("spyglass_health_check_status{check=\"environment\",status=\"ok\"} 0\nspyglass_health_check_status{check=\"environment\",status=\"info\"} 1\n")
             ->toEndWith("\n");
@@ -221,7 +221,7 @@ describe('metrics', function () {
 
         expect($body)->not->toContain('spyglass_scheduler_heartbeat_age_seconds')
             ->not->toContain('spyglass_exception_groups_unresolved')
-            ->not->toContain('spyglass_schedule_failing_tasks')
+            ->not->toContain('spyglass_schedule_tasks_failing')
             ->toContain('spyglass_queue_failed_jobs 0')
             ->toContain('spyglass_health_check_status{');
         // One report for the request: they are throttled to one a minute.
