@@ -8,15 +8,32 @@ All notable changes to `laravel-spyglass` will be documented in this file.
 
 Publish and run the new migration (`php artisan vendor:publish --tag=spyglass-migrations`, then `php artisan migrate`), which creates `spyglass_trace_rules`. A published config file leaves the new request traces module out: copy its `Modules\RequestTraces\RequestTracesModule` entry from the package config to use it. The module is off by default.
 
+The monitoring endpoints move under `monitoring`: `health` becomes `monitoring.health` and `metrics` becomes `monitoring.metrics`, with their `enabled`, `token`, `middleware` and `scheduler_late_after` options. Their variables are renamed: `SPYGLASS_HEALTH_ENABLED` and `SPYGLASS_HEALTH_TOKEN` become `SPYGLASS_MONITORING_HEALTH_ENABLED` and `SPYGLASS_MONITORING_HEALTH_TOKEN`, `SPYGLASS_METRICS_ENABLED` and `SPYGLASS_METRICS_TOKEN` become `SPYGLASS_MONITORING_METRICS_ENABLED` and `SPYGLASS_MONITORING_METRICS_TOKEN`. The old keys and variables are not read: a published config file without `monitoring` gets the package default, off, and both endpoints answer 404 until `monitoring` is copied from the package config and the new variables are set. `SPYGLASS_HEALTH_ENABLED` now switches only the Health module.
+
+The metric family `spyglass_schedule_failing_tasks` is renamed `spyglass_schedule_tasks_failing`: update the Prometheus rules and dashboards that read it.
+
+A custom module's `Check` closures must return a `Keepsuit\Spyglass\Health\Result`, built with `Result::ok()`, `info()`, `warning()` or `error()`, instead of the `[status, value, message]` array. A closure that still returns an array is reported as an `error` check, which fails the health endpoint and the `health.error` alert condition.
+
+`spyglass:exception {fingerprint}` becomes `spyglass:exceptions {fingerprint}`. `spyglass:exception` still works as a hidden alias.
+
 ### Added
 
 - **Request traces module.** Off by default. Records everything that happens in the HTTP requests chosen by a trace rule, created, edited and deleted on its page with a pattern on the path, route URI or route name, an optional user and scope, an expiry (1 hour by default) and a maximum of request traces (50 by default), or by the new `Spyglass::traceWhen()` callback. `Spyglass::keepTraceWhen()` keeps only some of them once the response is sent. A request trace holds the request's route, status, duration, user, scope and masked headers (`mask_headers`), the request body only with `capture_body` (16 KB at most, `mask_keys` masked at any depth), and a timeline of queries with their bindings, log messages at every level, exceptions, outgoing HTTP calls, mails and queued jobs. The occurrences, log entries and failed calls recorded during the request take its uuid as source id: the trace lists them, and an occurrence links to its trace. At most 10 request traces a minute and 500 trace events each by default, kept 1 day. Active rules are read from the Spyglass cache store once per request: `rules` set to `false` (`SPYGLASS_REQUEST_TRACE_RULES=false`) leaves only `traceWhen()`, without that read (#28).
 - **Request traces for coding agents.** `spyglass:request-traces` lists the request traces, or shows one with `spyglass:request-traces {uuid}`: its timeline and the entries recorded during it, without the query bindings, request headers and body, and mail recipients. The request traces pages answer `?format=agent` and `agent-markdown`, a request trace has a "Copy prompt" button, the request traces report lists the trace rules, the dashboard registers the `spyglass_request_traces` WebMCP tool and the `spyglass_add_trace_rule`, `spyglass_update_trace_rule` and `spyglass_delete_trace_rule` tools, which ask the user to confirm, and the Boost skill lists the command.
 - `Widget::action()` takes `fields`: the action opens a form in a dialog, then posts the filled fields, which start with their `value` or the row's. `Widget::table()` takes `toolbar` actions, shown by its heading, that act on the table rather than a row.
 
+### Changed
+
+- **Monitoring endpoints configuration.** The health and metrics endpoints are configured under `monitoring.health` and `monitoring.metrics`, as their `{path}/monitoring/...` URLs, with the `SPYGLASS_MONITORING_HEALTH_*` and `SPYGLASS_MONITORING_METRICS_*` variables. `SPYGLASS_HEALTH_ENABLED` no longer switches the health endpoint, only the Health module (#73).
+- The metric family `spyglass_schedule_failing_tasks` is renamed `spyglass_schedule_tasks_failing`, as `spyglass_exception_groups_unresolved` (#73).
+- `spyglass:exceptions {fingerprint}` shows one exception group, as `spyglass:jobs`, `spyglass:http-calls`, `spyglass:request-traces` and `spyglass:schedule` show one item. `spyglass:exception` remains as a hidden alias. The Boost skill and the actions of the failed job reports use the new form (#73).
+- Health checks return a readonly `Keepsuit\Spyglass\Health\Result`, with the `ok()`, `info()`, `warning()` and `error()` constructors, each `(mixed $value = null, ?string $message = null)`, instead of a positional array. The shipped health checks use it too (#73).
+- `Spyglass::cacheStore()`, `withScopeLabels()` and `scopeLabels()` are now `@internal`, and `scopeLabels()` is gone from the facade docblock. The docblocks and the README tell `Spyglass::utc()`, to the second for the tables of a module's own, from `Spyglass::stamp()`, with milliseconds as the shared tables require (#73).
+- The README states what the compatibility of the custom module API covers: the required parameters by position and the optional parameters by name, with new parameters, field types and keys of returned arrays always added as optional. The format of `--json` and `?format=agent` is not covered by semantic versioning and can change in a minor release: the Boost skill ships with the package and follows it (#73).
+
 ### Experimental API
 
-`Widget::action()` gains `fields` and `Widget::table()` gains `toolbar`.
+`Widget::action()` gains `fields` and `Widget::table()` gains `toolbar`. `Result` joins the custom module API, and a `Check` closure returns it instead of an array.
 
 ## [v0.4.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.3.0...v0.4.0) - 2026-12-12
 

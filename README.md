@@ -452,6 +452,8 @@ It does store exception messages, the authenticated user id of an occurrence, lo
 > [!WARNING]
 > Experimental. The API in this section can change in any `0.x` or `1.x` release until a later `1.x` marks it stable: `Module`, `Widget`, `Summary`, `Condition`, `Alert`, `Family`, `Check`, `Result`, the shared tables, and on the `Spyglass` facade `module()`, `enabled()`, `insert()`, `upsert()`, `flush()`, `captureContext()`, `ignore()`, `connection()`, `connectionName()`, `storageAvailable()`, `stamp()` and `utc()`. Anything else in the package is internal.
 
+Compatibility covers the required parameters by position and the optional parameters by name: pass the optional ones as named arguments. New parameters, field types and keys of returned arrays are always added as optional.
+
 An application or a package can add a module of its own: it records its entries through the Spyglass buffer, describes its pages with the same widgets as the shipped modules, without a frontend build, and appears in the overview, in `spyglass:status`, in `spyglass:prune`, in the alerts, in the health checks and in the metrics endpoint.
 
 ### Registering a module
@@ -659,6 +661,8 @@ With Orchestra Testbench, register the provider that calls `Spyglass::module()` 
 ## Coding agents
 
 Spyglass gives a coding agent the same reports as the dashboard, from the console or from the browser. Spyglass never calls an AI model itself.
+
+The format of `--json` and `?format=agent` is not covered by semantic versioning and can change in a minor release. The [Boost skill](#laravel-boost-skill) ships with the package and follows it.
 
 ### Console commands
 
