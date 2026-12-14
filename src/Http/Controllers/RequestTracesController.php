@@ -19,7 +19,6 @@ use stdClass;
  */
 class RequestTracesController extends Controller
 {
-
     public const string RULE_NOTE = 'Traces the requests whose route name, or path or route URI (starting with `/`), matches the pattern; `*` matches any part. User and scope are checked once the request ends. The rule stops after its minutes or its request traces.';
 
     public function __construct(Spyglass $spyglass, protected TraceRules $rules, protected RequestTraceQueries $queries)
