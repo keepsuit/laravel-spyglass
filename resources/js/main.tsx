@@ -256,9 +256,10 @@ function TextFilter({ filter }: { filter: Filter }) {
             filter={(item: Choice, query) => `${item.value} ${item.label}`.toLowerCase().includes(query.trim().toLowerCase())}
             openOnInputClick
         >
-            <label className="flex flex-col gap-1 text-muted">
+            {/* Shrinks below its usual width only to keep a row of filters on one line. */}
+            <label className="flex flex-col gap-1 text-muted sm:max-w-64 sm:flex-1 sm:basis-44">
                 {filter.label}
-                <Autocomplete.InputGroup className="relative w-full sm:w-64">
+                <Autocomplete.InputGroup className="relative w-full">
                     <Autocomplete.Input
                         onKeyDown={(event) => event.key === 'Enter' && apply(event.currentTarget.value)}
                         onBlur={(event) => apply(event.currentTarget.value)}

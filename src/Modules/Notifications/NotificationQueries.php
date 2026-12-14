@@ -13,7 +13,8 @@ use Keepsuit\Spyglass\Support\Buckets;
  *
  * @internal
  *
- * @phpstan-type Filters array{outcome?: string, class?: string, channel?: string, recipient?: string, source?: string, scope?: string, from?: CarbonInterface}
+ * @phpstan-type Filters array{outcome?: string, class?: string, channel?: string, recipient?: string, scope?: string, from?: CarbonInterface}
+ * @phpstan-type CountFilters array{outcome?: string, class?: string, scope?: string}
  */
 class NotificationQueries
 {
@@ -49,7 +50,7 @@ class NotificationQueries
     /**
      * Sends per hour since `$from`, with `bucket` and a count per outcome. Exact: sends past the cap are counted too.
      *
-     * @param  array{class?: string, scope?: string}  $filters
+     * @param  CountFilters  $filters
      * @return list<array<string, mixed>>
      */
     public function hourly(CarbonInterface $from, array $filters = []): array
@@ -66,7 +67,7 @@ class NotificationQueries
     /**
      * The classes sent the most since `$from`, with a count per outcome and `total`.
      *
-     * @param  array{class?: string, scope?: string}  $filters
+     * @param  CountFilters  $filters
      * @return list<array<string, mixed>>
      */
     public function classes(CarbonInterface $from, array $filters = [], int $limit = 10): array
@@ -120,10 +121,6 @@ class NotificationQueries
             $query->where('scope', $filters['scope']);
         }
 
-        if (isset($filters['source'])) {
-            $query->where('source', $filters['source']);
-        }
-
         // Matched in the stored body, encoded as the recorder encodes it: `!` escapes the wildcards. The `,` relies
         // on `channel` never being the body's last key.
         if (isset($filters['channel'])) {
@@ -148,13 +145,14 @@ class NotificationQueries
     }
 
     /**
-     * @param  array{class?: string, scope?: string}  $filters
+     * @param  CountFilters  $filters
      */
     protected function counts(CarbonInterface $from, array $filters): Builder
     {
         return $this->spyglass->connection()->table(Buckets::TABLE)
             ->where('kind', NotificationsModule::KIND)
             ->where('scope', $filters['scope'] ?? '')
+            ->when($filters['outcome'] ?? null, fn (Builder $query, string $outcome) => $query->where('tag', $outcome))
             ->when($filters['class'] ?? null, fn (Builder $query, string $class) => $query->where('subject', $class))
             ->where('bucket', '>=', Spyglass::utc($from));
     }

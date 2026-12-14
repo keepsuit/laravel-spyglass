@@ -227,7 +227,7 @@ use Keepsuit\Spyglass\Modules\Notifications\Send;
 Spyglass::recordSendWhen(fn (Send $send) => $send->class === InvoicePaid::class);
 ```
 
-The page lists the sends, filtered by outcome, class, channel, source, scope and, with `full`, recipient, with the counts per outcome and the classes sent the most. Recipients never leave the dashboard: `spyglass:notifications` and the [agent reports](#coding-agents) show sends without their mail addresses or notifiable. A [request trace](#request-traces) lists the sends recorded during its request. Sends and their counts are kept for `retention.sends` days, 7 by default.
+The page lists the sends, filtered by outcome, class, channel, scope and, with `full`, recipient, with the counts per outcome and the classes sent the most. A send's own page shows its subject, recipients and notifiable; the list shows the recipients only with `full`. Recipients never leave the dashboard: `spyglass:notifications` and the [agent reports](#coding-agents) show sends without their mail addresses or notifiable. A [request trace](#request-traces) lists the sends recorded during its request. Sends and their counts are kept for `retention.sends` days, 7 by default.
 
 ### Security advisories
 

@@ -57,6 +57,26 @@ function sends(string $query = ''): array
 /**
  * A widget of an API page, those of groups included.
  */
+/**
+ * The full class name behind a link cell that shows the short one.
+ *
+ * @param  array{label: string, title?: string}|null  $cell
+ */
+function fullName(?array $cell): ?string
+{
+    return $cell === null ? null : $cell['title'] ?? $cell['label'];
+}
+
+/**
+ * The details page of a send, by field.
+ *
+ * @return array<string, mixed>
+ */
+function sendDetails(int $id): array
+{
+    return collect(notificationsWidget(test()->getJson("/spyglass/api/notifications/{$id}")->assertOk()->json(), 'send')['items'])->pluck('value', 'key')->all();
+}
+
 function notificationsWidget(array $page, string $key): array
 {
     return collect($page['widgets'])->flatMap(fn (array $widget) => [$widget, ...($widget['widgets'] ?? [])])->firstWhere('key', $key)
@@ -75,12 +95,11 @@ it('records a sent mailable with its subject and masked recipients, never its bo
     expect($rows)->toHaveCount(1)
         ->and($rows[0])->toMatchArray([
             'outcome' => 'sent',
-            'class' => OrderShipped::class,
-            'channel' => 'mail',
-            'subject' => 'Your order shipped',
-            'recipients' => 'm***@example.com, a***@example.com',
+            'class' => ['label' => 'OrderShipped', 'url' => null, 'title' => OrderShipped::class],
+            'channel' => ['label' => 'mail', 'url' => null],
             'source_type' => 'command',
         ])
+        ->and(sendDetails($rows[0]['id']))->toMatchArray(['subject' => 'Your order shipped', 'recipients' => 'm***@example.com, a***@example.com'])
         ->and(json_encode($rows))->not->toContain('Secret body')->not->toContain('mario.rossi');
 });
 
@@ -89,7 +108,7 @@ it('records a notification once per channel, the mail one with its subject and r
 
     $rows = sends();
 
-    expect(array_map(fn (array $row) => [$row['outcome'], $row['class'], $row['channel'], $row['subject'], $row['recipients'], $row['notifiable']], $rows))->toBe([
+    expect(array_map(fn (array $row) => [$row['outcome'], $row['class'], $row['channel'], $row['subject'], $row['recipients'], $row['notifiable']], array_map(fn (array $row) => sendDetails($row['id']), $rows)))->toBe([
         ['sent', InvoicePaid::class, ChatChannel::class, null, null, Customer::class.'#42'],
         ['sent', InvoicePaid::class, 'mail', 'Invoice paid', 'm***@example.com', Customer::class.'#42'],
     ]);
@@ -106,13 +125,13 @@ it('records a notification whose toMail returns a mailable once', function () {
 
     customer()->notify(new $notification(['mail']));
 
-    expect(array_map(fn (array $row) => [$row['class'], $row['subject'], $row['recipients']], sends()))->toBe([[$notification::class, 'Your order shipped', 'a***@example.com']]);
+    expect(array_map(fn (array $row) => [$row['class'], $row['subject'], $row['recipients']], array_map(fn (array $row) => sendDetails($row['id']), sends())))->toBe([[$notification::class, 'Your order shipped', 'a***@example.com']]);
 });
 
 it('records a skipped notification', function () {
     customer()->notify(new InvoicePaid(send: false));
 
-    expect(array_map(fn (array $row) => [$row['outcome'], $row['channel']], sends()))->toBe([['skipped', ChatChannel::class], ['skipped', 'mail']]);
+    expect(array_map(fn (array $row) => [$row['outcome'], fullName($row['channel'])], sends()))->toBe([['skipped', ChatChannel::class], ['skipped', 'mail']]);
 })->skip(! class_exists(NotificationSkipped::class), 'Laravel 12 fires no event for a skipped notification.');
 
 it('records a failed notification, linked to its exception group', function () {
@@ -123,14 +142,15 @@ it('records a failed notification, linked to its exception group', function () {
     $rows = sends();
 
     expect($rows)->toHaveCount(1)
-        ->and($rows[0])->toMatchArray(['outcome' => 'failed', 'channel' => ChatChannel::class]);
+        ->and($rows[0])->toMatchArray(['outcome' => 'failed'])
+        ->and(fullName($rows[0]['channel']))->toBe(ChatChannel::class);
 
-    $details = collect(notificationsWidget($this->getJson("/spyglass/api/notifications/{$rows[0]['id']}")->assertOk()->json(), 'send')['items'])->pluck('value', 'key')->all();
+    $details = sendDetails($rows[0]['id']);
 
     expect($details['exception'])->toBe(['label' => RuntimeException::class, 'url' => null]);
 
     config()->set(moduleKey('exceptions').'.enabled', true);
-    $details = collect(notificationsWidget($this->getJson("/spyglass/api/notifications/{$rows[0]['id']}")->assertOk()->json(), 'send')['items'])->pluck('value', 'key')->all();
+    $details = sendDetails($rows[0]['id']);
 
     expect($details['exception']['url'])->toMatch('/^exceptions\/[0-9a-f]{40}$/');
 });
@@ -140,7 +160,7 @@ it('never stores the route of an anonymous notifiable on another channel', funct
 
     $rows = sends();
 
-    expect(array_map(fn (array $row) => [$row['channel'], $row['recipients'], $row['notifiable']], $rows))->toBe([
+    expect(array_map(fn (array $row) => [$row['channel'], $row['recipients'], $row['notifiable']], array_map(fn (array $row) => sendDetails($row['id']), $rows)))->toBe([
         [ChatChannel::class, null, null],
         ['mail', 'o***@example.com', null],
     ])->and(json_encode($rows))->not->toContain('secret-token');
@@ -158,7 +178,7 @@ it('filters the sends by outcome, class, channel, scope and range', function () 
     expect(fn () => customer()->notify(new InvoicePaid([ChatChannel::class])))->toThrow(RuntimeException::class);
     Context::forget('tenant_id');
 
-    $sent = fn (string $query) => array_map(fn (array $row) => [$row['outcome'], $row['channel']], sends($query));
+    $sent = fn (string $query) => array_map(fn (array $row) => [$row['outcome'], fullName($row['channel'])], sends($query));
 
     expect($sent('outcome=failed'))->toBe([['failed', ChatChannel::class]])
         ->and($sent('class='.urlencode(OrderShipped::class)))->toBe([['sent', 'mail']])
@@ -170,17 +190,20 @@ it('filters the sends by outcome, class, channel, scope and range', function () 
 
     $page = $this->getJson('/spyglass/api/notifications')->assertOk()->json();
 
-    expect(collect($page['filters'])->pluck('key')->all())->toBe(['range', 'outcome', 'class', 'channel', 'source', 'scope'])
+    expect(collect($page['filters'])->pluck('key')->all())->toBe(['range', 'outcome', 'class', 'channel', 'scope'])
         ->and(notificationsWidget($page, 'sends')['link'])->toBe('notifications/{id}')
         ->and(notificationsWidget($page, 'classes')['rows'])->toBe([
-            ['class' => InvoicePaid::class, 'sent' => 2, 'failed' => 1, 'skipped' => 0, 'total' => 3],
-            ['class' => OrderShipped::class, 'sent' => 1, 'failed' => 0, 'skipped' => 0, 'total' => 1],
+            ['class' => ['label' => 'InvoicePaid', 'url' => 'notifications?class='.urlencode(InvoicePaid::class), 'title' => InvoicePaid::class], 'sent' => 2, 'failed' => 1, 'skipped' => 0, 'total' => 3],
+            ['class' => ['label' => 'OrderShipped', 'url' => 'notifications?class='.urlencode(OrderShipped::class), 'title' => OrderShipped::class], 'sent' => 1, 'failed' => 0, 'skipped' => 0, 'total' => 1],
         ])
         ->and(array_sum(array_column(notificationsWidget($page, 'counted')['points'], 'sent')))->toBe(3);
 
     $scoped = $this->getJson('/spyglass/api/notifications?scope=acme')->assertOk()->json();
+    $failed = $this->getJson('/spyglass/api/notifications?outcome=failed')->assertOk()->json();
 
-    expect(array_column(notificationsWidget($scoped, 'classes')['rows'], 'total'))->toBe([3]);
+    expect(array_column(notificationsWidget($scoped, 'classes')['rows'], 'total'))->toBe([3])
+        ->and(notificationsWidget($failed, 'classes')['rows'])->toBe([['class' => ['label' => 'InvoicePaid', 'url' => 'notifications?outcome=failed&class='.urlencode(InvoicePaid::class), 'title' => InvoicePaid::class], 'sent' => 0, 'failed' => 1, 'skipped' => 0, 'total' => 1]])
+        ->and(array_sum(array_column(notificationsWidget($failed, 'counted')['points'], 'sent')))->toBe(0);
 
     $this->getJson('/spyglass/api/notifications?outcome=bounced')->assertUnprocessable()->assertJsonValidationErrors('outcome');
 
@@ -194,7 +217,8 @@ it('stores full addresses and searches a recipient only when configured', functi
     Mail::to('Mario.Rossi@example.com')->send(new OrderShipped);
     Mail::to('anna@example.com')->send(new OrderShipped);
 
-    expect(array_column(sends('recipient=anna@example.com'), 'recipients'))->toBe(['a***@example.com', 'm***@example.com']);
+    expect(sends('recipient=anna@example.com'))->toHaveCount(2)
+        ->and(sends()[0])->not->toHaveKey('recipients');
 
     config()->set(moduleKey('notifications').'.recipients', 'full');
     Mail::to('Mario.Rossi@example.com')->send(new OrderShipped);
@@ -220,7 +244,7 @@ it('records only the sends that recordSendWhen accepts, neither stored nor count
         [InvoicePaid::class, 'mail', 'sent', ['Mario.Rossi@example.com']],
         [InvoicePaid::class, ChatChannel::class, 'sent', []],
     ])
-        ->and(array_column(sends(), 'channel'))->toBe(['mail'])
+        ->and(array_map(fullName(...), array_column(sends(), 'channel')))->toBe(['mail'])
         ->and(array_column(notificationsWidget($page, 'classes')['rows'], 'total'))->toBe([1]);
 });
 
@@ -240,7 +264,7 @@ it('stores at most 100 sends per job or minute and counts the others', function 
     $this->travel(1)->minute();
     Mail::to('late@example.com')->send(new OrderShipped);
 
-    expect(sends()[0]['recipients'])->toBe('l***@example.com');
+    expect(sendDetails(sends()[0]['id'])['recipients'])->toBe('l***@example.com');
 });
 
 it('reports the sends to agents and the console, never their recipients', function () {
@@ -285,7 +309,7 @@ it('prunes the sends and their counts past the retention, and no other kind', fu
 
     $this->artisan('spyglass:prune')->assertSuccessful();
 
-    expect(array_column(sends(), 'recipients'))->toBe(['n***@example.com'])
+    expect(array_map(fn (array $row) => sendDetails($row['id'])['recipients'], sends()))->toBe(['n***@example.com'])
         ->and(DB::table(Buckets::TABLE)->where('kind', 'notifications')->count())->toBe(1)
         ->and(DB::table(Sources::ENTRIES)->where('kind', 'log')->count())->toBe(1);
 });
@@ -325,9 +349,9 @@ it('records a mail notification whose transport fails with its subject and recip
 
     $rows = sends();
 
-    expect(array_map(fn (array $row) => [$row['outcome'], $row['subject'], $row['recipients']], $rows))->toBe([['failed', 'Invoice paid', 'm***@example.com']]);
+    expect(array_map(fn (array $row) => [$row['outcome'], $row['subject'], $row['recipients']], array_map(fn (array $row) => sendDetails($row['id']), $rows)))->toBe([['failed', 'Invoice paid', 'm***@example.com']]);
 
-    $details = collect(notificationsWidget($this->getJson("/spyglass/api/notifications/{$rows[0]['id']}")->assertOk()->json(), 'send')['items'])->pluck('value', 'key')->all();
+    $details = sendDetails($rows[0]['id']);
 
     expect($details['mailer'])->toBe('failing');
 });
@@ -338,13 +362,11 @@ it('records a mailable sent from a queued job with the job as its source', funct
     Artisan::call('queue:work', ['connection' => 'database', '--once' => true, '--tries' => 1, '--sleep' => 0]);
 
     $rows = sends();
-    $details = collect(notificationsWidget($this->getJson("/spyglass/api/notifications/{$rows[0]['id']}")->assertOk()->json(), 'send')['items'])->pluck('value', 'key')->all();
+    $details = sendDetails($rows[0]['id']);
 
     expect($rows)->toHaveCount(1)
-        ->and($rows[0])->toMatchArray(['outcome' => 'sent', 'class' => OrderShipped::class, 'recipients' => 'a***@example.com', 'source_type' => 'job', 'source' => OrderShipped::class])
-        ->and($details['source_id'])->toBe($uuid)
-        ->and(sends('source='.urlencode((string) $rows[0]['source'])))->toHaveCount(1)
-        ->and(sends('source=other'))->toBe([]);
+        ->and($rows[0])->toMatchArray(['outcome' => 'sent', 'class' => ['label' => 'OrderShipped', 'url' => null, 'title' => OrderShipped::class], 'source_type' => 'job', 'source' => OrderShipped::class])
+        ->and($details)->toMatchArray(['recipients' => 'a***@example.com', 'source_id' => $uuid]);
 });
 
 it('loses at most one mailable after a NotificationSending listener cancels a mail notification', function () {
@@ -355,5 +377,5 @@ it('loses at most one mailable after a NotificationSending listener cancels a ma
     Mail::to('bruno@example.com')->send(new OrderShipped);
 
     // Laravel 13 signals the skip, so the first one is kept too.
-    expect(array_column(sends(), 'recipients'))->toContain('b***@example.com');
+    expect(array_map(fn (array $row) => sendDetails($row['id'])['recipients'], sends()))->toContain('b***@example.com');
 });
