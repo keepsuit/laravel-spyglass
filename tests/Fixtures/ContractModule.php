@@ -33,7 +33,7 @@ class ContractModule extends Module
 
     public static function label(): string
     {
-        return 'Contract';
+        return 'API contract';
     }
 
     public function boot(): void

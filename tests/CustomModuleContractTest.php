@@ -35,28 +35,84 @@ function recordContract(string ...$names): void
 it('records through the buffer with insert, upsert and the captured context', function () {
     recordContract('first', 'failed-second');
 
-    expect(DB::table('spyglass_test_entries')->orderBy('id')->get(['name', 'created_at'])->map(fn ($row) => (array) $row)->all())->toBe([
-        ['name' => 'first', 'created_at' => '2026-03-01 12:00:00'],
-        ['name' => 'failed-second', 'created_at' => '2026-03-01 12:00:00'],
-    ])
-        ->and(DB::table('spyglass_entries')->where('kind', 'contract')->orderBy('id')->get(['message', 'recorded_at', 'context'])->map(fn ($row) => (array) $row)->all())->toBe([
-            ['message' => 'first', 'recorded_at' => '2026-03-01 12:00:00.000', 'context' => '{"tenant":"acme"}'],
-            ['message' => 'failed-second', 'recorded_at' => '2026-03-01 12:00:00.000', 'context' => '{"tenant":"acme"}'],
-        ])
-        ->and((array) DB::table('spyglass_test_counters')->first())->toMatchArray(['name' => 'contract', 'label' => 'failed-second', 'count' => 2, 'peak' => 13, 'low' => 5]);
+    $own = DB::table('spyglass_test_entries')->orderBy('id')->get();
+    $shared = DB::table('spyglass_entries')->where('kind', 'contract')->orderBy('id')->get();
+    $counter = DB::table('spyglass_test_counters')->first();
+
+    expect($own->pluck('name')->all())->toBe(['first', 'failed-second'])
+        ->and(Date::parse($own[0]->created_at, 'UTC')->toIso8601ZuluString())->toBe('2026-03-01T12:00:00Z')
+        ->and($shared->pluck('message')->all())->toBe(['first', 'failed-second'])
+        ->and(Date::parse($shared[0]->recorded_at, 'UTC')->toIso8601ZuluString('millisecond'))->toBe('2026-03-01T12:00:00.000Z')
+        ->and(json_decode($shared[0]->context, true))->toBe(['tenant' => 'acme'])
+        ->and([$counter->label, (int) $counter->count, (int) $counter->peak, (int) $counter->low])->toBe(['failed-second', 2, 13, 5]);
 });
 
-it('serves its page with every widget', function () {
+it('serves its page with every widget and every option', function () {
     recordContract('first');
 
-    $page = $this->getJson('/spyglass/api/contract')->assertOk()->json();
+    expect(collect($this->getJson('/spyglass/api')->json('modules'))->firstWhere('key', 'contract'))->toBe(['key' => 'contract', 'label' => 'API contract']);
 
-    expect($page['title'])->toBe('Contract')
-        ->and(array_column($page['widgets'], 'type'))->toBe(['metric', 'table', 'group', 'details'])
-        ->and($page['widgets'][1]['rows'])->toBe([['name' => 'first', 'status' => 'ok', 'created_at' => '2026-03-01T12:00:00.000Z', 'scope' => null]])
-        ->and($page['widgets'][2]['widgets'][0]['points'])->toBe([['day' => '2026-03-01T00:00:00.000Z', 'count' => 1]])
-        ->and($page['widgets'][3]['items'][0]['value'])->toBe(['label' => 'Docs', 'url' => 'https://example.com', 'title' => 'Read the docs'])
-        ->and($page['filters'][0]['options'])->toBe([['value' => '24h', 'label' => '24 hours']]);
+    $retry = ['key' => 'retry', 'label' => 'Retry', 'url' => 'contract/{name}/retry', 'fields' => [['key' => 'reason', 'label' => 'Reason', 'type' => 'text']]];
+
+    $this->getJson('/spyglass/api/contract')->assertOk()->assertJson([
+        'title' => 'Contract',
+        'filters' => [['key' => 'range', 'label' => 'Range', 'value' => '24h', 'options' => [['value' => '24h', 'label' => '24 hours']]]],
+        'widgets' => [
+            ['type' => 'metric', 'key' => 'contract_count', 'label' => 'Entries', 'value' => 1, 'filters' => ['range'], 'link' => 'contract', 'tone' => 'info', 'detail' => ['label' => 'Failed', 'value' => 0]],
+            [
+                'type' => 'table',
+                'key' => 'entries',
+                'label' => 'Entries',
+                'columns' => [
+                    ['key' => 'name', 'label' => 'Name', 'type' => 'code', 'sortable' => true, 'width' => 40],
+                    ['key' => 'status', 'label' => 'Status', 'type' => 'status', 'tones' => ['failed' => 'error']],
+                    ['key' => 'created_at', 'label' => 'Recorded', 'type' => 'datetime'],
+                ],
+                'rows' => [['name' => 'first', 'status' => 'ok', 'created_at' => '2026-03-01T12:00:00.000Z', 'scope' => null]],
+                'pagination' => ['page' => 1, 'per_page' => 10, 'has_more' => false, 'total' => null],
+                'link' => 'contract/{name}',
+                'actions' => [$retry],
+                'filters' => ['range'],
+                'more' => 'contract',
+                'empty' => 'No entries.',
+                'expand' => [['key' => 'scope', 'label' => 'Scope', 'type' => 'text']],
+                'note' => 'Newest last.',
+                'toolbar' => [['key' => 'clear', 'label' => 'Clear', 'url' => 'contract/clear']],
+            ],
+            [
+                'type' => 'group',
+                'key' => 'chart',
+                'label' => 'Chart',
+                'more' => 'contract',
+                'width' => 'half',
+                'widgets' => [[
+                    'type' => 'series',
+                    'key' => 'per_day',
+                    'label' => 'Per day',
+                    'x' => 'day',
+                    'lines' => [['key' => 'count', 'label' => 'Entries', 'tone' => 'info']],
+                    'points' => [['day' => '2026-03-01T00:00:00.000Z', 'count' => 1]],
+                    'filters' => ['range'],
+                    'style' => 'bars',
+                    'note' => 'Entries per day.',
+                    'width' => 'half',
+                    'step' => 86400,
+                ]],
+            ],
+            [
+                'type' => 'details',
+                'key' => 'about',
+                'label' => 'About',
+                'items' => [
+                    ['key' => 'docs', 'label' => 'Docs', 'type' => 'link', 'value' => ['label' => 'Docs', 'url' => 'https://example.com', 'title' => 'Read the docs']],
+                    ['key' => 'exceptions', 'label' => 'Exceptions', 'type' => 'boolean', 'value' => false],
+                ],
+                'actions' => [$retry],
+                'note' => 'Read only.',
+                'prompt' => 'contract?format=agent-markdown',
+            ],
+        ],
+    ]);
 });
 
 it('joins the overview and spyglass:status', function () {
