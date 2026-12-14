@@ -18,6 +18,7 @@ use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Alerts\Monitor;
 use Keepsuit\Spyglass\Alerts\NotificationKind;
 use Keepsuit\Spyglass\Health\Check;
+use Keepsuit\Spyglass\Health\Result;
 use Keepsuit\Spyglass\Modules\Health\Advisories;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
@@ -537,10 +538,10 @@ it('alerts for a custom module health check in error and when it recovers', func
     config()->set(moduleKey('health').'.connections', []);
     config()->set(moduleKey('health').'.cache_stores', []);
     config()->set('spyglass.modules.'.CheckedModule::class, ['enabled' => true]);
-    CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => ['error', null, "Gateway down\n#0 /app/Secret.php"])];
+    CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => Result::error(message: "Gateway down\n#0 /app/Secret.php"))];
 
     monitor();
-    CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => ['ok', null])];
+    CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => Result::ok())];
     monitor();
 
     expect(sentAlerts())->toBe(['[Shop] Health check in error: Payments', '[Shop] Health check recovered: Payments'])

@@ -450,7 +450,7 @@ It does store exception messages, the authenticated user id of an occurrence, lo
 ## Custom modules
 
 > [!WARNING]
-> Experimental. The API in this section can change in any `0.x` or `1.x` release until a later `1.x` marks it stable: `Module`, `Widget`, `Summary`, `Condition`, `Alert`, `Family`, `Check`, the shared tables, and on the `Spyglass` facade `module()`, `enabled()`, `insert()`, `upsert()`, `flush()`, `captureContext()`, `ignore()`, `connection()`, `connectionName()`, `storageAvailable()`, `stamp()` and `utc()`. Anything else in the package is internal.
+> Experimental. The API in this section can change in any `0.x` or `1.x` release until a later `1.x` marks it stable: `Module`, `Widget`, `Summary`, `Condition`, `Alert`, `Family`, `Check`, `Result`, the shared tables, and on the `Spyglass` facade `module()`, `enabled()`, `insert()`, `upsert()`, `flush()`, `captureContext()`, `ignore()`, `connection()`, `connectionName()`, `storageAvailable()`, `stamp()` and `utc()`. Anything else in the package is internal.
 
 An application or a package can add a module of its own: it records its entries through the Spyglass buffer, describes its pages with the same widgets as the shipped modules, without a frontend build, and appears in the overview, in `spyglass:status`, in `spyglass:prune`, in the alerts, in the health checks and in the metrics endpoint.
 
@@ -623,12 +623,13 @@ public function metrics(): array
 
 ### Health checks
 
-`healthChecks()` returns the module's health checks, a list of `Keepsuit\Spyglass\Health\Check`, each with a key unique in the module, a label, a closure and optionally a unit. The closure returns the status (`ok`, `info`, `warning` or `error`), a value shown on the Health page, followed by the unit when it is a number, and optionally a message:
+`healthChecks()` returns the module's health checks, a list of `Keepsuit\Spyglass\Health\Check`, each with a key unique in the module, a label, a closure and optionally a unit. The closure returns a `Keepsuit\Spyglass\Health\Result`, built with `Result::ok()`, `Result::info()`, `Result::warning()` or `Result::error()`, each `(mixed $value = null, ?string $message = null)`: the value is shown on the Health page, followed by the unit when it is a number:
 
 ```php
 use Illuminate\Support\Facades\Http;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Health\Check;
+use Keepsuit\Spyglass\Health\Result;
 
 public function healthChecks(): array
 {
@@ -638,10 +639,10 @@ public function healthChecks(): array
             $ok = Http::timeout(2)->get(config('services.gateway.health_url'))->successful();
             $ms = round((hrtime(true) - $start) / 1_000_000, 1);
 
-            return $ok ? ['ok', $ms] : ['error', $ms, 'The gateway did not answer 2xx.'];
+            return $ok ? Result::ok($ms) : Result::error($ms, 'The gateway did not answer 2xx.');
         }, unit: 'ms'),
         // Reads the Spyglass tables: only while the storage answers.
-        ...Spyglass::storageAvailable() ? [new Check('backlog', 'Deploy backlog', fn () => ['ok', Deploy::pending()->count()], unit: 'pending')] : [],
+        ...Spyglass::storageAvailable() ? [new Check('backlog', 'Deploy backlog', fn () => Result::ok(Deploy::pending()->count()), unit: 'pending')] : [],
     ];
 }
 ```
@@ -649,7 +650,7 @@ public function healthChecks(): array
 - **Where.** The checks appear wherever the shipped ones do while the module is enabled: on the Health page, on the [health endpoint](#monitoring-endpoints) and in the `spyglass_health_check_status` metric family, by key and status only, and in the `health.error` alert condition, with the first line of the message. Each is keyed `{module}:{key}`, such as `deploys:gateway`, apart from another module's. The Queue module's checks, `queue:{connection}:{queue}`, come from this hook too.
 - **When.** `healthChecks()` is called on every run of the checks, after the database and cache checks; the closures then run one by one. They share the 8 second time budget of the shipped checks: once it is spent, the checks left are a warning, "Skipped: time budget exhausted.", without running. While they run, new phpredis and mysqlnd connections get 2 second connect and read timeouts; any other client, such as an HTTP call, needs a timeout of its own. A connection opened before, such as the application's default database connection, keeps its own timeouts.
 - **Storage.** `Spyglass::storageAvailable()` is false during the run unless the database check of the Spyglass connection just answered ok, within the budget and with no database check failed. When the `health.connections` config leaves the Spyglass connection out, such as `[]`, Spyglass still connects to it once, with the 2 second connect timeout, under the same conditions, and shows no check for it. The Spyglass connection has none of the timeouts above, so check it in `healthChecks()` and in the closures before reading the Spyglass tables, as the Queue module does for its list of queues: without it, it checks only the default queue.
-- **Failures.** A closure that throws, or returns another status, gives an `error` check with the exception class and message, shown on the Health page only. When `healthChecks()` itself throws, returns something that is not a `Check`, repeats a key, or the module cannot be built, the module gets one `error` check keyed by its name. A blank key throws. A key already taken by an earlier check, such as `database:mysql` from a module named `database`, is left out.
+- **Failures.** A closure that throws, or returns anything but a `Result`, gives an `error` check with the exception class and message, shown on the Health page only. When `healthChecks()` itself throws, returns something that is not a `Check`, repeats a key, or the module cannot be built, the module gets one `error` check keyed by its name. A blank key throws. A key already taken by an earlier check, such as `database:mysql` from a module named `database`, is left out.
 
 ### Testing a module
 

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Keepsuit\Spyglass\Health\Check;
+use Keepsuit\Spyglass\Health\Result;
 use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\SafeMessage;
@@ -221,10 +222,7 @@ class HealthQueries
         return array_values(array_unique($names));
     }
 
-    /**
-     * @return array{Status, float}
-     */
-    protected function database(string $name): array
+    protected function database(string $name): Result
     {
         $config = config("database.connections.{$name}") ?? throw new InvalidArgumentException("Database connection [{$name}] is not configured.");
 
@@ -237,19 +235,16 @@ class HealthQueries
             ]));
             DB::connection(static::CONNECTION)->getPdo()->query('select 1');
 
-            return ['ok', $this->elapsed($start)];
+            return Result::ok($this->elapsed($start));
         } finally {
             DB::purge(static::CONNECTION);
         }
     }
 
-    /**
-     * @return array{0: Status, 1: ?float, 2?: string}
-     */
-    protected function cache(string $name): array
+    protected function cache(string $name): Result
     {
         if (config("cache.stores.{$name}.driver") === 'null') {
-            return ['info', null, 'The null driver stores nothing.'];
+            return Result::info(message: 'The null driver stores nothing.');
         }
 
         $cache = Cache::store($name);
@@ -261,7 +256,7 @@ class HealthQueries
         $elapsed = $this->elapsed($start);
         $cache->forget($key);
 
-        return $read === $key ? ['ok', $elapsed] : ['error', $elapsed, 'The value written could not be read back.'];
+        return $read === $key ? Result::ok($elapsed) : Result::error($elapsed, 'The value written could not be read back.');
     }
 
     /**
@@ -271,10 +266,13 @@ class HealthQueries
     {
         try {
             $result = ($check->check)();
-            // A custom check returning another status must not read as healthy.
-            $status = in_array($result[0], ['ok', 'info', 'warning', 'error'], true) ? $result[0] : throw new UnexpectedValueException('Unknown health check status.');
 
-            return $this->check($key, $check->label, $status, $result[1], $result[2] ?? null, $check->unit);
+            // Such as the `[status, value, message]` array of 0.4, which must not read as healthy.
+            if (! $result instanceof Result) {
+                throw new UnexpectedValueException('A health check must return a '.Result::class.'.');
+            }
+
+            return $this->check($key, $check->label, $result->status, $result->value, $result->message, $check->unit);
         } catch (Throwable $e) {
             return $this->check($key, $check->label, 'error', message: Text::clip($e::class.': '.SafeMessage::of($e), 1024));
         }

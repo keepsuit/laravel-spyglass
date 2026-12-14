@@ -30,6 +30,7 @@ use Keepsuit\Spyglass\Alerts\Condition;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Health\Check;
+use Keepsuit\Spyglass\Health\Result;
 use Keepsuit\Spyglass\Http\Controllers\QueueController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
@@ -626,19 +627,16 @@ class QueueModule extends Module
         return $checks;
     }
 
-    /**
-     * @return array{0: 'ok'|'info', 1: ?int, 2?: string}
-     */
-    protected function pendingJobs(string $connection, string $queue): array
+    protected function pendingJobs(string $connection, string $queue): Result
     {
         $backend = Queue::connection($connection);
 
         // Also the deferred and background drivers, which extend the sync one.
         if ($backend instanceof SyncQueue || $backend instanceof NullQueue) {
-            return ['info', null, 'Jobs on this connection are not queued.'];
+            return Result::info(message: 'Jobs on this connection are not queued.');
         }
 
-        return ['ok', $backend->pendingSize($queue)];
+        return Result::ok($backend->pendingSize($queue));
     }
 
     public function alerts(): array

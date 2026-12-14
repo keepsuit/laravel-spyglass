@@ -7,6 +7,7 @@ use Composer\Semver\Semver;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Keepsuit\Spyglass\Health\Result;
 use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
@@ -146,20 +147,19 @@ class Advisories
      * Warning with advisories or a refresh older than `STALE_AFTER` days, never error: an advisory must not fail the
      * health endpoint. The value is the number of advisories.
      *
-     * @return array{0: 'ok'|'warning', 1: ?int, 2?: string}
      */
-    public function check(): array
+    public function check(): Result
     {
         // The Spyglass connection has none of the timeouts of the health checks.
         if (! $this->spyglass->storageAvailable()) {
-            return ['warning', null, 'Skipped: the storage did not answer.'];
+            return Result::warning(message: 'Skipped: the storage did not answer.');
         }
 
         try {
             $count = count($this->all());
             $age = $this->heartbeats->advisoriesAge();
         } catch (Throwable $e) {
-            return ['warning', null, Text::clip('Could not be read: '.$e::class.': '.SafeMessage::of($e), 1024)];
+            return Result::warning(message: Text::clip('Could not be read: '.$e::class.': '.SafeMessage::of($e), 1024));
         }
 
         $message = match (true) {
@@ -168,7 +168,7 @@ class Advisories
             default => null,
         };
 
-        return [$count === 0 && $message === null ? 'ok' : 'warning', $count, ...($message === null ? [] : [$message])];
+        return $count === 0 && $message === null ? Result::ok($count) : Result::warning($count, $message);
     }
 
     /**

@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Health\Check;
+use Keepsuit\Spyglass\Health\Result;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Health\Advisories;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
@@ -366,7 +367,7 @@ describe('metrics', function () {
 describe('module health checks', function () {
     beforeEach(function () {
         config()->set('spyglass.modules.'.CheckedModule::class, ['enabled' => true]);
-        CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => ['error', null, 'Gateway secret-host down.'])];
+        CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => Result::error(message: 'Gateway secret-host down.'))];
     });
 
     it('fails the health endpoint and exposes the status of a custom module check, by its key only', function () {
