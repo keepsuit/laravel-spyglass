@@ -59,7 +59,12 @@ class SendRecorder
 
     public function messageSent(MessageSent $event): void
     {
+        // ponytail: on Laravel 12 a `NotificationSending` listener that cancels a mail notification fires no end event,
+        // so the next plain mailable is taken for its mail and lost; cleared here, at most one is. Telling them apart
+        // needs the call stack.
         if ($this->notifyingByMail) {
+            $this->notifyingByMail = false;
+
             return;
         }
 

@@ -210,7 +210,7 @@ The Notifications module, off by default (`SPYGLASS_NOTIFICATIONS_ENABLED=true`)
 
 - `sent`: Laravel handed it to the mail transport or the channel, which does not mean it was delivered. A mail notification to a notifiable without a mail address is `sent` too, with no recipients: Laravel's mail channel sends nothing and still reports it sent;
 - `failed`: the channel threw, linked to the exception group of the exception it threw (the exception is reported as usual);
-- `skipped`: the notification's `shouldSend()`, or a `NotificationSending` listener, declined it.
+- `skipped`: the notification's `shouldSend()`, or a `NotificationSending` listener, declined it. Only on Laravel 13: Laravel 12 fires no event for it, so a skipped send is not recorded.
 
 A plain mailable is only ever `sent`: Laravel signals no failure for it, and a failed transport shows up as an exception occurrence only.
 

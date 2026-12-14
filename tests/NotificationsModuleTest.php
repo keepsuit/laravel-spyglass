@@ -3,12 +3,15 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Mail\Mailable;
+use Illuminate\Notifications\Events\NotificationSending;
 use Illuminate\Notifications\Events\NotificationSent;
+use Illuminate\Notifications\Events\NotificationSkipped;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
@@ -110,7 +113,7 @@ it('records a skipped notification', function () {
     customer()->notify(new InvoicePaid(send: false));
 
     expect(array_map(fn (array $row) => [$row['outcome'], $row['channel']], sends()))->toBe([['skipped', ChatChannel::class], ['skipped', 'mail']]);
-});
+})->skip(! class_exists(NotificationSkipped::class), 'Laravel 12 fires no event for a skipped notification.');
 
 it('records a failed notification, linked to its exception group', function () {
     ChatChannel::$fails = true;
@@ -151,17 +154,18 @@ it('filters the sends by outcome, class, channel, scope and range', function () 
     Mail::to('anna@example.com')->send(new OrderShipped);
     Context::add('tenant_id', 'acme');
     customer()->notify(new InvoicePaid);
-    customer()->notify(new InvoicePaid(send: false));
+    ChatChannel::$fails = true;
+    expect(fn () => customer()->notify(new InvoicePaid([ChatChannel::class])))->toThrow(RuntimeException::class);
     Context::forget('tenant_id');
 
     $sent = fn (string $query) => array_map(fn (array $row) => [$row['outcome'], $row['channel']], sends($query));
 
-    expect($sent('outcome=skipped'))->toBe([['skipped', ChatChannel::class], ['skipped', 'mail']])
+    expect($sent('outcome=failed'))->toBe([['failed', ChatChannel::class]])
         ->and($sent('class='.urlencode(OrderShipped::class)))->toBe([['sent', 'mail']])
         ->and($sent('channel=mail&outcome=sent'))->toBe([['sent', 'mail'], ['sent', 'mail']])
-        ->and($sent('channel='.urlencode(ChatChannel::class)))->toBe([['skipped', ChatChannel::class], ['sent', ChatChannel::class]])
+        ->and($sent('channel='.urlencode(ChatChannel::class)))->toBe([['failed', ChatChannel::class], ['sent', ChatChannel::class]])
         ->and($sent('channel=mai'))->toBe([])
-        ->and($sent('scope=acme'))->toHaveCount(4)
+        ->and($sent('scope=acme'))->toHaveCount(3)
         ->and($sent('scope=0'))->toBe([]);
 
     $page = $this->getJson('/spyglass/api/notifications')->assertOk()->json();
@@ -169,21 +173,21 @@ it('filters the sends by outcome, class, channel, scope and range', function () 
     expect(collect($page['filters'])->pluck('key')->all())->toBe(['range', 'outcome', 'class', 'channel', 'source', 'scope'])
         ->and(notificationsWidget($page, 'sends')['link'])->toBe('notifications/{id}')
         ->and(notificationsWidget($page, 'classes')['rows'])->toBe([
-            ['class' => InvoicePaid::class, 'sent' => 2, 'failed' => 0, 'skipped' => 2, 'total' => 4],
+            ['class' => InvoicePaid::class, 'sent' => 2, 'failed' => 1, 'skipped' => 0, 'total' => 3],
             ['class' => OrderShipped::class, 'sent' => 1, 'failed' => 0, 'skipped' => 0, 'total' => 1],
         ])
         ->and(array_sum(array_column(notificationsWidget($page, 'counted')['points'], 'sent')))->toBe(3);
 
     $scoped = $this->getJson('/spyglass/api/notifications?scope=acme')->assertOk()->json();
 
-    expect(array_column(notificationsWidget($scoped, 'classes')['rows'], 'total'))->toBe([4]);
+    expect(array_column(notificationsWidget($scoped, 'classes')['rows'], 'total'))->toBe([3]);
 
     $this->getJson('/spyglass/api/notifications?outcome=bounced')->assertUnprocessable()->assertJsonValidationErrors('outcome');
 
     $this->travel(2)->days();
 
     expect($sent('range=24h'))->toBe([])
-        ->and($sent('range=7d'))->toHaveCount(5);
+        ->and($sent('range=7d'))->toHaveCount(4);
 });
 
 it('stores full addresses and searches a recipient only when configured', function () {
@@ -341,4 +345,15 @@ it('records a mailable sent from a queued job with the job as its source', funct
         ->and($details['source_id'])->toBe($uuid)
         ->and(sends('source='.urlencode((string) $rows[0]['source'])))->toHaveCount(1)
         ->and(sends('source=other'))->toBe([]);
+});
+
+it('loses at most one mailable after a NotificationSending listener cancels a mail notification', function () {
+    Event::listen(NotificationSending::class, fn (NotificationSending $event) => $event->channel === 'mail' ? false : null);
+
+    customer()->notify(new InvoicePaid(['mail']));
+    Mail::to('anna@example.com')->send(new OrderShipped);
+    Mail::to('bruno@example.com')->send(new OrderShipped);
+
+    // Laravel 13 signals the skip, so the first one is kept too.
+    expect(array_column(sends(), 'recipients'))->toContain('b***@example.com');
 });
