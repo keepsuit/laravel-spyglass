@@ -664,10 +664,9 @@ Spyglass gives a coding agent the same reports as the dashboard, from the consol
 | Command | Shows |
 |---|---|
 | `spyglass:status` | What needs attention in each enabled module: unresolved exceptions, failed jobs, warning+ logs and failed HTTP calls in the last 24 hours, failing scheduled tasks and health checks, the [security advisories](#security-advisories) once enabled, and the age of the oldest pending job of each queue, with the stuck ones counted in the queue summary |
-| `spyglass:exceptions` | Exception groups (`--since`, `--scope`, `--unresolved`, `--limit`) |
-| `spyglass:exception {fingerprint}` | An exception with the first frames of its trace, its application frames, sources and latest occurrences (`--scope`, `--limit`, default 5, `--full` for every stored frame) |
-| `spyglass:jobs --failed` | Failed jobs, or one with `spyglass:jobs {uuid}`, which includes the trace of its exception, shown as in `spyglass:exception` |
-| `spyglass:schedule --failed` | Scheduled tasks whose last run failed or was interrupted, or that missed their due time, or one with its last failed run with `spyglass:schedule {key}`, which includes the trace of its exception, shown as in `spyglass:exception` |
+| `spyglass:exceptions` | Exception groups (`--since`, `--scope`, `--unresolved`, `--limit`), or one with `spyglass:exceptions {fingerprint}`: the first frames of its trace, its application frames, sources and latest occurrences (`--scope`, `--limit`, default 5, `--full` for every stored frame) |
+| `spyglass:jobs --failed` | Failed jobs, or one with `spyglass:jobs {uuid}`, which includes the trace of its exception, shown as in `spyglass:exceptions {fingerprint}` |
+| `spyglass:schedule --failed` | Scheduled tasks whose last run failed or was interrupted, or that missed their due time, or one with its last failed run with `spyglass:schedule {key}`, which includes the trace of its exception, shown as in `spyglass:exceptions {fingerprint}` |
 | `spyglass:logs` | Log entries at `--level` (default `warning`) and above (`--since`, `--scope`, `--limit`) |
 | `spyglass:health` | The health checks, run now, and the stored [security advisories](#security-advisories) once enabled, without asking Packagist. It exits 0 even with a check in `error` |
 | `spyglass:http-calls` | Failed HTTP calls (`--since`, `--status`, `--host`, `--scope`, `--limit`), or one with the sources and latest failed calls of its group with `spyglass:http-calls {id}` |
@@ -675,7 +674,7 @@ Spyglass gives a coding agent the same reports as the dashboard, from the consol
 | `spyglass:retry {uuid}`, `spyglass:forget {uuid}` | Retries or deletes a failed job, as the dashboard does. Laravel's `queue:retry` and `queue:forget` leave the job in the Spyglass list until it is pruned |
 | `spyglass:resolve {fingerprint}` | Resolves an exception in every scope, or reopens it with `--reopen` |
 
-Every exception group in these reports has `ongoing`, `interval` and `active_minutes`. `interval` is the average time between occurrences, in seconds in JSON and rounded (`~2m`, `~24h`) in Markdown, null after a single occurrence. An unresolved group is `ongoing` while its last occurrence is no older than twice its interval, and at least 5 minutes. `active_minutes` is how many of the last 60 minutes have a recorded occurrence: a lower bound, as occurrences are throttled. With `--scope` the three come from the occurrences of that scope. `spyglass:exception` says in `occurrences_sampling` that its occurrences are throttled to one a minute per scope.
+Every exception group in these reports has `ongoing`, `interval` and `active_minutes`. `interval` is the average time between occurrences, in seconds in JSON and rounded (`~2m`, `~24h`) in Markdown, null after a single occurrence. An unresolved group is `ongoing` while its last occurrence is no older than twice its interval, and at least 5 minutes. `active_minutes` is how many of the last 60 minutes have a recorded occurrence: a lower bound, as occurrences are throttled. With `--scope` the three come from the occurrences of that scope. `spyglass:exceptions {fingerprint}` says in `occurrences_sampling` that its occurrences are throttled to one a minute per scope.
 
 The read commands print compact Markdown, or JSON with `--json`. Lists default to 20 items from the last 24 hours: `--since` takes `30m`, `24h`, `7d` or a date, and `--limit` goes up to 100. Long messages are cut at 1000 characters. The commands show only what the dashboard shows: of a job payload, only its retry and timeout settings.
 
