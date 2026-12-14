@@ -204,6 +204,10 @@ _Avoid_: Filter, trigger, Alert condition
 One live probe of the application, such as a database, a cache store, a queue or a version, with a status of ok, info, warning or error. Any **Module** can declare its own, keyed `{module}:{key}`; the Health module's keep bare keys.
 _Avoid_: Test, monitor, probe
 
+**Health check result**:
+What one run of a **Health check** returns: its status, an optional value and an optional message.
+_Avoid_: Outcome, check status
+
 **Advisory**:
 A security advisory published for a Composer package that affects the installed version, identified by its Packagist id (`PKSA-…`).
 _Avoid_: Vulnerability, CVE, issue

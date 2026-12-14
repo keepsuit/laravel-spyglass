@@ -641,10 +641,10 @@ public function healthChecks(): array
             $ok = Http::timeout(2)->get(config('services.gateway.health_url'))->successful();
             $ms = round((hrtime(true) - $start) / 1_000_000, 1);
 
-            return $ok ? Result::ok($ms) : Result::error($ms, 'The gateway did not answer 2xx.');
+            return $ok ? Result::ok(value: $ms) : Result::error(value: $ms, message: 'The gateway did not answer 2xx.');
         }, unit: 'ms'),
         // Reads the Spyglass tables: only while the storage answers.
-        ...Spyglass::storageAvailable() ? [new Check('backlog', 'Deploy backlog', fn () => Result::ok(Deploy::pending()->count()), unit: 'pending')] : [],
+        ...Spyglass::storageAvailable() ? [new Check('backlog', 'Deploy backlog', fn () => Result::ok(value: Deploy::pending()->count()), unit: 'pending')] : [],
     ];
 }
 ```

@@ -172,7 +172,7 @@ class ContractModule extends Module
             new Check('info', 'Info', fn () => Result::info(message: 'Nothing to check.')),
             new Check('warning', 'Warning', fn () => Result::warning(value: 3, message: 'Slow.'), unit: 'pending'),
             new Check('error', 'Error', fn () => Result::error(value: null, message: 'Down.')),
-            ...Spyglass::storageAvailable() ? [new Check('entries', 'Entries', fn () => Result::ok(self::entries()->count()))] : [],
+            ...Spyglass::storageAvailable() ? [new Check('entries', 'Entries', fn () => Result::ok(value: self::entries()->count()))] : [],
         ];
     }
 

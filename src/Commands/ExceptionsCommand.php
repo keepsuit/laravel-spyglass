@@ -7,7 +7,7 @@ use Keepsuit\Spyglass\Agent\Reports;
 
 class ExceptionsCommand extends ReportCommand
 {
-    protected $signature = 'spyglass:exceptions {fingerprint? : Show this exception group with its trace and latest occurrences} {--since=24h : Last seen since a duration (30m, 24h, 7d) or a date} {--scope= : With a fingerprint, its totals and occurrences in this scope} {--unresolved} {--limit= : Groups, default 20, or occurrences with a fingerprint, default 5} {--full : Every stored frame of the trace} {--json}';
+    protected $signature = 'spyglass:exceptions {fingerprint? : Show this exception group with its trace and latest occurrences} {--since=24h : Last seen since a duration (30m, 24h, 7d) or a date} {--scope= : Groups of this scope, or with a fingerprint its totals and occurrences in this scope} {--unresolved} {--limit= : Groups, default 20, or occurrences with a fingerprint, default 5} {--full : Every stored frame of the trace} {--json}';
 
     protected $description = 'List the exception groups recorded by Spyglass, last seen first, or show one';
 
