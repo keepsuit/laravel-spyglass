@@ -11,6 +11,7 @@ use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Modules\Queue\Outcome;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
+use Keepsuit\Spyglass\Support\Buckets;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
 use Keepsuit\Spyglass\Tests\Fixtures\WithQueueModule;
 use Symfony\Component\Console\Input\ArrayInput;
@@ -20,7 +21,7 @@ uses(WithQueueModule::class);
 
 function queueAggregate(string $bucket, string $queue, string $job, array $counters = []): void
 {
-    DB::table(QueueModule::AGGREGATES)->insert(['bucket' => $bucket, 'connection' => 'database', 'queue' => $queue, 'job' => $job, ...$counters]);
+    insertQueueAggregates(['bucket' => $bucket, 'connection' => 'database', 'queue' => $queue, 'job' => $job, ...$counters]);
 }
 
 function queueWorkOnce(): void
@@ -84,7 +85,7 @@ it('keeps the newest whole buckets when the series exceeds its row limit', funct
     }
 
     foreach (array_chunk($rows, 100) as $chunk) {
-        DB::table(QueueModule::AGGREGATES)->insert($chunk);
+        insertQueueAggregates($chunk);
     }
 
     $series = queueQueries()->series($start, $start->copy()->addYear(), ['job']);
@@ -98,7 +99,7 @@ it('keeps every bucket when the series fills its row limit exactly', function ()
     $start = now()->parse('2026-01-01 00:00');
 
     foreach (array_chunk(range(0, QueueQueries::MAX_SERIES_ROWS - 1), 100) as $chunk) {
-        DB::table(QueueModule::AGGREGATES)->insert(array_map(fn (int $i) => [
+        insertQueueAggregates(array_map(fn (int $i) => [
             'bucket' => $start->copy()->addMinutes(5 * $i)->toDateTimeString(), 'connection' => 'database', 'queue' => 'default', 'job' => 'A',
         ], $chunk));
     }
@@ -116,7 +117,7 @@ it('stores buckets in UTC and reads them back from any timezone', function () {
         QueueJob::dispatch();
         Spyglass::flush();
 
-        expect(DB::table(QueueModule::AGGREGATES)->pluck('bucket')->map(fn ($bucket) => substr($bucket, 0, 19))->all())
+        expect(DB::table(Buckets::TABLE)->pluck('bucket')->map(fn ($bucket) => substr($bucket, 0, 19))->all())
             ->toBe(['2026-07-01 10:00:00'])
             ->and(queueQueries()->series(now()->parse('2026-07-01 11:59'), now()->parse('2026-07-01 12:01'))->pluck('queued')->all())
             ->toBe([1]);
@@ -127,7 +128,7 @@ it('stores buckets in UTC and reads them back from any timezone', function () {
 
 it('filters by connection, since queue names repeat across connections', function () {
     queueAggregate('2026-01-01 10:00:00', 'default', 'A', ['processed' => 1]);
-    DB::table(QueueModule::AGGREGATES)->insert(['bucket' => '2026-01-01 10:00:00', 'connection' => 'redis', 'queue' => 'default', 'job' => 'A', 'processed' => 5]);
+    insertQueueAggregates(['bucket' => '2026-01-01 10:00:00', 'connection' => 'redis', 'queue' => 'default', 'job' => 'A', 'processed' => 5]);
     queueIndexFailedJob('uuid-1');
     queueIndexFailedJob('uuid-2', ['connection' => 'redis']);
 
@@ -139,7 +140,7 @@ it('filters by connection, since queue names repeat across connections', functio
 
 it('reads totals unless a scope is given, never adding scoped rows to them', function () {
     queueAggregate('2026-01-01 10:00:00', 'default', 'A', ['processed' => 3]);
-    DB::table(QueueModule::AGGREGATES)->insert(['bucket' => '2026-01-01 10:00:00', 'connection' => 'database', 'queue' => 'default', 'job' => 'A', 'scope' => 'tenant:acme', 'processed' => 2]);
+    insertQueueAggregates(['bucket' => '2026-01-01 10:00:00', 'connection' => 'database', 'queue' => 'default', 'job' => 'A', 'scope' => 'tenant:acme', 'processed' => 2]);
 
     $from = now()->parse('2026-01-01 10:00');
     $to = now()->parse('2026-01-01 11:00');
@@ -207,7 +208,7 @@ it('reads queue sizes and leaves them empty when the driver cannot report them',
     config()->set('queue.connections.broken', ['driver' => 'missing']);
     queueAggregate(now()->toDateTimeString(), 'default', 'A');
     queueAggregate(now()->toDateTimeString(), 'default', 'B');
-    DB::table(QueueModule::AGGREGATES)->insert(['bucket' => now()->toDateTimeString(), 'connection' => 'broken', 'queue' => 'q', 'job' => 'A']);
+    insertQueueAggregates(['bucket' => now()->toDateTimeString(), 'connection' => 'broken', 'queue' => 'q', 'job' => 'A']);
     Queue::connection('database')->later(60, new QueueJob);
     Queue::connection('database')->push(new QueueJob);
 

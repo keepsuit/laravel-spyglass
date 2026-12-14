@@ -9,7 +9,6 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
-use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Support\Heartbeats;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
@@ -61,7 +60,7 @@ it('can disable the monitor schedule', function () {
 
 function heartbeatQueue(string $connection, string $queue, ?string $bucket = null): void
 {
-    DB::table(QueueModule::AGGREGATES)->insert(['bucket' => $bucket ?? now()->toDateTimeString(), 'connection' => $connection, 'queue' => $queue, 'job' => 'A', 'queued' => 1]);
+    insertQueueAggregates(['bucket' => $bucket ?? now()->toDateTimeString(), 'connection' => $connection, 'queue' => $queue, 'job' => 'A', 'queued' => 1]);
 }
 
 it('reads the age of the oldest pending job of each queue against its threshold', function () {

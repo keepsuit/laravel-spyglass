@@ -14,6 +14,7 @@ use Keepsuit\Spyglass\Facades\Spyglass as SpyglassFacade;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Storage\Buffer;
+use Keepsuit\Spyglass\Support\Buckets;
 use Keepsuit\Spyglass\Tests\Fixtures\QueuedListener;
 use Keepsuit\Spyglass\Tests\Fixtures\QueueJob;
 use Keepsuit\Spyglass\Tests\Fixtures\WithQueueModule;
@@ -37,11 +38,15 @@ function queueWork(int $tries = 1): void
  */
 function queueCounters(): array
 {
-    $row = DB::table(QueueModule::AGGREGATES)
-        ->selectRaw('sum(queued) as queued, sum(processed) as processed, sum(failed) as failed, sum(released) as released, sum(timed_out) as timed_out')
-        ->first();
+    $totals = array_fill_keys(array_keys(QueueModule::COUNTERS), 0);
 
-    return array_map(intval(...), (array) $row);
+    foreach (queueAggregates() as $row) {
+        foreach ($totals as $counter => $total) {
+            $totals[$counter] = $total + $row[$counter];
+        }
+    }
+
+    return $totals;
 }
 
 function queueFailedRows(): array
@@ -118,7 +123,7 @@ it('counts queued jobs once per dispatch, on the queue they run on', function ()
     queueWork();
 
     expect(queueCounters())->toMatchArray(['queued' => 2, 'processed' => 1])
-        ->and(DB::table(QueueModule::AGGREGATES)->get(['connection', 'queue', 'job'])->map(fn ($row) => (array) $row)->all())
+        ->and(queueAggregates(['connection', 'queue', 'job']))
         ->toBe([['connection' => 'database', 'queue' => 'default', 'job' => QueueJob::class]]);
 });
 
@@ -126,7 +131,7 @@ it('measures the duration of each attempt', function () {
     QueueJob::dispatch('pause');
     queueWork();
 
-    $row = DB::table(QueueModule::AGGREGATES)->first();
+    $row = (object) queueAggregates()[0];
 
     expect((int) $row->duration_sum)->toBeGreaterThanOrEqual(50)
         ->and((int) $row->duration_max)->toBe((int) $row->duration_sum);
@@ -140,7 +145,7 @@ it('writes queued and outcome counters of one flush in a single statement', func
     queueWork();
 
     $upserts = collect(SpyglassFacade::connection()->getQueryLog())->pluck('query')
-        ->filter(fn (string $sql) => str_starts_with(strtolower($sql), 'insert into') && str_contains($sql, QueueModule::AGGREGATES));
+        ->filter(fn (string $sql) => str_starts_with(strtolower($sql), 'insert into') && str_contains($sql, Buckets::TABLE));
 
     expect($upserts)->toHaveCount(1)
         ->and(queueCounters())->toMatchArray(['queued' => 2, 'processed' => 1]);
@@ -156,7 +161,7 @@ it('keeps one series per queue when the worker reports the queue URL', function 
     SpyglassFacade::flush();
     Artisan::call('queue:work', ['connection' => 'database', '--queue' => $url, '--once' => true, '--sleep' => 0]);
 
-    expect(DB::table(QueueModule::AGGREGATES)->get(['queue', 'queued', 'processed'])->map(fn ($row) => (array) $row)->all())
+    expect(queueAggregates(['queue', 'queued', 'processed']))
         ->toBe([['queue' => 'emails', 'queued' => 2, 'processed' => 1]]);
 });
 
@@ -171,7 +176,7 @@ it('names the queue as the app does when the driver stores it elsewhere', functi
         Artisan::call('queue:work', ['connection' => 'database', '--queue' => 'default,emails', '--once' => true, '--tries' => 1, '--sleep' => 0]);
     }
 
-    expect(DB::table(QueueModule::AGGREGATES)->get(['queue', 'queued', 'processed', 'failed'])->map(fn ($row) => (array) $row)->all())
+    expect(queueAggregates(['queue', 'queued', 'processed', 'failed']))
         ->toBe([['queue' => 'emails', 'queued' => 2, 'processed' => 1, 'failed' => 1]])
         ->and(queueFailedRows()[0]['queue'])->toBe('emails');
 })->skip(fn () => ! method_exists(QueueManager::class, 'forward'), 'Queue forwards need Laravel 13.');
@@ -182,7 +187,7 @@ it('counts a queue given as an enum', function () {
     event(new JobQueued('database', QueueModuleTestQueue::Emails, 1, new QueueJob, $payload, null));
     SpyglassFacade::flush();
 
-    expect(DB::table(QueueModule::AGGREGATES)->get(['queue', 'queued'])->map(fn ($row) => (array) $row)->all())
+    expect(queueAggregates(['queue', 'queued']))
         ->toBe([['queue' => 'emails', 'queued' => 1]]);
 });
 
@@ -193,7 +198,7 @@ it('keeps one series per job class whatever its display name', function () {
     queueWork();
     queueWork();
 
-    expect(DB::table(QueueModule::AGGREGATES)->get(['job', 'queued', 'processed', 'failed'])->map(fn ($row) => (array) $row)->all())
+    expect(queueAggregates(['job', 'queued', 'processed', 'failed']))
         ->toBe([['job' => QueueJob::class, 'queued' => 2, 'processed' => 1, 'failed' => 1]])
         ->and(queueFailedRows()[0]['job'])->toBe(QueueJob::class);
 });
@@ -204,7 +209,7 @@ it('names framework-wrapped jobs after the class they wrap', function () {
     SpyglassFacade::flush();
     queueWork();
 
-    expect(DB::table(QueueModule::AGGREGATES)->get(['job', 'queued', 'processed'])->map(fn ($row) => (array) $row)->all())
+    expect(queueAggregates(['job', 'queued', 'processed']))
         ->toBe([['job' => QueuedListener::class, 'queued' => 1, 'processed' => 1]]);
 });
 
@@ -237,7 +242,7 @@ it('ignores sync jobs', function () {
     rescue(fn () => QueueJob::dispatchSync('throw'), report: false);
     SpyglassFacade::flush();
 
-    expect(DB::table(QueueModule::AGGREGATES)->count())->toBe(0)
+    expect(DB::table(Buckets::TABLE)->count())->toBe(0)
         ->and(queueFailedRows())->toBeEmpty();
 });
 
@@ -317,7 +322,7 @@ it('keeps aggregates per scope next to the totals when enabled', function () {
     queueWork();
     queueWork();
 
-    expect(DB::table(QueueModule::AGGREGATES)->orderBy('scope')->get(['scope', 'queued', 'processed'])->map(fn ($row) => (array) $row)->all())
+    expect(collect(queueAggregates(['scope', 'queued', 'processed']))->sortBy('scope')->values()->all())
         ->toBe([
             ['scope' => '', 'queued' => 2, 'processed' => 2],
             ['scope' => 'tenant:acme', 'queued' => 1, 'processed' => 1],
@@ -331,7 +336,7 @@ it('counts a scope that clips to nothing in the total only, once', function () {
     QueueJob::dispatch();
     SpyglassFacade::flush();
 
-    expect(DB::table(QueueModule::AGGREGATES)->get(['scope', 'queued'])->map(fn ($row) => (array) $row)->all())
+    expect(queueAggregates(['scope', 'queued']))
         ->toBe([['scope' => '', 'queued' => 1]]);
 });
 
@@ -378,13 +383,15 @@ it('prunes old rows and failed jobs no longer in the failer', function () {
     [$kept, $retried] = app('queue.failer')->ids();
     app('queue.failer')->forget($retried);
 
-    DB::table(QueueModule::AGGREGATES)->insert(['bucket' => now()->subDays(8), 'connection' => 'database', 'queue' => 'default', 'job' => 'Old']);
+    insertQueueAggregates(['bucket' => now()->subDays(8), 'connection' => 'database', 'queue' => 'default', 'job' => 'Old', 'processed' => 1, 'failed' => 1]);
+    DB::table(Buckets::TABLE)->insert(['kind' => 'deploys', 'bucket' => now()->subDays(8)]);
     DB::table(QueueModule::FAILED_JOBS)->where('uuid', $kept)->update(['failed_at' => now()->subDays(29)]);
     DB::table('failed_jobs')->where('uuid', $kept)->update(['failed_at' => now()->subDays(29)]);
 
     $this->artisan('spyglass:prune')->assertSuccessful();
 
-    expect(DB::table(QueueModule::AGGREGATES)->pluck('job')->all())->toBe([QueueJob::class])
+    expect(array_column(queueAggregates(), 'job'))->toBe([QueueJob::class])
+        ->and(DB::table(Buckets::TABLE)->where('kind', 'deploys')->count())->toBe(1)
         ->and(DB::table(QueueModule::FAILED_JOBS)->pluck('uuid')->all())->toBe([$kept]);
 
     $this->travel(2)->days();

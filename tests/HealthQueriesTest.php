@@ -8,9 +8,9 @@ use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Health\Result;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
-use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Modules\Queue\QueueQueries;
 use Keepsuit\Spyglass\Spyglass;
+use Keepsuit\Spyglass\Support\Buckets;
 use Keepsuit\Spyglass\Tests\Fixtures\CheckedModule;
 use Keepsuit\Spyglass\Tests\Fixtures\WithQueueModule;
 
@@ -295,11 +295,11 @@ it('restores the storage state after the checks, so the buffer still stores', fu
     healthChecks();
     $spyglass = app(Spyglass::class);
     $available = $spyglass->storageAvailable();
-    $spyglass->upsert(QueueModule::AGGREGATES, ['bucket' => '2026-01-01 00:00:00', 'connection' => 'database', 'queue' => 'after', 'job' => 'A', 'scope' => ''], increment: ['queued' => 1]);
+    $spyglass->upsert(Buckets::TABLE, ['kind' => 'queue:queued', 'bucket' => '2026-01-01 00:00:00', 'tag' => 'database:after', 'subject' => 'A', 'scope' => ''], increment: ['count' => 1]);
     $spyglass->flush();
 
     expect($available)->toBeTrue()
-        ->and(DB::table(QueueModule::AGGREGATES)->where('queue', 'after')->exists())->toBeTrue();
+        ->and(DB::table(Buckets::TABLE)->where('tag', 'database:after')->exists())->toBeTrue();
 });
 
 describe('custom modules', function () {
@@ -369,7 +369,7 @@ describe('custom modules', function () {
 });
 
 it('reports the queues seen by the queue module', function () {
-    DB::table(QueueModule::AGGREGATES)->insert([
+    insertQueueAggregates([
         ['bucket' => now('UTC')->format('Y-m-d H:i:s'), 'connection' => 'database', 'queue' => 'emails', 'job' => 'A'],
         ['bucket' => now('UTC')->subDays(2)->format('Y-m-d H:i:s'), 'connection' => 'database', 'queue' => 'old', 'job' => 'A'],
     ]);

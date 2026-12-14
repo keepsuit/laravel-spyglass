@@ -300,7 +300,7 @@ class Modules
                 $days = $module::config("retention.{$rule['retention']}");
 
                 if (is_numeric($days)) {
-                    $outcome(isset($rule['kind']) ? "{$table} ({$rule['kind']})" : $table, $this->deleteOlder($table, $rule['column'], (int) $days, $rule['kind'] ?? null).' deleted');
+                    $outcome(isset($rule['kind']) ? $table.' ('.implode(', ', (array) $rule['kind']).')' : $table, $this->deleteOlder($table, $rule['column'], (int) $days, $rule['kind'] ?? null).' deleted');
                 }
             }
 
@@ -357,10 +357,13 @@ class Modules
         return $this->instances[$class] ??= app($class);
     }
 
-    protected function deleteOlder(string $table, string $column, int $days, ?string $kind): int
+    /**
+     * @param  string|list<string>|null  $kind
+     */
+    protected function deleteOlder(string $table, string $column, int $days, string|array|null $kind): int
     {
         $query = $this->spyglass->connection()->table($table)
-            ->when($kind, fn ($query, string $kind) => $query->where('kind', $kind))
+            ->when($kind !== null, fn ($query) => $query->whereIn('kind', (array) $kind))
             ->where($column, '<', now('UTC')->subDays($days))
             ->limit(1000);
 

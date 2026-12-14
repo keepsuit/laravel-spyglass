@@ -336,7 +336,7 @@ final class TraceRecorder
         return [
             'kind' => 'request-trace',
             'signature' => sha1($source['name']),
-            'level' => (string) $response->getStatusCode(),
+            'tag' => (string) $response->getStatusCode(),
             'message' => Text::clip($request->getMethod().' /'.ltrim($request->path(), '/')),
             'body' => json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR),
             'recorded_at' => Spyglass::stamp($this->startedAt ?? Date::now()),

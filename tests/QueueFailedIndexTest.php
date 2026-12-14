@@ -74,6 +74,7 @@ it('reads an indexed failed job without exception group or exception class when 
     $detail = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
 
     expect($job)->toMatchArray(['exception_class' => null, 'fingerprint' => null])
+        ->and((array) DB::table(QueueModule::FAILED_JOBS)->first(['exception_class', 'fingerprint']))->toBe(['exception_class' => null, 'fingerprint' => null])
         ->and($detail)->toMatchArray(['exception_class' => null, 'fingerprint' => null, 'exception' => null])
         ->and($detail['actions'])->toBe(['php artisan spyglass:retry job-1', 'php artisan spyglass:forget job-1']);
 });

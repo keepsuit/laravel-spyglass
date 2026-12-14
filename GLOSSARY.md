@@ -28,7 +28,7 @@ _Avoid_: Context type, origin type
 
 **Context keys**:
 The Laravel Context values the application chooses to store with every **Entry**.
-_Avoid_: Metadata, tags
+_Avoid_: Metadata
 
 **Scope**:
 A value derived from the **Context keys** that partitions the data, such as a tenant, so every page can be filtered by it.
@@ -41,6 +41,14 @@ _Avoid_: Scope name
 **Application code**:
 The code an **Exception group** is located in: the application's own files outside `vendor/`, plus the packages the application declares as its own.
 _Avoid_: User code, project code
+
+**Tag**:
+The short category an **Entry** or a counter is filtered by, with the same meaning in every shared table: a log level, an HTTP status, an exception class, a queue.
+_Avoid_: Level, class, label, category
+
+**Bucket**:
+A span of time, in UTC, that a counter adds up its **Entries** over, such as the 5 minutes of a queue counter. Each **Module** chooses the size of its buckets.
+_Avoid_: Interval, window, slot
 
 **Retention**:
 How long a **Module** keeps its **Entries** before pruning them.

@@ -29,7 +29,7 @@ class RequestTraceQueries
     public function traces(?CarbonInterface $from = null, ?string $scope = null, int $perPage = 25, int $page = 1): Paginator
     {
         return $this->spyglass->connection()->table(RequestTracesModule::ENTRIES)
-            ->select(['id', 'source_id as uuid', 'message as request', 'source as route', 'level as status', 'recorded_at', 'user_id', 'scope'])
+            ->select(['id', 'source_id as uuid', 'message as request', 'source as route', 'tag as status', 'recorded_at', 'user_id', 'scope'])
             ->selectRaw('substr(body, 1, '.self::HEAD.') as head')
             ->where('kind', 'request-trace')
             ->when($from, fn (Builder $query, CarbonInterface $from) => $query->where('recorded_at', '>=', Spyglass::stamp($from)))
@@ -47,7 +47,7 @@ class RequestTraceQueries
     public function trace(string $uuid): ?array
     {
         $row = $this->spyglass->connection()->table(RequestTracesModule::ENTRIES)
-            ->select(['id', 'source_id as uuid', 'message as request', 'source as route', 'route as route_name', 'level as status', 'recorded_at', 'user_id', 'scope', 'context', 'body'])
+            ->select(['id', 'source_id as uuid', 'message as request', 'source as route', 'route as route_name', 'tag as status', 'recorded_at', 'user_id', 'scope', 'context', 'body'])
             ->where('source_type', 'request')
             ->where('source_id', $uuid)
             ->where('kind', 'request-trace')
@@ -70,7 +70,7 @@ class RequestTraceQueries
     public function entries(string $uuid, int $limit = 100): array
     {
         return array_values($this->spyglass->connection()->table(RequestTracesModule::ENTRIES)
-            ->select(['id', 'kind', 'signature', 'level', 'message', 'recorded_at'])
+            ->select(['id', 'kind', 'signature', 'tag as level', 'message', 'recorded_at'])
             ->where('source_type', 'request')
             ->where('source_id', $uuid)
             ->where('kind', '!=', 'request-trace')

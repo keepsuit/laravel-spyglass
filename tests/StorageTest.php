@@ -76,10 +76,12 @@ it('publishes the migrations in order, and each one once', function () {
     // As an upgrade that adds a migration does.
     $this->artisan('vendor:publish', ['--tag' => 'spyglass-migrations'])->assertSuccessful();
 
-    $published = glob(database_path('migrations/*_create_spyglass_*.php'));
+    $published = glob(database_path('migrations/*_spyglass_*.php'));
 
     try {
-        expect(array_map(fn (string $file) => substr(basename($file), 18), $published))->toBe(['create_spyglass_tables.php', 'create_spyglass_alerts_table.php', 'create_spyglass_trace_rules_table.php']);
+        expect(array_map(fn (string $file) => substr(basename($file), 18), $published))->toBe([
+            'create_spyglass_tables.php', 'create_spyglass_alerts_table.php', 'create_spyglass_trace_rules_table.php', 'update_spyglass_tables_for_0_5.php',
+        ]);
     } finally {
         array_map(unlink(...), $published);
     }

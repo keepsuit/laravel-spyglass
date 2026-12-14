@@ -17,6 +17,9 @@ use RuntimeException;
  */
 final class Buckets
 {
+    /** Counters by `kind`, `bucket`, `scope` ('' for the total of every scope), `tag` and `subject`. */
+    public const string TABLE = 'spyglass_buckets';
+
     public const int HOUR = 3600;
 
     /**

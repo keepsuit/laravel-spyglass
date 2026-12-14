@@ -51,8 +51,6 @@ use WeakMap;
  */
 class QueueModule extends Module
 {
-    public const string AGGREGATES = 'spyglass_queue_aggregates';
-
     public const string FAILED_JOBS = 'spyglass_queue_failed_jobs';
 
     public const array COUNTERS = ['queued' => 'Queued', 'processed' => 'Processed', 'failed' => 'Failed', 'released' => 'Released', 'timed_out' => 'Timed out'];
@@ -60,6 +58,16 @@ class QueueModule extends Module
     public static function name(): string
     {
         return 'queue';
+    }
+
+    /**
+     * The kinds of the counters in `spyglass_buckets`, by counter.
+     *
+     * @return array<string, string>
+     */
+    public static function kinds(): array
+    {
+        return array_map(fn (string $counter) => "queue:{$counter}", array_combine(array_keys(self::COUNTERS), array_keys(self::COUNTERS)));
     }
 
     /**
@@ -178,7 +186,7 @@ class QueueModule extends Module
     public function prunable(): array
     {
         return [
-            self::AGGREGATES => ['column' => 'bucket', 'retention' => 'aggregates'],
+            Buckets::TABLE => ['column' => 'bucket', 'retention' => 'aggregates', 'kind' => array_values(self::kinds())],
             self::FAILED_JOBS => ['column' => 'failed_at', 'retention' => 'failed_jobs'],
         ];
     }
@@ -267,7 +275,7 @@ class QueueModule extends Module
     }
 
     /**
-     * An index row from a failer record. The fingerprint needs the exception object, so it stays empty.
+     * An index row from a failer record. The fingerprint needs the exception object, so it stays null.
      *
      * @return array<string, mixed>|null
      */
@@ -291,8 +299,8 @@ class QueueModule extends Module
             'job' => Text::clip(JobName::from($payload), 255),
             // The payload counts none on the database and SQS drivers, and a failed job ran at least once.
             'attempts' => max(1, (int) ($payload['attempts'] ?? 0)),
-            'exception_class' => Text::clip($this->exceptionClass((string) data_get($record, 'exception')), 255),
-            'fingerprint' => '',
+            'exception_class' => ($class = $this->exceptionClass((string) data_get($record, 'exception'))) === null ? null : Text::clip($class, 255),
+            'fingerprint' => null,
             'scope' => $captured['scope'],
             'context' => $captured['context'],
             'failed_at' => $this->failedAt($record),
@@ -382,13 +390,13 @@ class QueueModule extends Module
      * The class of the thrown exception in an exception cast to string: `Class: message in file:line`, or
      * `Class in file:line` without a message. The last block is the thrown one, after its previous exceptions.
      */
-    protected function exceptionClass(string $exception): string
+    protected function exceptionClass(string $exception): ?string
     {
         // Only after a trace: a message may hold the separator.
         $blocks = preg_split('/(?<=\{main\})\n\nNext /', $exception) ?: [$exception];
         $block = Str::of(end($blocks))->before("\nStack trace:")->toString();
 
-        return preg_match('/\A([A-Za-z_]\w*(?:\\\\[A-Za-z_]\w*)*)(?:: .*)? in \S.*:\d+\z/s', $block, $matches) === 1 ? $matches[1] : '';
+        return preg_match('/\A([A-Za-z_]\w*(?:\\\\[A-Za-z_]\w*)*)(?:: .*)? in \S.*:\d+\z/s', $block, $matches) === 1 ? $matches[1] : null;
     }
 
     protected function recordFailure(JobFailed $event, FailedJobProviderInterface $failer): void
@@ -449,24 +457,23 @@ class QueueModule extends Module
         // UTC, so the repeated hour when DST ends does not merge two buckets.
         $now = now()->utc();
 
-        // Every counter on every row: one column shape, so one statement per flush.
-        $increment = [$counter => 1, 'duration_sum' => $duration ?? 0] + ['queued' => 0, 'processed' => 0, 'failed' => 0, 'released' => 0, 'timed_out' => 0];
+        $increment = ['count' => 1, 'sum' => $duration ?? 0];
         $key = [
+            'kind' => self::kinds()[$counter],
             // A string, so keys of the same bucket merge in the buffer.
             'bucket' => $now->setTimestamp(intdiv($now->getTimestamp(), 300) * 300)->toDateTimeString(),
-            'connection' => Text::clip($connection, 64),
-            'queue' => Text::clip($queue, 191),
-            'job' => Text::clip($job, 255),
+            'tag' => Text::clip("{$connection}:{$queue}", 191),
+            'subject' => Text::clip($job, 255),
         ];
 
         // The unscoped row is the total of every scope, so unfiltered reads never sum scoped rows.
-        Spyglass::upsert(self::AGGREGATES, [...$key, 'scope' => ''], increment: $increment, max: ['duration_max' => $duration ?? 0]);
+        Spyglass::upsert(Buckets::TABLE, [...$key, 'scope' => ''], increment: $increment, max: ['max' => $duration ?? 0]);
 
         // Clipped first: a scope that clips to '' would count in the total twice.
         $scope = Text::clip($scope ?? '', 191);
 
         if ($scope !== '' && static::config('aggregate_by_scope')) {
-            Spyglass::upsert(self::AGGREGATES, [...$key, 'scope' => $scope], increment: $increment, max: ['duration_max' => $duration ?? 0]);
+            Spyglass::upsert(Buckets::TABLE, [...$key, 'scope' => $scope], increment: $increment, max: ['max' => $duration ?? 0]);
         }
     }
 

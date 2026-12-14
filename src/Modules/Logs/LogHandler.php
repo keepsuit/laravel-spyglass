@@ -91,7 +91,7 @@ class LogHandler extends AbstractHandler
             Spyglass::insert(LogsModule::ENTRIES, [
                 'kind' => 'log',
                 'signature' => LogsModule::signature($result['level'], $result['message']),
-                'level' => $result['level'],
+                'tag' => $result['level'],
                 'message' => $result['message'],
                 'body' => $result['log_context'],
                 'recorded_at' => Spyglass::stamp(Date::now()),

@@ -50,7 +50,7 @@ function agentOccurrence(string $fingerprint, string $at, array $values = []): v
         'signature' => $fingerprint,
         'recorded_at' => $at,
         'message' => 'Boom',
-        'body' => '[]',
+        'body' => '{"trace":[],"cause":null}',
         'source_type' => 'request',
         'source' => 'GET /orders',
         ...$values,
@@ -70,7 +70,7 @@ function agentFailedJob(string $uuid, string $failedAt, array $values = []): voi
 function agentLog(string $level, string $message, string $at, array $values = []): void
 {
     DB::table(LogsModule::ENTRIES)->insert([
-        'kind' => 'log', 'signature' => sha1($level.$message), 'level' => $level, 'message' => $message, 'recorded_at' => $at.'.000', ...$values,
+        'kind' => 'log', 'signature' => sha1($level.$message), 'tag' => $level, 'message' => $message, 'recorded_at' => $at.'.000', ...$values,
     ]);
 }
 
@@ -184,7 +184,7 @@ it('shows an exception with the throw-site frames, application frames, folded ve
         ['file' => 'artisan', 'line' => 13, 'function' => 'handle'],
     ];
 
-    agentOccurrence($fingerprint, '2026-03-02 10:09:00', ['body' => json_encode($frames)]);
+    agentOccurrence($fingerprint, '2026-03-02 10:09:00', ['body' => json_encode(['trace' => $frames, 'cause' => null])]);
 
     $exception = agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint]);
 
@@ -309,10 +309,10 @@ it('shows the first frames from the throw site on a failed job', function () {
     app('queue.failer')->log('database', 'default', json_encode(['uuid' => 'job-1']), new RuntimeException('Sync failed'));
     agentFailedJob('job-1', '2026-03-02 09:00:00');
     seedExceptionGroup(str_repeat('a', 40));
-    agentOccurrence(str_repeat('a', 40), '2026-03-02 09:00:00', ['body' => json_encode([
+    agentOccurrence(str_repeat('a', 40), '2026-03-02 09:00:00', ['body' => json_encode(['cause' => null, 'trace' => [
         ['file' => 'vendor/laravel/framework/src/Queue/Queue.php', 'line' => 5, 'function' => 'availableAt'],
         ['file' => 'app/Jobs/Sync.php', 'line' => 6, 'function' => 'handle'],
-    ])]);
+    ]])]);
 
     expect(agentJson('spyglass:jobs', ['uuid' => 'job-1'])['exception']['trace'])->toBe([
         ['file' => 'vendor/laravel/framework/src/Queue/Queue.php', 'line' => 5, 'function' => 'availableAt'],

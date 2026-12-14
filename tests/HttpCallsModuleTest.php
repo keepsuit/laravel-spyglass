@@ -56,7 +56,7 @@ it('records a failed call for a response at or above the threshold, and nothing 
     expect($calls)->toHaveCount(1)
         ->and($calls[0])->toMatchArray([
             'signature' => sha1('GET|api.stripe.com|503'),
-            'level' => '503',
+            'tag' => '503',
             'message' => 'GET api.stripe.com/v1/charges?key=***&limit=***',
         ])
         ->and($calls[0]['body'])->toMatchArray([
@@ -81,7 +81,7 @@ it('records client errors once the threshold includes them', function () {
     Http::get('https://api.example.com/missing');
     Spyglass::flush();
 
-    expect(array_column(failedCalls(), 'level'))->toBe(['404']);
+    expect(array_column(failedCalls(), 'tag'))->toBe(['404']);
 });
 
 it('records a connection failure, with the time the handler spent on it', function () {
@@ -102,7 +102,7 @@ it('records a connection failure, with the time the handler spent on it', functi
     expect($calls)->toHaveCount(1)
         ->and($calls[0])->toMatchArray([
             'signature' => sha1('POST|api.example.com|connection'),
-            'level' => 'connection',
+            'tag' => 'connection',
             'message' => 'POST api.example.com/v1?token=***',
         ])
         ->and($calls[0]['body'])->toMatchArray(['status' => 'connection', 'duration_ms' => 1500]);
@@ -381,7 +381,7 @@ it('prunes the failed calls and their sources past the retention, and no other k
     Http::fake(['*' => Http::response('', 503)]);
     $this->travelTo(now()->subDays(8));
     Http::get('https://old.example.com/v1');
-    DB::table(Sources::ENTRIES)->insert(['kind' => 'log', 'signature' => sha1('x'), 'level' => 'error', 'message' => 'Old log', 'recorded_at' => Spyglass::stamp(now())]);
+    DB::table(Sources::ENTRIES)->insert(['kind' => 'log', 'signature' => sha1('x'), 'tag' => 'error', 'message' => 'Old log', 'recorded_at' => Spyglass::stamp(now())]);
     Spyglass::flush();
     $this->travelBack();
     Http::get('https://new.example.com/v1');

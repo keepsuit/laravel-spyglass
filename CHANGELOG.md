@@ -6,7 +6,11 @@ All notable changes to `laravel-spyglass` will be documented in this file.
 
 ### Upgrade
 
-Publish and run the new migration (`php artisan vendor:publish --tag=spyglass-migrations`, then `php artisan migrate`), which creates `spyglass_trace_rules`. A published config file leaves the new request traces module out: copy its `Modules\RequestTraces\RequestTracesModule` entry from the package config to use it. The module is off by default.
+Publish and run the new migrations (`php artisan vendor:publish --tag=spyglass-migrations`, then `php artisan migrate`): `create_spyglass_trace_rules_table` creates `spyglass_trace_rules`, and `update_spyglass_tables_for_0_5` reshapes the shared tables (see Changed). The second one rewrites every exception occurrence and exception group in chunks, so it takes longer on a large `spyglass_entries`, and copies the queue counters to `spyglass_buckets` before it drops `spyglass_queue_aggregates`. It also deletes the stored security advisories: with `advisories.enabled`, run `php artisan spyglass:advisories` right after `migrate`. Until it runs, the Health page shows no advisories, the `advisories` health check reads `ok`, and the `health.advisories` alert condition sends a recovery for each advisory on its next evaluation, then alerts again once they are stored. Its `down()` restores the 0.4 schema and moves the data back, the advisories excepted.
+
+A custom module that writes the shared tables must use the new columns: `tag` in place of `level` in `spyglass_entries` and of `class` in `spyglass_groups`, whose values the migration keeps. The migration moves `cause_class` and `cause_message` only for exception occurrences, and `file` and `line` only for exception groups: those of a custom kind are dropped.
+
+A published config file leaves the new request traces module out: copy its `Modules\RequestTraces\RequestTracesModule` entry from the package config to use it. The module is off by default.
 
 The monitoring endpoints move under `monitoring`: `health` becomes `monitoring.health` and `metrics` becomes `monitoring.metrics`, with their `enabled`, `token`, `middleware` and `scheduler_late_after` options. Their variables are renamed: `SPYGLASS_HEALTH_ENABLED` and `SPYGLASS_HEALTH_TOKEN` become `SPYGLASS_MONITORING_HEALTH_ENABLED` and `SPYGLASS_MONITORING_HEALTH_TOKEN`, `SPYGLASS_METRICS_ENABLED` and `SPYGLASS_METRICS_TOKEN` become `SPYGLASS_MONITORING_METRICS_ENABLED` and `SPYGLASS_MONITORING_METRICS_TOKEN`. The old keys and variables are not read: a published config file without `monitoring` gets the package default, which reads only the new variables, so both endpoints answer 404 until they are set. Copy `monitoring` from the package config before setting them: the package default has no `middleware`, and the old `health` and `metrics` options, middleware included, are ignored. `SPYGLASS_HEALTH_ENABLED` now switches only the Health module.
 
@@ -24,6 +28,8 @@ A custom module's `Check` closures must return a `Keepsuit\Spyglass\Health\Resul
 
 ### Changed
 
+- **Shared tables.** `tag` is the short, indexed category to filter on in every shared table. In `spyglass_entries`, `level` becomes `tag`, up to 64 characters, and the exception occurrences keep their cause in `body`, now `{trace, cause}`, instead of `cause_class` and `cause_message`. In `spyglass_groups`, `class` becomes `tag`, and the new `data` JSON column holds the values shown but never filtered on: the `file` and `line` of the exception groups, which it replaces, and the details of the security advisories, so far in `source`. The new `spyglass_buckets` (`kind`, `bucket`, `scope`, `tag`, `subject`, `count`, `sum`, `max`) replaces `spyglass_queue_aggregates`: the Queue module writes a row per outcome (`queue:queued`, `queue:processed`, `queue:failed`, `queue:released`, `queue:timed_out`), with `connection:queue` as `tag` and the job class as `subject`, and its pages, totals, queue heartbeats and metrics read from it. The dashboard, the reports and the commands show the same data as before. The README tells custom modules how to use `tag`, `data` and `spyglass_buckets` (#74).
+- `prunable()` takes a list of kinds as `kind`, for a module that writes several kinds in a shared table, as the Queue module does in `spyglass_buckets` (#74).
 - **Monitoring endpoints configuration.** The health and metrics endpoints are configured under `monitoring.health` and `monitoring.metrics`, as their `{path}/monitoring/...` URLs, with the `SPYGLASS_MONITORING_HEALTH_*` and `SPYGLASS_MONITORING_METRICS_*` variables. `SPYGLASS_HEALTH_ENABLED` no longer switches the health endpoint, only the Health module (#73).
 - The metric family `spyglass_schedule_failing_tasks` is renamed `spyglass_schedule_tasks_failing`, as `spyglass_exception_groups_unresolved` (#73).
 - `spyglass:exceptions {fingerprint}` shows one exception group, as `spyglass:jobs`, `spyglass:http-calls`, `spyglass:request-traces` and `spyglass:schedule` show one item. `spyglass:exception` remains as a hidden alias. The Boost skill and the actions of the failed job reports use the new form (#73).
@@ -31,9 +37,13 @@ A custom module's `Check` closures must return a `Keepsuit\Spyglass\Health\Resul
 - `Spyglass::cacheStore()`, `withScopeLabels()` and `scopeLabels()` are now `@internal`, and `scopeLabels()` is gone from the facade docblock. The docblocks and the README tell `Spyglass::utc()`, to the second for the tables of a module's own, from `Spyglass::stamp()`, with milliseconds as the shared tables require (#73).
 - The README states what the compatibility of the custom module API covers: the required parameters by position and the optional parameters by name, with new parameters, field types and keys of returned arrays always added as optional. The format of `--json` and `?format=agent` is not covered by semantic versioning and can change in a minor release: the Boost skill ships with the package and follows it (#73).
 
+### Fixed
+
+- Failed jobs indexed by `spyglass:prune` from the failer, which have no fingerprint and may have no readable exception class, store null in `spyglass_queue_failed_jobs` instead of an empty string. The migration turns the empty strings already stored into null (#36).
+
 ### Experimental API
 
-`Widget::action()` gains `fields` and `Widget::table()` gains `toolbar`. `Result` joins the custom module API, and a `Check` closure returns it instead of an array.
+The shared tables change shape: `level` and `class` become `tag`, `cause_class`, `cause_message`, `file` and `line` are gone, `spyglass_groups` gains `data`, and `spyglass_buckets` is open to custom kinds. `prunable()` accepts a list of kinds. `Widget::action()` gains `fields` and `Widget::table()` gains `toolbar`. `Result` joins the custom module API, and a `Check` closure returns it instead of an array.
 
 ## [v0.4.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.3.0...v0.4.0) - 2026-12-12
 

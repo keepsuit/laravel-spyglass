@@ -98,7 +98,7 @@ function apiTask(string $label, string $expression = '* * * * *'): void
 function apiLogEntry(string $level, string $message, string $body = '{}', string $at = '2026-03-01 12:00:00'): int
 {
     return DB::table(Sources::ENTRIES)->insertGetId([
-        'kind' => 'log', 'signature' => LogsModule::signature($level, $message), 'level' => $level, 'recorded_at' => $at,
+        'kind' => 'log', 'signature' => LogsModule::signature($level, $message), 'tag' => $level, 'recorded_at' => $at,
         'message' => $message, 'body' => $body, 'source_type' => 'command', 'source' => 'backup', 'context' => '{"tenant":"a"}',
     ]);
 }
@@ -277,7 +277,7 @@ it('describes the schedule', function () {
 it('describes the queue', function () {
     // Bucket-aligned: the last hour still holds the 11:00 bucket at 12:04.
     Date::setTestNow('2026-01-01 12:04:00');
-    DB::table(QueueModule::AGGREGATES)->insert([
+    insertQueueAggregates([
         ['bucket' => '2026-01-01 11:00:00', 'connection' => 'database', 'queue' => 'default', 'job' => 'A', 'processed' => 4, 'failed' => 1, 'duration_max' => 30],
         ['bucket' => '2026-01-01 11:05:00', 'connection' => 'database', 'queue' => 'emails', 'job' => 'B', 'processed' => 2, 'failed' => 0, 'duration_max' => 10],
     ]);
@@ -403,8 +403,8 @@ it('reports a failed retry or delete as a conflict', function (string $action, s
 })->with([['retry', 'retry'], ['delete', 'forget']]);
 
 it('describes exceptions', function () {
-    seedExceptionGroup(str_repeat('a', 40), ['line' => 12, 'count' => 3, 'last_seen_at' => '2026-03-01 12:00:00']);
-    seedExceptionGroup(str_repeat('b', 40), ['class' => LogicException::class, 'resolved_at' => '2026-03-02 00:00:00']);
+    seedExceptionGroup(str_repeat('a', 40), ['data' => json_encode(['file' => 'app/Foo.php', 'line' => 12]), 'count' => 3, 'last_seen_at' => '2026-03-01 12:00:00']);
+    seedExceptionGroup(str_repeat('b', 40), ['tag' => LogicException::class, 'resolved_at' => '2026-03-02 00:00:00']);
 
     $groups = apiWidget($this->getJson('/spyglass/api/exceptions')->assertOk()->json(), 'groups');
 
@@ -470,7 +470,7 @@ it('shows an exception group with its sources and occurrences', function () {
     DB::table(Sources::GROUPS)->insert(['kind' => 'exception', 'signature' => $fingerprint, 'source_type' => 'job', 'source_hash' => sha1('A'), 'source' => 'A', 'count' => 3, 'last_seen_at' => '2026-03-01 12:00:00']);
     DB::table(Sources::ENTRIES)->insert([
         'kind' => 'exception', 'signature' => $fingerprint, 'recorded_at' => '2026-03-01 12:00:00', 'message' => 'Boom',
-        'body' => '[{"file":"app/Foo.php","line":12,"function":"handle"}]', 'source_type' => 'job', 'source' => 'A',
+        'body' => '{"trace":[{"file":"app/Foo.php","line":12,"function":"handle"}],"cause":null}', 'source_type' => 'job', 'source' => 'A',
     ]);
 
     $page = $this->getJson("/spyglass/api/exceptions/{$fingerprint}")->assertOk()->json();
@@ -584,7 +584,7 @@ it('lists the health checks of a custom module after the built-in ones', functio
 it('suggests known values for the free text filters', function () {
     Spyglass::resolveScopeLabelsUsing(fn (array $scopes) => array_combine($scopes, array_map(strtoupper(...), $scopes)));
     Date::setTestNow('2026-01-01 12:04:00');
-    DB::table(QueueModule::AGGREGATES)->insert(['bucket' => '2026-01-01 11:00:00', 'connection' => 'database', 'queue' => 'emails', 'job' => 'A', 'processed' => 1]);
+    insertQueueAggregates(['bucket' => '2026-01-01 11:00:00', 'connection' => 'database', 'queue' => 'emails', 'job' => 'A', 'processed' => 1]);
     DB::table(QueueModule::FAILED_JOBS)->insert([
         'uuid' => 'u-1', 'connection' => 'database', 'queue' => 'emails', 'job' => 'A', 'attempts' => 1,
         'exception_class' => 'E', 'fingerprint' => str_repeat('a', 40), 'failed_at' => '2026-01-01 11:00:00', 'scope' => 'tenant:acme',
@@ -651,7 +651,7 @@ it('counts entries per hour when the application uses immutable dates', function
 
 it('shows the average duration per attempt and the max duration of the queue', function () {
     Date::setTestNow('2026-01-01 12:04:00');
-    DB::table(QueueModule::AGGREGATES)->insert([
+    insertQueueAggregates([
         ['bucket' => '2026-01-01 11:00:00', 'connection' => 'database', 'queue' => 'default', 'job' => 'A', 'queued' => 9, 'processed' => 3, 'failed' => 1, 'duration_sum' => 400, 'duration_max' => 250],
     ]);
 
@@ -669,7 +669,7 @@ it('sums the queue over 7 days into regular 30-minute buckets that add up to the
     date_default_timezone_set('Europe/Rome');
 
     try {
-        DB::table(QueueModule::AGGREGATES)->insert([
+        insertQueueAggregates([
             ['bucket' => '2026-01-01 12:00:00', 'connection' => 'database', 'queue' => 'default', 'job' => 'A', 'processed' => 1],
             ['bucket' => '2026-01-05 09:25:00', 'connection' => 'database', 'queue' => 'default', 'job' => 'A', 'processed' => 2],
             ['bucket' => '2026-01-05 09:05:00', 'connection' => 'database', 'queue' => 'default', 'job' => 'B', 'processed' => 3],
@@ -691,7 +691,7 @@ it('sums the queue over 7 days into regular 30-minute buckets that add up to the
 
 it('counts released and timed out attempts as retried', function () {
     $this->travelTo('2026-01-01 12:00:00');
-    DB::table(QueueModule::AGGREGATES)->insert([
+    insertQueueAggregates([
         ['bucket' => '2026-01-01 11:00:00', 'connection' => 'database', 'queue' => 'default', 'job' => 'A', 'released' => 4, 'timed_out' => 1],
     ]);
 
@@ -703,7 +703,7 @@ it('counts released and timed out attempts as retried', function () {
 
 it('shows jobs by their short class name', function () {
     $this->travelTo('2026-01-01 12:00:00');
-    DB::table(QueueModule::AGGREGATES)->insert([
+    insertQueueAggregates([
         ['bucket' => '2026-01-01 11:00:00', 'connection' => 'database', 'queue' => 'default', 'job' => 'App\\Jobs\\ReportJob', 'processed' => 1],
         ['bucket' => '2026-01-01 11:00:00', 'connection' => 'database', 'queue' => 'default', 'job' => 'Closure (routes/console.php:3)', 'processed' => 1],
     ]);
