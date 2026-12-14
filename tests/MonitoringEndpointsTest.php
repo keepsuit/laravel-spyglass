@@ -3,6 +3,7 @@
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -41,7 +42,7 @@ function routeMatches(Application $app, string $uri): bool
 
 describe('health', function () {
     it('is not registered unless enabled, not even as a dashboard page', function () {
-        $app = $this->bootApplication(['spyglass.health.enabled' => false, 'spyglass.metrics.enabled' => false]);
+        $app = $this->bootApplication(['spyglass.monitoring.health.enabled' => false, 'spyglass.monitoring.metrics.enabled' => false]);
 
         expect(routeMatches($app, '/spyglass/monitoring/health'))->toBeFalse()
             ->and(routeMatches($app, '/spyglass/monitoring/metrics'))->toBeFalse()
@@ -61,7 +62,7 @@ describe('health', function () {
     });
 
     it('answers 404 once disabled, even from cached routes', function () {
-        config()->set('spyglass.health.enabled', false);
+        config()->set('spyglass.monitoring.health.enabled', false);
 
         $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertNotFound();
     });
@@ -90,7 +91,7 @@ describe('health', function () {
         $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertStatus(503)
             ->assertExactJson(['status' => 'failing', 'failing' => [['key' => 'scheduler', 'status' => 'late']]]);
 
-        config()->set('spyglass.health.scheduler_late_after', 600);
+        config()->set('spyglass.monitoring.health.scheduler_late_after', 600);
 
         $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
     });
@@ -585,7 +586,7 @@ describe('denials', function () {
     beforeEach(fn () => config()->set('app.debug', true));
 
     it('runs the middleware of each endpoint, not the dashboard one', function () {
-        $app = $this->bootApplication(['spyglass.health.middleware' => ['throttle:60,1'], 'spyglass.metrics.middleware' => ['auth.basic']]);
+        $app = $this->bootApplication(['spyglass.monitoring.health.middleware' => ['throttle:60,1'], 'spyglass.monitoring.metrics.middleware' => ['auth.basic']]);
         $routes = $app['router']->getRoutes();
 
         expect($routes->getByName('spyglass.monitoring.health')->gatherMiddleware())->toBe(['throttle:60,1'])
@@ -594,7 +595,7 @@ describe('denials', function () {
 
     it('is open without a token', function (?string $token) {
         $this->artisan('spyglass:monitor')->assertSuccessful();
-        config()->set(['spyglass.health.token' => $token, 'spyglass.metrics.token' => $token]);
+        config()->set(['spyglass.monitoring.health.token' => $token, 'spyglass.monitoring.metrics.token' => $token]);
 
         $this->get('/spyglass/monitoring/health')->assertOk();
         $this->get('/spyglass/monitoring/metrics')->assertOk();
@@ -602,7 +603,7 @@ describe('denials', function () {
 
     it('answers a plain 404 while disabled or with a token that is not a string, even from cached routes', function (array $config) {
         foreach (['health', 'metrics'] as $endpoint) {
-            config()->set(array_combine(array_map(fn (string $key) => "spyglass.{$endpoint}.{$key}", array_keys($config)), $config));
+            config()->set(array_combine(array_map(fn (string $key) => "spyglass.monitoring.{$endpoint}.{$key}", array_keys($config)), $config));
 
             $this->getJson("/spyglass/monitoring/{$endpoint}", ['Authorization' => 'Bearer x'])
                 ->assertNotFound()->assertContent('Not Found')->assertHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -619,9 +620,21 @@ describe('denials', function () {
         expect(routeMatches($app, '/spyglass/monitoring/health'))->toBeFalse()
             ->and(routeMatches($app, '/spyglass/monitoring/metrics'))->toBeFalse();
     })->with([
-        'by default' => [['spyglass.health.enabled' => null, 'spyglass.metrics.enabled' => null]],
-        'integer token' => [['spyglass.health.token' => 123, 'spyglass.metrics.token' => 123]],
+        'by default' => [['spyglass.monitoring.health.enabled' => null, 'spyglass.monitoring.metrics.enabled' => null]],
+        'integer token' => [['spyglass.monitoring.health.token' => 123, 'spyglass.monitoring.metrics.token' => 123]],
     ]);
+
+    it('keeps both endpoints off for a published config with the keys of 0.4 and no monitoring entry', function () {
+        $published = Arr::except(require __DIR__.'/../config/spyglass.php', 'monitoring');
+        $app = $this->bootApplication(['spyglass' => [
+            ...$published,
+            'metrics' => ['enabled' => true, 'token' => 'metrics-secret'],
+            'health' => ['enabled' => true, 'token' => 'health-secret'],
+        ]]);
+
+        expect(routeMatches($app, '/spyglass/monitoring/health'))->toBeFalse()
+            ->and(routeMatches($app, '/spyglass/monitoring/metrics'))->toBeFalse();
+    });
 
     it('answers a plain 401 with the bearer challenge', function () {
         foreach (['health', 'metrics'] as $endpoint) {

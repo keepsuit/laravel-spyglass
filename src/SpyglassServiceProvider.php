@@ -240,7 +240,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
                 if (MonitoringController::enabled($endpoint)) {
                     Route::get($endpoint, [MonitoringController::class, $endpoint])
                         ->name($endpoint)
-                        ->middleware(config("spyglass.{$endpoint}.middleware", []));
+                        ->middleware(config("spyglass.monitoring.{$endpoint}.middleware", []));
                 }
             }
         });

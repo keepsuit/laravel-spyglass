@@ -303,13 +303,13 @@ Modules\Logs\LogsModule::class => [
 
 ### Monitoring endpoints
 
-Two endpoints let external monitoring check the application, including a stopped scheduler, which `spyglass:monitor` cannot report on its own. `enabled` (default `false`) turns an endpoint on, and only then is it registered. With a token set, the endpoint requires it. Without a token it is open on purpose, such as for a scrape from inside the cluster: restrict it with its `middleware` (see below) or the network.
+Two endpoints let external monitoring check the application, including a stopped scheduler, which `spyglass:monitor` cannot report on its own. They are configured under `monitoring.health` and `monitoring.metrics`. `enabled` (default `false`) turns an endpoint on, and only then is it registered. With a token set, the endpoint requires it. Without a token it is open on purpose, such as for a scrape from inside the cluster: restrict it with its `middleware` (see below) or the network.
 
 ```dotenv
-SPYGLASS_METRICS_ENABLED=true
-SPYGLASS_METRICS_TOKEN=a-long-random-string
-SPYGLASS_HEALTH_ENABLED=true
-SPYGLASS_HEALTH_TOKEN=another-long-random-string
+SPYGLASS_MONITORING_METRICS_ENABLED=true
+SPYGLASS_MONITORING_METRICS_TOKEN=a-long-random-string
+SPYGLASS_MONITORING_HEALTH_ENABLED=true
+SPYGLASS_MONITORING_HEALTH_TOKEN=another-long-random-string
 ```
 
 | Endpoint | URL | Token |
@@ -325,7 +325,7 @@ The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any hos
 {"status": "failing", "failing": [{"key": "scheduler", "status": "late"}, {"key": "database:mysql", "status": "error"}]}
 ```
 
-- `scheduler` is `late` when the [scheduler heartbeat](#heartbeats) is older than `health.scheduler_late_after` seconds (default 300), `unknown` when `spyglass:monitor` never ran, and `unavailable` when it cannot be read. Unknown fails: a scheduler that never started is not fine.
+- `scheduler` is `late` when the [scheduler heartbeat](#heartbeats) is older than `monitoring.health.scheduler_late_after` seconds (default 300), `unknown` when `spyglass:monitor` never ran, and `unavailable` when it cannot be read. Unknown fails: a scheduler that never started is not fine.
 - Each health check in `error` fails, with the health module enabled. A warning, such as a check skipped for the time budget, does not. The keys name the application's connections, stores and queues, such as `database:mysql` or `queue:redis:emails`, as the configuration does. The queue checks come from the Queue module: with it disabled there are none. A [custom module](#health-checks)'s checks are keyed `{module}:{key}`.
 - Stuck queues do not fail it: on redis a delayed job reaching the head of the queue reads stuck for a moment, and the endpoint has no state to confirm it over two reads as the alerts do. Watch the queue age with the metrics endpoint or the `queue.stuck` alert.
 
@@ -346,7 +346,7 @@ The query form suits uptime monitors that cannot set headers, but the token then
 
 The queues are those of the [heartbeats](#heartbeats): every queue seen within the aggregates retention, each costing two calls to its queue backend (the pending size and the oldest pending job) and three samples per scrape. Each metric family but the scheduler heartbeat comes from its module, and a [custom module](#metric-families) can add its own. The metric families of a disabled module are left out, and so are those that cannot be read, such as those stored in an unreachable database: the failed jobs and the queue ages are read apart, so one is still served when the other fails. The failures are logged, and the other modules are still served; logs are throttled to one a minute per process, so when several parts fail at once, some of their logs are lost. Every pod reads the same application-wide values, apart from the health checks, run by the pod scraped, which can take up to 8 seconds. On each host, both endpoints share one run of the health checks for 5 seconds through the cache: never across hosts, as each pod checks its own connections. Results are shared per hostname, so replicas must have distinct hostnames (Kubernetes pods and Docker replicas do); without a hostname the checks run on every request. They run live while the cache is down.
 
-Both endpoints run without the dashboard middleware: `health.middleware` and `metrics.middleware` list the middleware each runs instead, empty by default, such as `throttle:60,1` against token guessing or an IP allowlist to keep `metrics` internal while `health` stays reachable by uptime monitors. Spyglass does not reject proxied requests to tell an in-cluster call from one through the ingress: restrict the network with `middleware`, or in the infrastructure, such as ingress rules or a `NetworkPolicy`. For an in-cluster `/metrics` without a token, an application middleware can allow the private addresses only:
+Both endpoints run without the dashboard middleware: `monitoring.health.middleware` and `monitoring.metrics.middleware` list the middleware each runs instead, empty by default, such as `throttle:60,1` against token guessing or an IP allowlist to keep `metrics` internal while `health` stays reachable by uptime monitors. Spyglass does not reject proxied requests to tell an in-cluster call from one through the ingress: restrict the network with `middleware`, or in the infrastructure, such as ingress rules or a `NetworkPolicy`. For an in-cluster `/metrics` without a token, an application middleware can allow the private addresses only:
 
 ```php
 namespace App\Http\Middleware;
@@ -370,10 +370,13 @@ class PrivateNetworkOnly
 ```
 
 ```php
-'metrics' => [
-    'enabled' => env('SPYGLASS_METRICS_ENABLED', false),
-    'token' => env('SPYGLASS_METRICS_TOKEN'),
-    'middleware' => [App\Http\Middleware\PrivateNetworkOnly::class],
+'monitoring' => [
+    // 'health' => [...],
+    'metrics' => [
+        'enabled' => env('SPYGLASS_MONITORING_METRICS_ENABLED', false),
+        'token' => env('SPYGLASS_MONITORING_METRICS_TOKEN'),
+        'middleware' => [App\Http\Middleware\PrivateNetworkOnly::class],
+    ],
 ],
 ```
 
@@ -405,7 +408,7 @@ spec:
           key: metrics-token
 ```
 
-The token comes from the Secret at runtime, read on each request. `SPYGLASS_METRICS_ENABLED` must be set before `route:cache`: when the routes are cached while building the image, set it there too.
+The token comes from the Secret at runtime, read on each request. `SPYGLASS_MONITORING_METRICS_ENABLED` must be set before `route:cache`: when the routes are cached while building the image, set it there too.
 
 A `PrometheusRule` then alerts on the scheduler heartbeat and the queue age, against each queue's own threshold. `absent()` covers a scheduler that never ran and missing queue metric families, and `max` the same value read from several pods. A queue whose age cannot be read, such as a backend that stops answering, has no age sample to compare, so the rule also fires when `spyglass_queue_oldest_pending_job_age_available` is 0. That includes the drivers that never report an age, such as `sqs` or `sync`: leave their connections out by `connection`, as below with a connection named `sqs`:
 
