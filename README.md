@@ -303,13 +303,13 @@ Modules\Logs\LogsModule::class => [
 
 ### Monitoring endpoints
 
-Two endpoints let external monitoring check the application, including a stopped scheduler, which `spyglass:monitor` cannot report on its own. `enabled` (default `false`) turns an endpoint on, and only then is it registered. With a token set, the endpoint requires it. Without a token it is open on purpose, such as for a scrape from inside the cluster: restrict it with its `middleware` (see below) or the network.
+Two endpoints let external monitoring check the application, including a stopped scheduler, which `spyglass:monitor` cannot report on its own. They are configured under `monitoring.health` and `monitoring.metrics`. `enabled` (default `false`) turns an endpoint on, and only then is it registered. With a token set, the endpoint requires it. Without a token it is open on purpose, such as for a scrape from inside the cluster: restrict it with its `middleware` (see below) or the network.
 
 ```dotenv
-SPYGLASS_METRICS_ENABLED=true
-SPYGLASS_METRICS_TOKEN=a-long-random-string
-SPYGLASS_HEALTH_ENABLED=true
-SPYGLASS_HEALTH_TOKEN=another-long-random-string
+SPYGLASS_MONITORING_METRICS_ENABLED=true
+SPYGLASS_MONITORING_METRICS_TOKEN=a-long-random-string
+SPYGLASS_MONITORING_HEALTH_ENABLED=true
+SPYGLASS_MONITORING_HEALTH_TOKEN=another-long-random-string
 ```
 
 | Endpoint | URL | Token |
@@ -325,7 +325,7 @@ The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any hos
 {"status": "failing", "failing": [{"key": "scheduler", "status": "late"}, {"key": "database:mysql", "status": "error"}]}
 ```
 
-- `scheduler` is `late` when the [scheduler heartbeat](#heartbeats) is older than `health.scheduler_late_after` seconds (default 300), `unknown` when `spyglass:monitor` never ran, and `unavailable` when it cannot be read. Unknown fails: a scheduler that never started is not fine.
+- `scheduler` is `late` when the [scheduler heartbeat](#heartbeats) is older than `monitoring.health.scheduler_late_after` seconds (default 300), `unknown` when `spyglass:monitor` never ran, and `unavailable` when it cannot be read. Unknown fails: a scheduler that never started is not fine.
 - Each health check in `error` fails, with the health module enabled. A warning, such as a check skipped for the time budget, does not. The keys name the application's connections, stores and queues, such as `database:mysql` or `queue:redis:emails`, as the configuration does. The queue checks come from the Queue module: with it disabled there are none. A [custom module](#health-checks)'s checks are keyed `{module}:{key}`.
 - Stuck queues do not fail it: on redis a delayed job reaching the head of the queue reads stuck for a moment, and the endpoint has no state to confirm it over two reads as the alerts do. Watch the queue age with the metrics endpoint or the `queue.stuck` alert.
 
@@ -341,12 +341,12 @@ The query form suits uptime monitors that cannot set headers, but the token then
 | `spyglass_queue_stuck_after_seconds` | `connection`, `queue` | The queue's `stuck_after` threshold |
 | `spyglass_queue_failed_jobs` | | Failed jobs kept until retried, forgotten or pruned |
 | `spyglass_exception_groups_unresolved` | | Unresolved exception groups |
-| `spyglass_schedule_failing_tasks` | | Tasks whose last run failed or was interrupted, or missed |
+| `spyglass_schedule_tasks_failing` | | Tasks whose last run failed or was interrupted, or missed |
 | `spyglass_health_check_status` | `check`, `status` | 1 for the current status (`ok`, `info`, `warning` or `error`) of each health check, 0 for the others |
 
 The queues are those of the [heartbeats](#heartbeats): every queue seen within the aggregates retention, each costing two calls to its queue backend (the pending size and the oldest pending job) and three samples per scrape. Each metric family but the scheduler heartbeat comes from its module, and a [custom module](#metric-families) can add its own. The metric families of a disabled module are left out, and so are those that cannot be read, such as those stored in an unreachable database: the failed jobs and the queue ages are read apart, so one is still served when the other fails. The failures are logged, and the other modules are still served; logs are throttled to one a minute per process, so when several parts fail at once, some of their logs are lost. Every pod reads the same application-wide values, apart from the health checks, run by the pod scraped, which can take up to 8 seconds. On each host, both endpoints share one run of the health checks for 5 seconds through the cache: never across hosts, as each pod checks its own connections. Results are shared per hostname, so replicas must have distinct hostnames (Kubernetes pods and Docker replicas do); without a hostname the checks run on every request. They run live while the cache is down.
 
-Both endpoints run without the dashboard middleware: `health.middleware` and `metrics.middleware` list the middleware each runs instead, empty by default, such as `throttle:60,1` against token guessing or an IP allowlist to keep `metrics` internal while `health` stays reachable by uptime monitors. Spyglass does not reject proxied requests to tell an in-cluster call from one through the ingress: restrict the network with `middleware`, or in the infrastructure, such as ingress rules or a `NetworkPolicy`. For an in-cluster `/metrics` without a token, an application middleware can allow the private addresses only:
+Both endpoints run without the dashboard middleware: `monitoring.health.middleware` and `monitoring.metrics.middleware` list the middleware each runs instead, empty by default, such as `throttle:60,1` against token guessing or an IP allowlist to keep `metrics` internal while `health` stays reachable by uptime monitors. Spyglass does not reject proxied requests to tell an in-cluster call from one through the ingress: restrict the network with `middleware`, or in the infrastructure, such as ingress rules or a `NetworkPolicy`. For an in-cluster `/metrics` without a token, an application middleware can allow the private addresses only:
 
 ```php
 namespace App\Http\Middleware;
@@ -370,10 +370,13 @@ class PrivateNetworkOnly
 ```
 
 ```php
-'metrics' => [
-    'enabled' => env('SPYGLASS_METRICS_ENABLED', false),
-    'token' => env('SPYGLASS_METRICS_TOKEN'),
-    'middleware' => [App\Http\Middleware\PrivateNetworkOnly::class],
+'monitoring' => [
+    // 'health' => [...],
+    'metrics' => [
+        'enabled' => env('SPYGLASS_MONITORING_METRICS_ENABLED', false),
+        'token' => env('SPYGLASS_MONITORING_METRICS_TOKEN'),
+        'middleware' => [App\Http\Middleware\PrivateNetworkOnly::class],
+    ],
 ],
 ```
 
@@ -405,7 +408,7 @@ spec:
           key: metrics-token
 ```
 
-The token comes from the Secret at runtime, read on each request. `SPYGLASS_METRICS_ENABLED` must be set before `route:cache`: when the routes are cached while building the image, set it there too.
+The token comes from the Secret at runtime, read on each request. `SPYGLASS_MONITORING_METRICS_ENABLED` must be set before `route:cache`: when the routes are cached while building the image, set it there too.
 
 A `PrometheusRule` then alerts on the scheduler heartbeat and the queue age, against each queue's own threshold. `absent()` covers a scheduler that never ran and missing queue metric families, and `max` the same value read from several pods. A queue whose age cannot be read, such as a backend that stops answering, has no age sample to compare, so the rule also fires when `spyglass_queue_oldest_pending_job_age_available` is 0. That includes the drivers that never report an age, such as `sqs` or `sync`: leave their connections out by `connection`, as below with a connection named `sqs`:
 
@@ -447,7 +450,9 @@ It does store exception messages, the authenticated user id of an occurrence, lo
 ## Custom modules
 
 > [!WARNING]
-> Experimental. The API in this section can change in any `0.x` or `1.x` release until a later `1.x` marks it stable: `Module`, `Widget`, `Summary`, `Condition`, `Alert`, `Family`, `Check`, the shared tables, and on the `Spyglass` facade `module()`, `enabled()`, `insert()`, `upsert()`, `flush()`, `captureContext()`, `ignore()`, `connection()`, `connectionName()`, `storageAvailable()`, `stamp()` and `utc()`. Anything else in the package is internal.
+> Experimental. The API in this section can change in any `0.x` or `1.x` release until a later `1.x` marks it stable: `Module`, `Widget`, `Summary`, `Condition`, `Alert`, `Family`, `Check`, `Result`, the shared tables, and on the `Spyglass` facade `module()`, `enabled()`, `insert()`, `upsert()`, `flush()`, `captureContext()`, `ignore()`, `connection()`, `connectionName()`, `storageAvailable()`, `stamp()` and `utc()`. Anything else in the package is internal.
+
+Compatibility covers the required parameters by position and the optional parameters by name: pass the optional ones as named arguments. New parameters, field types and keys of returned arrays are always added as optional.
 
 An application or a package can add a module of its own: it records its entries through the Spyglass buffer, describes its pages with the same widgets as the shipped modules, without a frontend build, and appears in the overview, in `spyglass:status`, in `spyglass:prune`, in the alerts, in the health checks and in the metrics endpoint.
 
@@ -507,7 +512,7 @@ Write entries through the Spyglass buffer, never straight to the database: it st
 - `Spyglass::connectionName()` is the database connection of the Spyglass tables, to read them back, and `Spyglass::connection()` the connection itself.
 - `Spyglass::ignore(Closure $callback)` runs the callback without recording, so the queries and logs of your own reads never feed back into Spyglass.
 - `Spyglass::enabled(string $module)` tells whether the module with that name is enabled, such as `exceptions` before linking to its page.
-- `Spyglass::utc(CarbonInterface $time)` is a datetime as stored to the second, `Spyglass::stamp(CarbonInterface $time)` with milliseconds.
+- `Spyglass::stamp(CarbonInterface $time)` is a datetime in UTC with milliseconds, `Y-m-d H:i:s.v`, required by the [shared tables](#storage). `Spyglass::utc(CarbonInterface $time)` is a datetime in UTC to the second, `Y-m-d H:i:s`, for the datetime columns with second precision of a module's own tables.
 
 ### Storage
 
@@ -518,7 +523,7 @@ A module stores its entries in one of two ways:
   In `spyglass_entries`, a custom kind can use `level` (16 characters), `message` (text), `body` (text or JSON, up to 16 MB), `source_type` (16), `source` (text), `source_id` (64), `route` (255), `user_id` (191) and `cause_class` (255) / `cause_message` (text) with meanings of its own. `scope` and `context` are reserved: `Spyglass::insert()` fills them from the Context keys, so a module's own context goes in `body`.
 
   Datetimes in the shared tables are UTC with milliseconds: write and compare them as `Spyglass::stamp($time)`. On SQLite, a value to the second compares as earlier than the same second with milliseconds.
-- **Tables of its own.** Create them with standard Laravel migrations in the package or application, on the Spyglass connection: return `Spyglass::connectionName()` from the migration's `getConnection()`, as the Spyglass migration does.
+- **Tables of its own.** Create them with standard Laravel migrations in the package or application, on the Spyglass connection: return `Spyglass::connectionName()` from the migration's `getConnection()`, as the Spyglass migration does. Write their datetimes in UTC: `Spyglass::utc($time)` for a column to the second, such as Laravel's `dateTime()`, `Spyglass::stamp($time)` for a column with milliseconds, `dateTime(precision: 3)`.
 
 ### Pages
 
@@ -620,12 +625,13 @@ public function metrics(): array
 
 ### Health checks
 
-`healthChecks()` returns the module's health checks, a list of `Keepsuit\Spyglass\Health\Check`, each with a key unique in the module, a label, a closure and optionally a unit. The closure returns the status (`ok`, `info`, `warning` or `error`), a value shown on the Health page, followed by the unit when it is a number, and optionally a message:
+`healthChecks()` returns the module's health checks, a list of `Keepsuit\Spyglass\Health\Check`, each with a key unique in the module, a label, a closure and optionally a unit. The closure returns a `Keepsuit\Spyglass\Health\Result`, built with `Result::ok()`, `Result::info()`, `Result::warning()` or `Result::error()`, each `(mixed $value = null, ?string $message = null)`: the value is shown on the Health page, followed by the unit when it is a number:
 
 ```php
 use Illuminate\Support\Facades\Http;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Health\Check;
+use Keepsuit\Spyglass\Health\Result;
 
 public function healthChecks(): array
 {
@@ -635,10 +641,10 @@ public function healthChecks(): array
             $ok = Http::timeout(2)->get(config('services.gateway.health_url'))->successful();
             $ms = round((hrtime(true) - $start) / 1_000_000, 1);
 
-            return $ok ? ['ok', $ms] : ['error', $ms, 'The gateway did not answer 2xx.'];
+            return $ok ? Result::ok(value: $ms) : Result::error(value: $ms, message: 'The gateway did not answer 2xx.');
         }, unit: 'ms'),
         // Reads the Spyglass tables: only while the storage answers.
-        ...Spyglass::storageAvailable() ? [new Check('backlog', 'Deploy backlog', fn () => ['ok', Deploy::pending()->count()], unit: 'pending')] : [],
+        ...Spyglass::storageAvailable() ? [new Check('backlog', 'Deploy backlog', fn () => Result::ok(value: Deploy::pending()->count()), unit: 'pending')] : [],
     ];
 }
 ```
@@ -646,7 +652,7 @@ public function healthChecks(): array
 - **Where.** The checks appear wherever the shipped ones do while the module is enabled: on the Health page, on the [health endpoint](#monitoring-endpoints) and in the `spyglass_health_check_status` metric family, by key and status only, and in the `health.error` alert condition, with the first line of the message. Each is keyed `{module}:{key}`, such as `deploys:gateway`, apart from another module's. The Queue module's checks, `queue:{connection}:{queue}`, come from this hook too.
 - **When.** `healthChecks()` is called on every run of the checks, after the database and cache checks; the closures then run one by one. They share the 8 second time budget of the shipped checks: once it is spent, the checks left are a warning, "Skipped: time budget exhausted.", without running. While they run, new phpredis and mysqlnd connections get 2 second connect and read timeouts; any other client, such as an HTTP call, needs a timeout of its own. A connection opened before, such as the application's default database connection, keeps its own timeouts.
 - **Storage.** `Spyglass::storageAvailable()` is false during the run unless the database check of the Spyglass connection just answered ok, within the budget and with no database check failed. When the `health.connections` config leaves the Spyglass connection out, such as `[]`, Spyglass still connects to it once, with the 2 second connect timeout, under the same conditions, and shows no check for it. The Spyglass connection has none of the timeouts above, so check it in `healthChecks()` and in the closures before reading the Spyglass tables, as the Queue module does for its list of queues: without it, it checks only the default queue.
-- **Failures.** A closure that throws, or returns another status, gives an `error` check with the exception class and message, shown on the Health page only. When `healthChecks()` itself throws, returns something that is not a `Check`, repeats a key, or the module cannot be built, the module gets one `error` check keyed by its name. A blank key throws. A key already taken by an earlier check, such as `database:mysql` from a module named `database`, is left out.
+- **Failures.** A closure that throws, or returns anything but a `Result`, gives an `error` check with the exception class and message, shown on the Health page only. When `healthChecks()` itself throws, returns something that is not a `Check`, repeats a key, or the module cannot be built, the module gets one `error` check keyed by its name. A blank key throws. A key already taken by an earlier check, such as `database:mysql` from a module named `database`, is left out.
 
 ### Testing a module
 
@@ -656,15 +662,16 @@ With Orchestra Testbench, register the provider that calls `Spyglass::module()` 
 
 Spyglass gives a coding agent the same reports as the dashboard, from the console or from the browser. Spyglass never calls an AI model itself.
 
+The format of `--json` and `?format=agent` is not covered by semantic versioning and can change in a minor release. The [Boost skill](#laravel-boost-skill) ships with the package and follows it.
+
 ### Console commands
 
 | Command | Shows |
 |---|---|
 | `spyglass:status` | What needs attention in each enabled module: unresolved exceptions, failed jobs, warning+ logs and failed HTTP calls in the last 24 hours, failing scheduled tasks and health checks, the [security advisories](#security-advisories) once enabled, and the age of the oldest pending job of each queue, with the stuck ones counted in the queue summary |
-| `spyglass:exceptions` | Exception groups (`--since`, `--scope`, `--unresolved`, `--limit`) |
-| `spyglass:exception {fingerprint}` | An exception with the first frames of its trace, its application frames, sources and latest occurrences (`--scope`, `--limit`, default 5, `--full` for every stored frame) |
-| `spyglass:jobs --failed` | Failed jobs, or one with `spyglass:jobs {uuid}`, which includes the trace of its exception, shown as in `spyglass:exception` |
-| `spyglass:schedule --failed` | Scheduled tasks whose last run failed or was interrupted, or that missed their due time, or one with its last failed run with `spyglass:schedule {key}`, which includes the trace of its exception, shown as in `spyglass:exception` |
+| `spyglass:exceptions` | Exception groups (`--since`, `--scope`, `--unresolved`, `--limit`), or one with `spyglass:exceptions {fingerprint}`: the first frames of its trace, its application frames, sources and latest occurrences (`--scope`, `--limit`, default 5, `--full` for every stored frame) |
+| `spyglass:jobs --failed` | Failed jobs, or one with `spyglass:jobs {uuid}`, which includes the trace of its exception, shown as in `spyglass:exceptions {fingerprint}` |
+| `spyglass:schedule --failed` | Scheduled tasks whose last run failed or was interrupted, or that missed their due time, or one with its last failed run with `spyglass:schedule {key}`, which includes the trace of its exception, shown as in `spyglass:exceptions {fingerprint}` |
 | `spyglass:logs` | Log entries at `--level` (default `warning`) and above (`--since`, `--scope`, `--limit`) |
 | `spyglass:health` | The health checks, run now, and the stored [security advisories](#security-advisories) once enabled, without asking Packagist. It exits 0 even with a check in `error` |
 | `spyglass:http-calls` | Failed HTTP calls (`--since`, `--status`, `--host`, `--scope`, `--limit`), or one with the sources and latest failed calls of its group with `spyglass:http-calls {id}` |
@@ -672,7 +679,7 @@ Spyglass gives a coding agent the same reports as the dashboard, from the consol
 | `spyglass:retry {uuid}`, `spyglass:forget {uuid}` | Retries or deletes a failed job, as the dashboard does. Laravel's `queue:retry` and `queue:forget` leave the job in the Spyglass list until it is pruned |
 | `spyglass:resolve {fingerprint}` | Resolves an exception in every scope, or reopens it with `--reopen` |
 
-Every exception group in these reports has `ongoing`, `interval` and `active_minutes`. `interval` is the average time between occurrences, in seconds in JSON and rounded (`~2m`, `~24h`) in Markdown, null after a single occurrence. An unresolved group is `ongoing` while its last occurrence is no older than twice its interval, and at least 5 minutes. `active_minutes` is how many of the last 60 minutes have a recorded occurrence: a lower bound, as occurrences are throttled. With `--scope` the three come from the occurrences of that scope. `spyglass:exception` says in `occurrences_sampling` that its occurrences are throttled to one a minute per scope.
+Every exception group in these reports has `ongoing`, `interval` and `active_minutes`. `interval` is the average time between occurrences, in seconds in JSON and rounded (`~2m`, `~24h`) in Markdown, null after a single occurrence. An unresolved group is `ongoing` while its last occurrence is no older than twice its interval, and at least 5 minutes. `active_minutes` is how many of the last 60 minutes have a recorded occurrence: a lower bound, as occurrences are throttled. With `--scope` the three come from the occurrences of that scope. `spyglass:exceptions {fingerprint}` says in `occurrences_sampling` that its occurrences are throttled to one a minute per scope.
 
 The read commands print compact Markdown, or JSON with `--json`. Lists default to 20 items from the last 24 hours: `--since` takes `30m`, `24h`, `7d` or a date, and `--limit` goes up to 100. Long messages are cut at 1000 characters. The commands show only what the dashboard shows: of a job payload, only its retry and timeout settings.
 

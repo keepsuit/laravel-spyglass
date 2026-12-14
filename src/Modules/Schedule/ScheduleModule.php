@@ -801,7 +801,7 @@ class ScheduleModule extends Module
 
     public function metrics(): array
     {
-        return [new Family('schedule_failing_tasks', 'Scheduled tasks whose last run failed or was interrupted, or missed.', [[[], count(self::failing())]])];
+        return [new Family('schedule_tasks_failing', 'Scheduled tasks whose last run failed or was interrupted, or missed.', [[[], count(self::failing())]])];
     }
 
     /**

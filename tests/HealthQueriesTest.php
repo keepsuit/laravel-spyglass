@@ -5,6 +5,7 @@ use Illuminate\Cache\ArrayStore;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Keepsuit\Spyglass\Health\Check;
+use Keepsuit\Spyglass\Health\Result;
 use Keepsuit\Spyglass\Modules\Health\HealthModule;
 use Keepsuit\Spyglass\Modules\Health\HealthQueries;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
@@ -309,8 +310,8 @@ describe('custom modules', function () {
 
     it('runs their checks after the built-in ones, keyed by module', function () {
         CheckedModule::$checks = fn () => [
-            new Check('payments', 'Payments', fn () => ['error', 3, 'Gateway down.'], 'retries'),
-            new Check('cache:array', 'Not a cache', fn () => ['ok', null]),
+            new Check('payments', 'Payments', fn () => Result::error(3, 'Gateway down.'), 'retries'),
+            new Check('cache:array', 'Not a cache', fn () => Result::ok()),
         ];
 
         $checks = app(HealthQueries::class)->checks();
@@ -326,9 +327,10 @@ describe('custom modules', function () {
 
         expect(healthChecks()['checked:payments'])->toMatchArray(['status' => 'error', 'message' => 'RuntimeException: Gateway down']);
 
-        CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => ['fail', null])];
+        // The `[status, value, message]` array of 0.4 must not read as healthy.
+        CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => ['ok', null])];
 
-        expect(healthChecks()['checked:payments'])->toMatchArray(['status' => 'error', 'message' => 'UnexpectedValueException: Unknown health check status.']);
+        expect(healthChecks()['checked:payments'])->toMatchArray(['status' => 'error', 'message' => 'UnexpectedValueException: A health check must return a Keepsuit\\Spyglass\\Health\\Result.']);
 
         CheckedModule::$checks = fn () => throw new RuntimeException('No list');
 
@@ -340,7 +342,7 @@ describe('custom modules', function () {
         CheckedModule::$checks = fn () => [new Check('payments', 'Payments', function () use (&$ran) {
             $ran = true;
 
-            return ['ok', null];
+            return Result::ok();
         })];
         $health = new class(app(Spyglass::class)) extends HealthQueries
         {
@@ -353,7 +355,7 @@ describe('custom modules', function () {
 
     it('keeps the first of two checks with the same key', function () {
         CheckedModule::$name = 'package';
-        CheckedModule::$checks = fn () => [new Check('keepsuit/laravel-spyglass', 'Not a package', fn () => ['error', null])];
+        CheckedModule::$checks = fn () => [new Check('keepsuit/laravel-spyglass', 'Not a package', fn () => Result::error())];
 
         try {
             $checks = app(HealthQueries::class)->checks();

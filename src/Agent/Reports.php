@@ -448,7 +448,7 @@ class Reports
         return [
             "php artisan spyglass:retry {$uuid}",
             "php artisan spyglass:forget {$uuid}",
-            ...($this->spyglass->enabled('exceptions') && $fingerprint !== null ? ["php artisan spyglass:exception {$fingerprint}"] : []),
+            ...($this->spyglass->enabled('exceptions') && $fingerprint !== null ? ["php artisan spyglass:exceptions {$fingerprint}"] : []),
         ];
     }
 

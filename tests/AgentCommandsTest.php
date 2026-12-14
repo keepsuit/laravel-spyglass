@@ -186,7 +186,7 @@ it('shows an exception with the throw-site frames, application frames, folded ve
 
     agentOccurrence($fingerprint, '2026-03-02 10:09:00', ['body' => json_encode($frames)]);
 
-    $exception = agentJson('spyglass:exception', ['fingerprint' => $fingerprint]);
+    $exception = agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint]);
 
     expect(array_keys($exception))->toBe(['fingerprint', 'class', 'message', 'location', 'count', 'status', 'ongoing', 'interval', 'active_minutes', 'first_seen_at', 'last_seen_at', 'resolved_at', 'scope', 'trace', 'sources', 'occurrences_sampling', 'occurrences'])
         ->and($exception['trace'])->toBe([
@@ -195,16 +195,16 @@ it('shows an exception with the throw-site frames, application frames, folded ve
             ['file' => 'vendor/acme/billing/src/Charge.php', 'line' => 40, 'function' => 'charge'],
             ['file' => 'artisan', 'line' => 13, 'function' => 'handle'],
         ])
-        ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--full' => true])['trace'])->toBe($frames)
-        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint])[1])->not->toContain('Kernel.php')
-        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint, '--full' => true])[1])->toContain('Kernel.php')
+        ->and(agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint, '--full' => true])['trace'])->toBe($frames)
+        ->and(agentCommand('spyglass:exceptions', ['fingerprint' => $fingerprint])[1])->not->toContain('Kernel.php')
+        ->and(agentCommand('spyglass:exceptions', ['fingerprint' => $fingerprint, '--full' => true])[1])->toContain('Kernel.php')
         ->and($exception['occurrences'])->toHaveCount(5)
         ->and(array_column($exception['occurrences'], 'occurred_at'))->each->toStartWith('2026-03-02T10:0')
         ->and(substr($exception['occurrences'][1]['occurred_at'], 0, 16))->toBe('2026-03-02T10:07')
         ->and($exception['occurrences'][1]['context'])->toBe(['tenant' => 'acme'])
         ->and(array_column($exception['occurrences'], 'message'))->toBe([null, 'Boom 7', 'Boom 6', 'Boom 5', 'Boom 4'])
         ->and(array_keys($exception['occurrences'][0]))->toBe(['occurred_at', 'message', 'cause_class', 'cause_message', 'source_type', 'source', 'user_id', 'scope', 'scope_label', 'context'])
-        ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--limit' => 2])['occurrences'])->toHaveCount(2);
+        ->and(agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint, '--limit' => 2])['occurrences'])->toHaveCount(2);
 });
 
 it('tells whether an exception is ongoing, how often it occurs and its active minutes', function () {
@@ -216,10 +216,10 @@ it('tells whether an exception is ongoing, how often it occurs and its active mi
 
     expect(agentJson('spyglass:exceptions')['items'][0])->toMatchArray($expected)
         ->and(agentJson('spyglass:status')['modules']['exceptions']['items'][0])->toMatchArray($expected)
-        ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint]))->toMatchArray($expected)
-        ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--scope' => 'tenant:acme']))->toMatchArray(['ongoing' => true, 'interval' => null, 'active_minutes' => 1])
+        ->and(agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint]))->toMatchArray($expected)
+        ->and(agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint, '--scope' => 'tenant:acme']))->toMatchArray(['ongoing' => true, 'interval' => null, 'active_minutes' => 1])
         ->and(agentCommand('spyglass:exceptions')[1])->toContain(' · status: unresolved · ongoing: yes · interval: ~2m · active_minutes: 2/60 · ')
-        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint])[1])->toContain("- ongoing: yes\n- interval: ~2m\n- active_minutes: 2/60\n");
+        ->and(agentCommand('spyglass:exceptions', ['fingerprint' => $fingerprint])[1])->toContain("- ongoing: yes\n- interval: ~2m\n- active_minutes: 2/60\n");
 
     Date::setTestNow('2026-03-02 13:00:30');
 
@@ -230,9 +230,9 @@ it('says the occurrences of an exception are sampled', function () {
     $fingerprint = str_repeat('a', 40);
     seedExceptionGroup($fingerprint, ['last_seen_at' => '2026-03-02 10:00:00'], ['tenant:acme']);
 
-    expect(agentJson('spyglass:exception', ['fingerprint' => $fingerprint])['occurrences_sampling'])->toBe('at most one a minute per scope; count is exact')
-        ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--scope' => 'tenant:acme'])['occurrences_sampling'])->toBe('at most one a minute per scope; count is a lower bound')
-        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint])[1])->toContain("- occurrences_sampling: at most one a minute per scope; count is exact\n");
+    expect(agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint])['occurrences_sampling'])->toBe('at most one a minute per scope; count is exact')
+        ->and(agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint, '--scope' => 'tenant:acme'])['occurrences_sampling'])->toBe('at most one a minute per scope; count is a lower bound')
+        ->and(agentCommand('spyglass:exceptions', ['fingerprint' => $fingerprint])[1])->toContain("- occurrences_sampling: at most one a minute per scope; count is exact\n");
 });
 
 it('reads ongoing, interval and active minutes from the occurrences of a scope', function () {
@@ -249,8 +249,18 @@ it('reads ongoing, interval and active minutes from the occurrences of a scope',
 });
 
 it('fails on an unknown exception, in both formats', function () {
-    expect(agentCommand('spyglass:exception', ['fingerprint' => 'nope', '--json' => true]))->toBe([1, json_encode(['error' => 'No exception [nope].'], JSON_PRETTY_PRINT)."\n"])
-        ->and(agentCommand('spyglass:exception', ['fingerprint' => 'nope']))->toBe([1, "Error: No exception [nope].\n"]);
+    expect(agentCommand('spyglass:exceptions', ['fingerprint' => 'nope', '--json' => true]))->toBe([1, json_encode(['error' => 'No exception [nope].'], JSON_PRETTY_PRINT)."\n"])
+        ->and(agentCommand('spyglass:exceptions', ['fingerprint' => 'nope']))->toBe([1, "Error: No exception [nope].\n"]);
+});
+
+it('keeps spyglass:exception as a hidden alias of spyglass:exceptions with a fingerprint', function () {
+    $fingerprint = str_repeat('a', 40);
+    seedExceptionGroup($fingerprint, ['last_seen_at' => '2026-03-02 10:00:00']);
+
+    expect(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint]))->toBe(agentCommand('spyglass:exceptions', ['fingerprint' => $fingerprint]))
+        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint])[1])->toStartWith("# Exception\n")
+        ->and(Artisan::all()['spyglass:exception']->isHidden())->toBeTrue()
+        ->and(Artisan::all()['spyglass:exceptions']->isHidden())->toBeFalse();
 });
 
 it('lists failed jobs without their payload', function () {
@@ -268,7 +278,7 @@ it('lists failed jobs without their payload', function () {
         ->and(array_keys($jobs['items'][0]))->toBe(['uuid', 'failed_at', 'job', 'connection', 'queue', 'attempts', 'exception_class', 'fingerprint', 'scope', 'scope_label'])
         ->and($jobs['items'][1]['scope_label'])->toBe('tenant:acme')
         ->and($jobs['items'][0]['failed_at'])->toBe('2026-03-02T09:00:00Z')
-        ->and($jobs['actions'])->toBe(['php artisan spyglass:retry <uuid>', 'php artisan spyglass:forget <uuid>', 'php artisan spyglass:exception <fingerprint>'])
+        ->and($jobs['actions'])->toBe(['php artisan spyglass:retry <uuid>', 'php artisan spyglass:forget <uuid>', 'php artisan spyglass:exceptions <fingerprint>'])
         ->and(array_column(agentJson('spyglass:jobs', ['--failed' => true, '--scope' => 'tenant:acme'])['items'], 'uuid'))->toBe(['job-2'])
         ->and(json_encode($jobs).$markdown)->not->toContain('SENTINEL')
         ->and($failer->find('job-1'))->not->toBeNull();
@@ -290,7 +300,7 @@ it('shows a failed job with its context, settings and exception, without the res
     expect($job)->toMatchArray(['uuid' => 'job-1', 'context' => ['tenant' => 'acme'], 'fingerprint' => str_repeat('a', 40)])
         ->and($job['settings'])->toBe(['maxTries' => 3, 'maxExceptions' => null, 'timeout' => 60, 'backoff' => '10,30', 'retryUntil' => '2026-03-02T10:00:00Z'])
         ->and($job['exception'])->toBe(['message' => 'Sync failed', 'location' => 'app/Foo.php:1', 'status' => 'unresolved', 'trace' => []])
-        ->and($job['actions'])->toBe(['php artisan spyglass:retry job-1', 'php artisan spyglass:forget job-1', 'php artisan spyglass:exception '.str_repeat('a', 40)])
+        ->and($job['actions'])->toBe(['php artisan spyglass:retry job-1', 'php artisan spyglass:forget job-1', 'php artisan spyglass:exceptions '.str_repeat('a', 40)])
         ->and($markdown)->toStartWith('# Failed job')
         ->and(json_encode($job).$markdown)->not->toContain('SENTINEL');
 });
@@ -411,7 +421,7 @@ it('drops empty fields from Markdown rows only', function () {
     seedExceptionGroup($fingerprint, ['last_seen_at' => '2026-03-02 10:00:00']);
     agentOccurrence($fingerprint, '2026-03-02 10:01:00');
 
-    [, $output] = agentCommand('spyglass:exception', ['fingerprint' => $fingerprint]);
+    [, $output] = agentCommand('spyglass:exceptions', ['fingerprint' => $fingerprint]);
 
     expect($output)->toContain("- resolved_at: -\n")
         ->and($output)->toMatch('/^- occurred_at: 2026-03-02T10:01:00Z · /m')
@@ -460,7 +470,7 @@ it('exits with a clear message for a disabled module', function (string $command
         ->and(agentCommand($command, [...$parameters, '--json' => true])[1])->toContain('"error": "The Spyglass '.$module.' module is disabled."');
 })->with([
     ['spyglass:exceptions', 'exceptions', []],
-    ['spyglass:exception', 'exceptions', ['fingerprint' => 'x']],
+    ['spyglass:exceptions', 'exceptions', ['fingerprint' => 'x']],
     ['spyglass:jobs', 'queue', ['--failed' => true]],
     ['spyglass:jobs', 'queue', ['uuid' => 'x']],
     ['spyglass:schedule', 'schedule', []],
@@ -485,7 +495,7 @@ it('reads the occurrences of a scope in the exception detail', function () {
     $fingerprint = str_repeat('a', 40);
     seedExceptionGroup($fingerprint, ['last_seen_at' => '2026-03-02 10:00:00', 'count' => 9], ['tenant:acme', 'tenant:other', 'tenant:other']);
 
-    $exception = agentJson('spyglass:exception', ['fingerprint' => $fingerprint, '--scope' => 'tenant:other']);
+    $exception = agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint, '--scope' => 'tenant:other']);
 
     expect($exception)->toMatchArray(['scope' => 'tenant:other', 'count' => 2])
         ->and(array_unique(array_column($exception['occurrences'], 'scope')))->toBe(['tenant:other']);
@@ -496,12 +506,12 @@ it('resolves and reopens an exception in every scope', function () {
     seedExceptionGroup($fingerprint, ['last_seen_at' => '2026-03-02 10:00:00'], ['tenant:acme']);
 
     expect(agentCommand('spyglass:resolve', ['fingerprint' => $fingerprint])[0])->toBe(0)
-        ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint])['status'])->toBe('resolved')
+        ->and(agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint])['status'])->toBe('resolved')
         ->and(agentJson('spyglass:exceptions', ['--scope' => 'tenant:acme', '--unresolved' => true])['items'])->toBe([])
         // Idempotent.
         ->and(agentCommand('spyglass:resolve', ['fingerprint' => $fingerprint])[0])->toBe(0)
         ->and(agentCommand('spyglass:resolve', ['fingerprint' => $fingerprint, '--reopen' => true])[0])->toBe(0)
-        ->and(agentJson('spyglass:exception', ['fingerprint' => $fingerprint])['status'])->toBe('unresolved');
+        ->and(agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint])['status'])->toBe('unresolved');
 });
 
 it('fails to resolve an unknown exception or with the module disabled', function () {
