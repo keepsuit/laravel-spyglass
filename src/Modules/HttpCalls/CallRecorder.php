@@ -6,13 +6,16 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\TransferStats;
 use Illuminate\Http\Client\Events\ConnectionFailed;
 use Illuminate\Http\Client\Events\ResponseReceived;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Support\EntryCap;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
 use Throwable;
+use WeakMap;
 
 /**
  * Records the failed calls of Laravel's HTTP client: never a body or a header, and the query string masked.
@@ -21,7 +24,26 @@ use Throwable;
  */
 class CallRecorder
 {
+    /** @var WeakMap<object, string>|null the ref of each stored failed call, by its response or connection exception */
+    protected static ?WeakMap $refs = null;
+
     public function __construct(public readonly EntryCap $cap = new EntryCap) {}
+
+    /**
+     * The ref of the stored failed call that `$e`, or one of its previous exceptions, was thrown for.
+     */
+    public static function ref(Throwable $e): ?string
+    {
+        for ($current = $e; $current !== null && static::$refs !== null; $current = $current->getPrevious()) {
+            $key = $current instanceof RequestException ? $current->response : $current;
+
+            if (isset(static::$refs[$key])) {
+                return static::$refs[$key];
+            }
+        }
+
+        return null;
+    }
 
     public function responseReceived(ResponseReceived $event): void
     {
@@ -60,13 +82,13 @@ class CallRecorder
                 $host = Text::clip($uri->getHost().($uri->getPort() === null ? '' : ':'.$uri->getPort()), 255);
                 $path = Text::clip($uri->getPath() === '' ? '/' : $uri->getPath());
                 $query = Text::maskQuery($uri->getQuery(), (array) HttpCallsModule::config('query_allowlist', []));
-                $signature = HttpCallsModule::signature($method, $host, $status);
+                $fingerprint = HttpCallsModule::fingerprint($method, $host, $status);
                 $source = app(Sources::class)->current();
 
                 return [
-                    'signature' => $signature,
+                    'fingerprint' => $fingerprint,
                     'source' => $source,
-                    'admitted' => $this->cap->admit('spyglass:http-call:', implode('|', [$signature, $source['scope'], $source['source_type'], $source['name']])),
+                    'admitted' => $this->cap->admit('spyglass:http-call:', implode('|', [$fingerprint, $source['scope'], $source['source_type'], $source['name']])),
                     'message' => Text::clip("{$method} {$host}{$path}".($query === '' ? '' : "?{$query}")),
                     'body' => [
                         'method' => $method,
@@ -89,16 +111,21 @@ class CallRecorder
         }
 
         // Counted even when throttled, so the sources of a call group are exact.
-        app(Sources::class)->count('http-calls', $call['signature'], $call['source']);
+        app(Sources::class)->count('http-calls', $call['fingerprint'], $call['source']);
 
         if ($call['admitted']) {
+            $ref = (string) Str::ulid();
+            static::$refs ??= new WeakMap;
+            static::$refs[$event instanceof ResponseReceived ? $event->response : $event->exception] = $ref;
+
             Spyglass::insert(HttpCallsModule::ENTRIES, [
                 'kind' => 'http-calls',
-                'signature' => $call['signature'],
+                'fingerprint' => $call['fingerprint'],
                 'tag' => $status,
                 'message' => $call['message'],
                 'body' => json_encode($call['body'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
                 'recorded_at' => Spyglass::stamp(Date::now()),
+                'ref' => $ref,
                 ...Arr::except($call['source'], ['route', 'name']),
             ]);
         }

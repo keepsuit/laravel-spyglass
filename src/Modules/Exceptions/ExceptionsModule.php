@@ -18,6 +18,7 @@ use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ExceptionsController;
 use Keepsuit\Spyglass\Metrics\Family;
+use Keepsuit\Spyglass\Modules\HttpCalls\CallRecorder;
 use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\Buckets;
@@ -131,12 +132,13 @@ class ExceptionsModule extends Module
                     'group' => ['tag' => Text::clip($e::class, 255), 'message' => $message, 'data' => json_encode(['file' => Text::clip($file), 'line' => $line], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)],
                     'now' => $now,
                     'occurrence' => $this->throttle->acquire('spyglass:exception:'.sha1($fingerprint.'|'.$source['scope'])) ? [
-                        'kind' => 'exception',
-                        'signature' => $fingerprint,
+                        'kind' => 'exceptions',
+                        'fingerprint' => $fingerprint,
                         'recorded_at' => $now,
                         'message' => $message,
                         'body' => json_encode(['trace' => $this->trace($e), 'cause' => $this->cause($e)], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
                         'user_id' => $this->userId(),
+                        'ref' => CallRecorder::ref($e),
                         ...Arr::except($source, 'name'),
                     ] : null,
                 ];
@@ -154,14 +156,14 @@ class ExceptionsModule extends Module
         // A group stays resolved until an occurrence newer than its resolution: see `ExceptionQueries`.
         Spyglass::upsert(
             self::GROUPS,
-            ['kind' => 'exception', 'signature' => $entry['fingerprint'], 'source_type' => '', 'source_hash' => ''],
+            ['kind' => 'exceptions', 'fingerprint' => $entry['fingerprint'], 'source_type' => '', 'source_hash' => ''],
             values: $entry['group'],
             increment: ['count' => 1],
             max: ['last_seen_at' => $entry['now']],
             min: ['first_seen_at' => $entry['now']],
         );
 
-        app(Sources::class)->count('exception', $entry['fingerprint'], $entry['source']);
+        app(Sources::class)->count('exceptions', $entry['fingerprint'], $entry['source']);
 
         if ($entry['occurrence'] !== null) {
             Spyglass::insert(self::OCCURRENCES, $entry['occurrence']);
@@ -258,9 +260,9 @@ class ExceptionsModule extends Module
     public function prunable(): array
     {
         return [
-            self::OCCURRENCES => ['column' => 'recorded_at', 'retention' => 'occurrences', 'kind' => 'exception'],
+            self::OCCURRENCES => ['column' => 'recorded_at', 'retention' => 'occurrences', 'kind' => 'exceptions'],
             // Once its last occurrence is past retention, a group has none left to show, nor do its sources.
-            self::GROUPS => ['column' => 'last_seen_at', 'retention' => 'occurrences', 'kind' => 'exception'],
+            self::GROUPS => ['column' => 'last_seen_at', 'retention' => 'occurrences', 'kind' => 'exceptions'],
         ];
     }
 
@@ -279,24 +281,24 @@ class ExceptionsModule extends Module
         $resolved = fn (Builder $query) => $query->where('source_type', '')
             ->where('resolved_at', '<', $resolvedBefore)
             ->whereColumn('last_seen_at', '<=', 'resolved_at');
-        $groups = fn () => Spyglass::connection()->table(self::GROUPS)->where('kind', 'exception');
+        $groups = fn () => Spyglass::connection()->table(self::GROUPS)->where('kind', 'exceptions');
         $deleted = 0;
 
         do {
             // Under SQLite's 999 bound parameters, with the other bindings of the delete.
-            $fingerprints = $groups()->where($resolved)->limit(900)->pluck('signature')->all();
+            $fingerprints = $groups()->where($resolved)->limit(900)->pluck('fingerprint')->all();
 
             if ($fingerprints === []) {
                 break;
             }
 
             // Checked again: an occurrence stored since the read reopens its group.
-            $deleted += $groups()->whereIn('signature', $fingerprints)->where($resolved)->delete();
-            $gone = array_diff($fingerprints, $groups()->whereIn('signature', $fingerprints)->where('source_type', '')->pluck('signature')->all());
+            $deleted += $groups()->whereIn('fingerprint', $fingerprints)->where($resolved)->delete();
+            $gone = array_diff($fingerprints, $groups()->whereIn('fingerprint', $fingerprints)->where('source_type', '')->pluck('fingerprint')->all());
 
             // A group recreated later must not inherit the counts of its sources.
             // ponytail: a group reopened between these two statements loses its sources; lock per group if it matters.
-            $deleted += $gone === [] ? 0 : $groups()->whereIn('signature', $gone)->where('source_type', '!=', '')->delete();
+            $deleted += $gone === [] ? 0 : $groups()->whereIn('fingerprint', $gone)->where('source_type', '!=', '')->delete();
         } while (count($fingerprints) === 900);
 
         return [self::GROUPS.' (exception, resolved)' => $deleted];

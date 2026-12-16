@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
+use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\HttpCalls\HttpCallQueries;
 use Keepsuit\Spyglass\Modules\HttpCalls\HttpCallsModule;
 use Keepsuit\Spyglass\Spyglass;
@@ -83,7 +84,10 @@ class HttpCallsController extends Controller
         abort_if($call === null, 404);
 
         $call = HttpCallsModule::row($this->rows([$call])[0]);
-        $recent = array_map(HttpCallsModule::row(...), $this->rows($this->queries->calls(['signature' => (string) $call['signature']], perPage: self::RECENT)->items()));
+        $exceptions = $this->spyglass->enabled('exceptions');
+        $group = $exceptions && is_string($call['ref']) ? app(ExceptionQueries::class)->groupByRef($call['ref']) : null;
+        $call['exception'] = $group === null ? null : $this->exceptionLink((string) data_get($group, 'class'), (string) data_get($group, 'fingerprint'));
+        $recent = array_map(HttpCallsModule::row(...), $this->rows($this->queries->calls(['fingerprint' => (string) $call['fingerprint']], perPage: self::RECENT)->items()));
 
         return Widget::page("{$call['method']} {$call['host']} {$call['status']}", [
             Widget::details('call', 'Failed call', [
@@ -94,13 +98,14 @@ class HttpCallsController extends Controller
                 Widget::field('path', 'Path', 'code'),
                 Widget::field('query', 'Query', 'code'),
                 Widget::field('duration_ms', 'Duration', 'duration'),
+                ...($exceptions ? [Widget::field('exception', 'Exception', 'link')] : []),
                 Widget::field('source_type', 'Source type'),
                 Widget::field('source', 'Source'),
                 Widget::field('source_id', 'Source id'),
                 Widget::field('scope_label', 'Scope'),
                 Widget::field('context', 'Context', 'json'),
             ], $call, prompt: "http-calls/{$id}?format=agent-markdown"),
-            $this->sources($this->queries->sources((string) $call['signature'])),
+            $this->sources($this->queries->sources((string) $call['fingerprint'])),
             Widget::table('calls', 'Latest failed calls of the call group', [
                 Widget::field('called_at', 'Called at', 'datetime'),
                 Widget::field('call', 'Call'),

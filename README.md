@@ -7,7 +7,7 @@
 Spyglass is one dashboard for a Laravel application in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls, request traces, mail and notification sends and health checks. It is meant to replace Telescope, Horizon's dashboard and Pulse with something that is safe to keep enabled in production.
 
 > [!NOTE]
-> Spyglass is in its `0.x` releases: a minor version can include breaking changes. Read the [changelog](CHANGELOG.md) before upgrading.
+> Spyglass follows semantic versioning, except for the experimental [custom module API](#custom-modules) and the format of the [agent reports](#coding-agents). Read the [changelog](CHANGELOG.md) before upgrading.
 
 - **Low overhead.** Entries are buffered in memory and written in one batch at the end of each request, job or command. Nothing is pushed to the queue, and a storage failure never breaks the application.
 - **Driver agnostic.** Data comes from Laravel events, so queue metrics are the same with `queue:work` and with Horizon. Redis is not required.
@@ -63,7 +63,7 @@ php artisan vendor:publish --tag="spyglass-migrations"
 php artisan migrate
 ```
 
-When upgrading, publish the tag again and run `php artisan migrate`: it adds the migrations of the new version, such as `create_spyglass_alerts_table` from 0.3 or `update_spyglass_tables_for_0_5` from 0.5, and leaves those already published as they are. The [changelog](CHANGELOG.md) lists the steps of each version.
+When upgrading, publish the tag again and run `php artisan migrate`: it adds the migrations of the new version, such as `update_spyglass_tables_for_1_0` from 1.0, and leaves those already published as they are. A `0.x` installation upgrades to 0.5 and runs its migrations before upgrading to 1.0. The [changelog](CHANGELOG.md) lists the steps of each version.
 
 The tables are created on the `SPYGLASS_DB_CONNECTION` connection, or on the default connection when it is not set. In a multi-tenant application, keep the migration with the central migrations (for example `database/migrations`, not a tenant migrations path): Spyglass stores the entries of every tenant in one place, filterable by scope.
 
@@ -170,13 +170,13 @@ The HTTP calls module records the failed calls of Laravel's HTTP client (`Http::
 
 Each failed call keeps its method, host (with the port when it is not the scheme's default), path, query string, status, duration and source. Query string values are stored as `***`, except for the keys listed in the module's own `query_allowlist`. Request and response bodies and headers are never stored. Failed calls are grouped by method, host and status: the path stays on each call, so ids in URLs do not split a group. As log entries, they are stored at most once a minute per group, scope and source, and at most 100 per request, job or task, while the counts of their sources stay exact.
 
-Calls made with Guzzle or another client directly are not recorded. A call made with `->throw()` whose exception the application does not handle is also recorded as an exception occurrence, with no link between the two. That occurrence's message is Laravel's: it includes the start of the response body (120 characters by default, all of it with `dontTruncateExceptions()`). The duration of a connection failure is known only with Guzzle 7, which reports it.
+Calls made with Guzzle or another client directly are not recorded. A call made with `->throw()` whose exception the application does not handle is also recorded as an exception occurrence: the occurrence links to its failed call, and the failed call to its exception group, when both are stored. That occurrence's message is Laravel's: it includes the start of the response body (120 characters by default, all of it with `dontTruncateExceptions()`). The duration of a connection failure is known only with Guzzle 7, which reports it.
 
 The `http-calls.failing` alert condition, off by default, alerts for each group with failed calls in the last hour: set `alerts.failing` to `true` in the module options. Failed calls and their sources are kept for `retention.calls` days, 7 by default.
 
 ### Request traces
 
-The request traces module records everything that happens in chosen HTTP requests, so a problem that only one user or one tenant meets can be seen in production. It is off by default: set `SPYGLASS_REQUEST_TRACES_ENABLED=true`, or `enabled` in its entry of `spyglass.modules`, and publish its migration.
+The request traces module records everything that happens in chosen HTTP requests, so a problem that only one user or one tenant meets can be seen in production. It is off by default: set `SPYGLASS_REQUEST_TRACES_ENABLED=true`, or `enabled` in its entry of `spyglass.modules`.
 
 A request is traced when a trace rule matches it, or when the `Spyglass::traceWhen()` callback accepts it:
 
@@ -478,7 +478,7 @@ It does store exception messages, the authenticated user id of an occurrence, lo
 ## Custom modules
 
 > [!WARNING]
-> Experimental. The API in this section can change in any `0.x` or `1.x` release until a later `1.x` marks it stable: `Module`, `Widget`, `Summary`, `Condition`, `Alert`, `Family`, `Check`, `Result`, the shared tables, and on the `Spyglass` facade `module()`, `enabled()`, `insert()`, `upsert()`, `flush()`, `captureContext()`, `ignore()`, `connection()`, `connectionName()`, `storageAvailable()`, `stamp()` and `utc()`. Anything else in the package is internal.
+> Experimental. The API in this section can change in any `1.x` release until a later `1.x` marks it stable: `Module`, `Widget`, `Summary`, `Condition`, `Alert`, `Family`, `Check`, `Result`, the shared tables, and on the `Spyglass` facade `module()`, `enabled()`, `insert()`, `upsert()`, `flush()`, `captureContext()`, `ignore()`, `connection()`, `connectionName()`, `storageAvailable()`, `stamp()` and `utc()`. Anything else in the package is internal.
 
 Compatibility covers the required parameters by position and the optional parameters by name: pass the optional ones as named arguments. New parameters, field types and keys of returned arrays are always added as optional.
 
@@ -499,7 +499,7 @@ public function register(): void
 }
 ```
 
-A package that integrates with Spyglass without requiring it registers the module only when Spyglass is installed, and lists it under `suggest`. As the API is experimental, it also declares the Spyglass versions it does not support under `conflict`, such as `"keepsuit/laravel-spyglass": "<0.2 || >=0.3"`:
+A package that integrates with Spyglass without requiring it registers the module only when Spyglass is installed, and lists it under `suggest`. As the API is experimental, it also declares the Spyglass versions it does not support under `conflict`, such as `"keepsuit/laravel-spyglass": "<1.0 || >=1.1"`:
 
 ```php
 if (class_exists(\Keepsuit\Spyglass\Spyglass::class)) {
@@ -509,7 +509,7 @@ if (class_exists(\Keepsuit\Spyglass\Spyglass::class)) {
 
 The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key: a list or a scalar the application sets replaces the default whole, so `[]` empties a list. A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. Call it from `register()`, in any order with Spyglass's own provider: the defaults are in the config as soon as it returns. A deferred provider is not supported: loaded once Spyglass has booted, its module has no routes or listeners, and Spyglass, when enabled, logs a warning. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
 
-The module's static `name()` is its key in URLs and in the API, and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, `monitoring`, taken by the [monitoring endpoints](#monitoring-endpoints), or `exception`, `log` or `heartbeat`, the kinds the exceptions and logs modules and the heartbeats still use.
+The module's static `name()` is its key in URLs and in the API, and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, `monitoring`, taken by the [monitoring endpoints](#monitoring-endpoints), or `heartbeat`, the kind of the heartbeats.
 
 ### Hooks
 
@@ -546,9 +546,9 @@ Write entries through the Spyglass buffer, never straight to the database: it st
 
 A module stores its entries in one of two ways:
 
-- **The shared tables.** `spyglass_entries` holds single entries, `spyglass_groups` counts per group and `spyglass_buckets` counters per time bucket, all told apart by `kind`: the module's name, optionally followed by `:` and a suffix (`deploys`, `deploys:failed`), 16 characters at most. Their schema is part of the experimental API: read it in the package migrations. In all three, `tag` is a short, indexed category to filter on, such as a log level, an HTTP status, an exception class or a queue. `spyglass_entries` requires `kind`, `signature` (40 characters, such as a `sha1()`), `recorded_at` and `message`. `spyglass_groups` is unique on `kind`, `signature`, `source_type` and `source_hash` (both `''` on the total row) and requires `last_seen_at`. `spyglass_buckets` is unique on `kind`, `bucket`, `scope`, `tag` and `subject`, so `Spyglass::upsert()` counts into it. Give `prunable()` the `kind`, or the list of the module's kinds, so pruning leaves the other modules' rows alone.
+- **The shared tables.** `spyglass_entries` holds single entries, `spyglass_groups` counts per group and `spyglass_buckets` counters per time bucket, all told apart by `kind`: the module's name, optionally followed by `:` and a suffix (`deploys`, `deploys:failed`), 16 characters at most. Their schema is part of the experimental API: read it in the package migrations. In all three, `tag` is a short, indexed category to filter on, such as a log level, an HTTP status, an exception class or a queue. `spyglass_entries` requires `kind`, `fingerprint` (40 characters, such as a `sha1()`), `recorded_at` and `message`. `spyglass_groups` is unique on `kind`, `fingerprint`, `source_type` and `source_hash` (both `''` on the total row) and requires `last_seen_at`. `spyglass_buckets` is unique on `kind`, `bucket`, `scope`, `tag` and `subject`, so `Spyglass::upsert()` counts into it. Give `prunable()` the `kind`, or the list of the module's kinds, so pruning leaves the other modules' rows alone.
 
-  In `spyglass_entries`, a custom kind can use `tag` (64 characters), `message` (text), `body` (text or JSON, up to 16 MB), `source_type` (16), `source` (text), `source_id` (64), `route` (255) and `user_id` (191) with meanings of its own. `scope` and `context` are reserved: `Spyglass::insert()` fills them from the Context keys, so a module's own context goes in `body`.
+  In `spyglass_entries`, a custom kind can use `tag` (64 characters), `message` (text), `body` (text or JSON, up to 16 MB), `source_type` (16), `source` (text), `source_id` (64), `ref` (26, such as a `Str::ulid()` shared by entries recorded together), `route` (255) and `user_id` (191) with meanings of its own. `scope` and `context` are reserved: `Spyglass::insert()` fills them from the Context keys, so a module's own context goes in `body`.
 
   In `spyglass_groups`, a custom kind can use `tag` (255), `message` (text), `data` (JSON) for the values it shows but never filters on, `count`, `first_seen_at`, and `resolved_at` as a state of its own.
 

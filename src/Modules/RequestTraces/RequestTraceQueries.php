@@ -31,7 +31,7 @@ class RequestTraceQueries
         return $this->spyglass->connection()->table(RequestTracesModule::ENTRIES)
             ->select(['id', 'source_id as uuid', 'message as request', 'source as route', 'tag as status', 'recorded_at', 'user_id', 'scope'])
             ->selectRaw('substr(body, 1, '.self::HEAD.') as head')
-            ->where('kind', 'request-trace')
+            ->where('kind', 'request-traces')
             ->when($from, fn (Builder $query, CarbonInterface $from) => $query->where('recorded_at', '>=', Spyglass::stamp($from)))
             ->when($scope !== null, fn (Builder $query) => $query->where('scope', $scope))
             ->orderByDesc('recorded_at')
@@ -50,7 +50,7 @@ class RequestTraceQueries
             ->select(['id', 'source_id as uuid', 'message as request', 'source as route', 'route as route_name', 'tag as status', 'recorded_at', 'user_id', 'scope', 'context', 'body'])
             ->where('source_type', 'request')
             ->where('source_id', $uuid)
-            ->where('kind', 'request-trace')
+            ->where('kind', 'request-traces')
             ->first();
 
         if ($row === null) {
@@ -70,10 +70,10 @@ class RequestTraceQueries
     public function entries(string $uuid, int $limit = 100): array
     {
         return array_values($this->spyglass->connection()->table(RequestTracesModule::ENTRIES)
-            ->select(['id', 'kind', 'signature', 'tag as level', 'message', 'recorded_at'])
+            ->select(['id', 'kind', 'fingerprint', 'tag as level', 'message', 'recorded_at'])
             ->where('source_type', 'request')
             ->where('source_id', $uuid)
-            ->where('kind', '!=', 'request-trace')
+            ->where('kind', '!=', 'request-traces')
             ->orderBy('recorded_at')
             ->orderBy('id')
             ->limit($limit)
@@ -92,7 +92,7 @@ class RequestTraceQueries
         return $uuids === [] ? [] : array_values($this->spyglass->connection()->table(RequestTracesModule::ENTRIES)
             ->where('source_type', 'request')
             ->whereIn('source_id', array_slice(array_values(array_unique($uuids)), 0, 100))
-            ->where('kind', 'request-trace')
+            ->where('kind', 'request-traces')
             ->pluck('source_id')
             ->map(fn ($uuid) => (string) $uuid)
             ->all());

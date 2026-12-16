@@ -8,6 +8,7 @@ use Keepsuit\Spyglass\Agent\Reports;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionQueries;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
+use Keepsuit\Spyglass\Modules\HttpCalls\HttpCallQueries;
 use Keepsuit\Spyglass\Modules\RequestTraces\RequestTraceQueries;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Buckets;
@@ -90,6 +91,10 @@ class ExceptionsController extends Controller
             'active_minutes' => $this->queries->activeMinutes([$fingerprint], $scope)[$fingerprint].'/60',
         ];
         $occurrences = $this->queries->occurrences($fingerprint, page: $page, scope: $scope);
+        [$traces, $calls] = [$this->spyglass->enabled('request-traces'), $this->spyglass->enabled('http-calls')];
+        $rows = $this->rows($occurrences->items());
+        $rows = $traces ? $this->withRequestTraces($rows) : $rows;
+        $rows = $calls ? $this->withFailedCalls($rows) : $rows;
         $everyScope = $scope === null ? '' : ' in every scope';
 
         return Widget::page($group['class'], [
@@ -121,8 +126,9 @@ class ExceptionsController extends Controller
                 Widget::field('source', 'Source'),
                 Widget::field('user_id', 'User'),
                 Widget::field('scope_label', 'Scope'),
-                ...($this->spyglass->enabled('request-traces') ? [Widget::field('request_trace', 'Request trace', 'link')] : []),
-            ], $this->spyglass->enabled('request-traces') ? $this->withRequestTraces($this->rows($occurrences->items())) : $this->rows($occurrences->items()), $occurrences, filters: ['scope'], expand: [
+                ...($traces ? [Widget::field('request_trace', 'Request trace', 'link')] : []),
+                ...($calls ? [Widget::field('failed_call', 'Failed call', 'link')] : []),
+            ], $rows, $occurrences, filters: ['scope'], expand: [
                 Widget::field('context', 'Context', 'json'),
                 Widget::field('trace', 'Trace', 'json'),
             ]),
@@ -145,6 +151,22 @@ class ExceptionsController extends Controller
         return array_map(fn (array $row) => [
             ...$row,
             'request_trace' => isset($traced[$row['source_id']]) ? Widget::link('View request trace', "request-traces/{$row['source_id']}") : null,
+        ], $occurrences);
+    }
+
+    /**
+     * Occurrences thrown for a stored failed call link to it.
+     *
+     * @param  list<array<string, mixed>>  $occurrences
+     * @return list<array<string, mixed>>
+     */
+    protected function withFailedCalls(array $occurrences): array
+    {
+        $calls = app(HttpCallQueries::class)->idsByRef(array_values(array_filter(array_column($occurrences, 'ref'), is_string(...))));
+
+        return array_map(fn (array $row) => [
+            ...$row,
+            'failed_call' => isset($calls[$row['ref'] ?? '']) ? Widget::link('View failed call', "http-calls/{$calls[$row['ref']]}") : null,
         ], $occurrences);
     }
 

@@ -102,7 +102,7 @@ function newExceptionGroup(string $fingerprint, array $group = [], array $scopes
 
 function updateExceptionGroup(string $fingerprint, array $values): void
 {
-    DB::table('spyglass_groups')->where('kind', 'exception')->where('signature', $fingerprint)->update($values);
+    DB::table('spyglass_groups')->where('kind', 'exceptions')->where('fingerprint', $fingerprint)->update($values);
 }
 
 /**
@@ -234,7 +234,7 @@ describe('exceptions', function () {
 
     it('does not alert for a group reopened before the window', function () {
         seedExceptionGroup(str_repeat('a', 40), ['first_seen_at' => '2026-02-01 10:00:00', 'resolved_at' => '2026-02-02 10:00:00', 'last_seen_at' => '2026-03-01 11:59:00']);
-        DB::table('spyglass_entries')->insert(['kind' => 'exception', 'signature' => str_repeat('a', 40), 'recorded_at' => '2026-02-03 10:00:00', 'message' => 'Boom']);
+        DB::table('spyglass_entries')->insert(['kind' => 'exceptions', 'fingerprint' => str_repeat('a', 40), 'recorded_at' => '2026-02-03 10:00:00', 'message' => 'Boom']);
 
         monitor();
 
@@ -630,7 +630,7 @@ it('sends only the conditions on by default when a module has no alerts option',
 
     newExceptionGroup(str_repeat('a', 40));
     alertFailedJob('1', 'App\Jobs\SendInvoice');
-    DB::table('spyglass_entries')->insert(['kind' => 'log', 'signature' => sha1('x'), 'tag' => 'critical', 'message' => 'Payment gateway down', 'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v')]);
+    DB::table('spyglass_entries')->insert(['kind' => 'logs', 'fingerprint' => sha1('x'), 'tag' => 'critical', 'message' => 'Payment gateway down', 'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v')]);
 
     monitor();
 
@@ -640,7 +640,7 @@ it('sends only the conditions on by default when a module has no alerts option',
 it('alerts for log messages at critical and above, once enabled', function () {
     config()->set(moduleKey('logs').'.alerts.critical', true);
     $log = fn (string $level, string $message) => DB::table('spyglass_entries')->insert([
-        'kind' => 'log', 'signature' => sha1($level.$message), 'tag' => $level, 'message' => $message, 'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v'),
+        'kind' => 'logs', 'fingerprint' => sha1($level.$message), 'tag' => $level, 'message' => $message, 'recorded_at' => Date::now('UTC')->format('Y-m-d H:i:s.v'),
     ]);
     $log('error', 'Payment declined');
     $log('critical', "Payment gateway down\nStack trace:\n#0 /app/Secret.php");
@@ -934,7 +934,7 @@ describe('state', function () {
 
         $stuck['value'] = 'gone';
         $this->travel(2)->hours();
-        DB::table('spyglass_groups')->where('kind', 'heartbeat')->where('signature', sha1('alerts'))->delete();
+        DB::table('spyglass_groups')->where('kind', 'heartbeat')->where('fingerprint', sha1('alerts'))->delete();
         monitor();
         $this->travel(23)->hours();
         monitor();

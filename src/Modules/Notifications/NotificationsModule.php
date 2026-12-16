@@ -56,7 +56,7 @@ class NotificationsModule extends Module
     /**
      * The key of the sends of a class, '' for mails sent without a mailable.
      */
-    public static function signature(?string $class): string
+    public static function fingerprint(?string $class): string
     {
         return sha1($class ?? '');
     }

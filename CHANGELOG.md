@@ -4,6 +4,35 @@ All notable changes to `laravel-spyglass` will be documented in this file.
 
 ## [Unreleased](https://github.com/keepsuit/laravel-spyglass/compare/v0.5.0...HEAD)
 
+### Upgrade
+
+Spyglass 1.0 upgrades the 0.5 tables only: a 0.4 or older installation upgrades to 0.5 and runs its migrations first. The 1.0 migration refuses older tables.
+
+Publish and run the new migration (`php artisan vendor:publish --tag=spyglass-migrations`, then `php artisan migrate`): `update_spyglass_tables_for_1_0` renames `signature` to `fingerprint` in `spyglass_entries` and `spyglass_groups`, with the indexes that contain it, renames the kinds of the stored rows `exception` to `exceptions`, `log` to `logs` and `request-trace` to `request-traces`, and adds the `ref` column to `spyglass_entries`. The kinds are renamed in chunks, so it takes longer on a large `spyglass_entries`, and building the index on `ref` blocks writes to `spyglass_entries` on PostgreSQL while it builds. Run it during a deploy with the processes that record to Spyglass stopped (web, queue workers, scheduler), or accept losing the entries they write meanwhile: those of processes still running 0.5 fail once the columns are renamed. Each step commits on its own: after a failure, fix the cause and run `migrate` again, and the migration resumes where it stopped. Its `down()` restores the 0.5 schema and kinds. The migrations already published stay as they are: a fresh installation gets a single `create_spyglass_tables` with the whole schema, and `update_spyglass_tables_for_1_0`, which does nothing there.
+
+A custom module that writes the shared tables must use `fingerprint` in place of `signature`, and read the exception occurrences, log entries and request traces under their new kinds.
+
+`spyglass:exception {fingerprint}`, the hidden alias of `spyglass:exceptions {fingerprint}`, is removed.
+
+### Added
+
+- **Failed call links.** An exception thrown for a stored failed call, such as the `RequestException` of `->throw()` or a `ConnectionException`, even when wrapped by the application, takes the failed call's `ref`. Its occurrence links to the failed call on the exception group page, and the failed call links to its exception group, when both are stored and the other module is enabled.
+
+### Changed
+
+- **Shared tables.** `signature` becomes `fingerprint` in `spyglass_entries` and `spyglass_groups`. `spyglass_entries` gains `ref`, a ULID shared by entries recorded together (26 characters, indexed). The shipped kinds follow their module names: `exceptions`, `logs` and `request-traces`. The glossary's fingerprint is the identity of any group.
+- A custom module can be named `exception`, `log` or `request-trace`: only `heartbeat` stays reserved among the kinds.
+- The request traces report lists the entries of the exceptions and logs modules under their new kinds, `exceptions` and `logs`.
+- The README states that Spyglass follows semantic versioning, apart from the experimental custom module API and the format of the agent reports.
+
+### Removed
+
+- The hidden `spyglass:exception` command: use `spyglass:exceptions {fingerprint}`.
+
+### Experimental API
+
+The shared tables change shape: `signature` becomes `fingerprint`, `spyglass_entries` gains `ref`, and the shipped kinds are plural.
+
 ## [v0.5.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.4.0...v0.5.0) - 2026-12-14
 
 ### Upgrade

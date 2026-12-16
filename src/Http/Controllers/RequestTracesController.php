@@ -30,12 +30,12 @@ class RequestTracesController extends Controller
 
     public const array TYPES = ['query' => 'Query', 'log' => 'Log', 'exception' => 'Exception', 'http' => 'HTTP call', 'mail' => 'Mail', 'job' => 'Queued job'];
 
-    /** The module of each kind of entry, whose page shows it, and its label. */
+    /** The label of each kind of entry, whose module's page shows it. */
     protected const array ENTRY_PAGES = [
-        'exception' => ['exceptions', 'Occurrence'],
-        'log' => ['logs', 'Log entry'],
-        'http-calls' => ['http-calls', 'Failed call'],
-        'notifications' => ['notifications', 'Send'],
+        'exceptions' => 'Occurrence',
+        'logs' => 'Log entry',
+        'http-calls' => 'Failed call',
+        'notifications' => 'Send',
     ];
 
     /**
@@ -174,7 +174,7 @@ class RequestTracesController extends Controller
                 Widget::field('entry', 'Entry', 'link'),
             ], array_map(fn (stdClass $entry) => [
                 'recorded_at' => $entry->recorded_at,
-                'kind' => self::ENTRY_PAGES[$entry->kind][1] ?? $entry->kind,
+                'kind' => self::ENTRY_PAGES[$entry->kind] ?? $entry->kind,
                 'entry' => Widget::link((string) $entry->message, $this->entryUrl($entry)),
             ], $this->queries->entries($uuid)), empty: 'No other entries recorded during the request.'),
         ]);
@@ -189,10 +189,10 @@ class RequestTracesController extends Controller
 
     protected function entryUrl(stdClass $entry): ?string
     {
-        $module = self::ENTRY_PAGES[$entry->kind][0] ?? null;
+        $module = isset(self::ENTRY_PAGES[$entry->kind]) ? $entry->kind : null;
 
         // Occurrences have no page of their own: their exception group's lists them.
-        return $module === null || ! $this->spyglass->enabled($module) ? null : $module.'/'.($entry->kind === 'exception' ? $entry->signature : $entry->id);
+        return $module === null || ! $this->spyglass->enabled($module) ? null : $module.'/'.($entry->kind === 'exceptions' ? $entry->fingerprint : $entry->id);
     }
 
     /**

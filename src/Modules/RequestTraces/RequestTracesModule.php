@@ -102,7 +102,7 @@ class RequestTracesModule extends Module
     public function prunable(): array
     {
         return [
-            self::ENTRIES => ['column' => 'recorded_at', 'retention' => 'traces', 'kind' => 'request-trace'],
+            self::ENTRIES => ['column' => 'recorded_at', 'retention' => 'traces', 'kind' => 'request-traces'],
             // Expired rules stay listed for a while.
             TraceRules::TABLE => ['column' => 'expires_at', 'retention' => 'traces'],
         ];

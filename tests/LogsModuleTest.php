@@ -348,7 +348,7 @@ it('prunes entries older than the retention', function () {
     $this->artisan('spyglass:prune')->assertSuccessful();
 
     expect(array_column(logEntries(), 'message'))->toBe(['New'])
-        ->and(sourcesTable()->where('kind', 'log')->count())->toBe(1);
+        ->and(sourcesTable()->where('kind', 'logs')->count())->toBe(1);
 });
 
 it('restarts the entry cap every minute in processes without lifecycles', function () {

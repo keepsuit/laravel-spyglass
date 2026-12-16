@@ -69,7 +69,7 @@ it('shows a request trace with its timeline and the entries recorded during it',
 
     $this->get('/checkout')->assertServerError();
 
-    $uuid = DB::table(Sources::ENTRIES)->where('kind', 'request-trace')->value('source_id');
+    $uuid = DB::table(Sources::ENTRIES)->where('kind', 'request-traces')->value('source_id');
     $fingerprint = exceptionGroupsTable()->first()->fingerprint;
     $page = $this->getJson("/spyglass/api/request-traces/{$uuid}")->assertOk()->json();
     $timeline = pageWidget($page, 'timeline')['rows'];
@@ -93,7 +93,7 @@ it('links an occurrence to the request trace it was recorded in', function () {
 
     $this->get('/traced')->assertServerError();
 
-    $uuid = DB::table(Sources::ENTRIES)->where('kind', 'request-trace')->value('source_id');
+    $uuid = DB::table(Sources::ENTRIES)->where('kind', 'request-traces')->value('source_id');
     $page = $this->getJson('/spyglass/api/exceptions/'.exceptionGroupsTable()->first()->fingerprint)->assertOk()->json();
 
     expect(pageWidget($page, 'occurrences')['rows'][0]['request_trace'])->toBe(['label' => 'View request trace', 'url' => "request-traces/{$uuid}"]);

@@ -83,7 +83,7 @@ it('publishes the migrations in order, and each one once', function () {
 
     try {
         expect(array_map(fn (string $file) => substr(basename($file), 18), $published))->toBe([
-            'create_spyglass_tables.php', 'create_spyglass_alerts_table.php', 'create_spyglass_trace_rules_table.php', 'update_spyglass_tables_for_0_5.php',
+            'create_spyglass_tables.php', 'update_spyglass_tables_for_1_0.php',
         ]);
     } finally {
         array_map(unlink(...), $published);

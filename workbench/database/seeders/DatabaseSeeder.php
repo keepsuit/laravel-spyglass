@@ -168,14 +168,14 @@ class DatabaseSeeder extends Seeder
             $last = $this->now->copy()->subMinutes($count % 50 + 3);
 
             DB::table('spyglass_groups')->insert([
-                'kind' => 'exception', 'signature' => $fingerprint, 'tag' => $class, 'message' => $message, 'data' => json_encode(['file' => $file, 'line' => $line]),
+                'kind' => 'exceptions', 'fingerprint' => $fingerprint, 'tag' => $class, 'message' => $message, 'data' => json_encode(['file' => $file, 'line' => $line]),
                 'count' => $count, 'first_seen_at' => $this->at($this->now->copy()->subDays(6)), 'last_seen_at' => $this->at($last),
                 'resolved_at' => $resolved ? $this->at($last->copy()->addMinute()) : null,
             ]);
 
             foreach ([['job', 'App\Jobs\SyncCatalog', 0.7], ['request', 'POST /checkout', 0.3]] as [$type, $source, $share]) {
                 DB::table('spyglass_groups')->insert([
-                    'kind' => 'exception', 'signature' => $fingerprint, 'source_type' => $type, 'source_hash' => sha1($source), 'source' => $source,
+                    'kind' => 'exceptions', 'fingerprint' => $fingerprint, 'source_type' => $type, 'source_hash' => sha1($source), 'source' => $source,
                     'count' => (int) round($count * $share), 'last_seen_at' => $this->at($last),
                 ]);
             }
@@ -186,7 +186,7 @@ class DatabaseSeeder extends Seeder
                 $minutes = $count > 100 && $o % 3 === 0 ? 300 + $o : $o * 1400 / min(40, $count);
 
                 DB::table('spyglass_entries')->insert([
-                    'kind' => 'exception', 'signature' => $fingerprint, 'recorded_at' => $this->at($last->copy()->subMinutes((int) $minutes)), 'message' => $message,
+                    'kind' => 'exceptions', 'fingerprint' => $fingerprint, 'recorded_at' => $this->at($last->copy()->subMinutes((int) $minutes)), 'message' => $message,
                     'body' => json_encode(['trace' => [['file' => $file, 'line' => $line, 'function' => 'handle'], ['file' => 'vendor/laravel/framework/src/Illuminate/Container/BoundMethod.php', 'line' => 36, 'function' => '{closure}']], 'cause' => null]),
                     'source_type' => $o % 3 ? 'job' : 'request', 'source' => $o % 3 ? 'App\Jobs\SyncCatalog' : 'POST /checkout',
                     'user_id' => $o % 3 ? null : '1042', 'scope' => "tenant:{$tenant}", 'context' => json_encode(['tenant_id' => $tenant]),
@@ -206,7 +206,7 @@ class DatabaseSeeder extends Seeder
         ];
 
         foreach ($messages as $m => [$level, $message, $source]) {
-            $signature = LogsModule::signature($level, $message);
+            $fingerprint = LogsModule::fingerprint($level, $message);
             $type = str_contains($source, ' ') ? 'request' : (str_contains($source, ':') ? 'command' : 'job');
             $count = 0;
 
@@ -214,7 +214,7 @@ class DatabaseSeeder extends Seeder
                 $count++;
 
                 DB::table('spyglass_entries')->insert([
-                    'kind' => 'log', 'signature' => $signature, 'tag' => $level, 'message' => $message,
+                    'kind' => 'logs', 'fingerprint' => $fingerprint, 'tag' => $level, 'message' => $message,
                     'recorded_at' => $this->at($this->now->copy()->subMinutes($i * 23 + 2)),
                     'body' => json_encode(['sku' => 'TS-'.(1000 + $i), 'attempt' => $i % 3 + 1]),
                     'source_type' => $type, 'source' => $source,
@@ -223,7 +223,7 @@ class DatabaseSeeder extends Seeder
             }
 
             DB::table('spyglass_groups')->insert([
-                'kind' => 'log', 'signature' => $signature, 'source_type' => $type, 'source_hash' => sha1($source), 'source' => $source,
+                'kind' => 'logs', 'fingerprint' => $fingerprint, 'source_type' => $type, 'source_hash' => sha1($source), 'source' => $source,
                 'count' => $count, 'last_seen_at' => $this->at($this->now->copy()->subMinutes($m * 23 + 2)),
             ]);
         }
@@ -240,7 +240,7 @@ class DatabaseSeeder extends Seeder
         ];
 
         foreach ($calls as $c => [$method, $host, $path, $query, $status, $duration, $source]) {
-            $signature = HttpCallsModule::signature($method, $host, $status);
+            $fingerprint = HttpCallsModule::fingerprint($method, $host, $status);
             $type = str_contains($source, ' ') ? 'request' : 'job';
             $count = 0;
 
@@ -248,7 +248,7 @@ class DatabaseSeeder extends Seeder
                 $count += 3;
 
                 DB::table('spyglass_entries')->insert([
-                    'kind' => 'http-calls', 'signature' => $signature, 'tag' => $status,
+                    'kind' => 'http-calls', 'fingerprint' => $fingerprint, 'tag' => $status,
                     'message' => "{$method} {$host}{$path}".($query === null ? '' : "?{$query}"),
                     'recorded_at' => $this->at($this->now->copy()->subMinutes($i * 29 + 4)),
                     'body' => json_encode([
@@ -261,7 +261,7 @@ class DatabaseSeeder extends Seeder
             }
 
             DB::table('spyglass_groups')->insert([
-                'kind' => 'http-calls', 'signature' => $signature, 'source_type' => $type, 'source_hash' => sha1($source), 'source' => $source,
+                'kind' => 'http-calls', 'fingerprint' => $fingerprint, 'source_type' => $type, 'source_hash' => sha1($source), 'source' => $source,
                 'count' => $count, 'last_seen_at' => $this->at($this->now->copy()->subMinutes($c * 29 + 4)),
             ]);
         }
@@ -290,7 +290,7 @@ class DatabaseSeeder extends Seeder
                 $scope = $i % 3 ? null : 'tenant:north';
 
                 DB::table('spyglass_entries')->insert([
-                    'kind' => NotificationsModule::KIND, 'signature' => NotificationsModule::signature($class), 'tag' => $outcome,
+                    'kind' => NotificationsModule::KIND, 'fingerprint' => NotificationsModule::fingerprint($class), 'tag' => $outcome,
                     'message' => $subject ?? $class,
                     'recorded_at' => $this->at($at),
                     'body' => json_encode([

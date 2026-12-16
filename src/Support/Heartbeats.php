@@ -60,8 +60,8 @@ class Heartbeats
     protected function record(string $name): void
     {
         $this->spyglass->connection()->table(Sources::GROUPS)->upsert(
-            ['kind' => self::KIND, 'signature' => sha1($name), 'source_type' => '', 'source_hash' => '', 'last_seen_at' => Spyglass::stamp(Date::now())],
-            ['kind', 'signature', 'source_type', 'source_hash'],
+            ['kind' => self::KIND, 'fingerprint' => sha1($name), 'source_type' => '', 'source_hash' => '', 'last_seen_at' => Spyglass::stamp(Date::now())],
+            ['kind', 'fingerprint', 'source_type', 'source_hash'],
             ['last_seen_at'],
         );
     }
@@ -70,7 +70,7 @@ class Heartbeats
     {
         $last = $this->spyglass->connection()->table(Sources::GROUPS)
             ->where('kind', self::KIND)
-            ->where('signature', sha1($name))
+            ->where('fingerprint', sha1($name))
             ->value('last_seen_at');
 
         return $last === null ? null : max(0, (int) Date::parse($last, 'UTC')->diffInSeconds(Date::now('UTC')));

@@ -34,7 +34,7 @@ class NotesModule extends Module
         Route::post('/', static function (Request $request) {
             Spyglass::insert('spyglass_entries', [
                 'kind' => 'notes',
-                'signature' => sha1($request->string('text')),
+                'fingerprint' => sha1($request->string('text')),
                 'recorded_at' => Spyglass::stamp(Date::now()),
                 'message' => $request->string('text'),
             ]);

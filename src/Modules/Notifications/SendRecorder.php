@@ -177,7 +177,7 @@ class SendRecorder
         if ($pending['stored']) {
             Spyglass::insert(NotificationsModule::ENTRIES, [
                 'kind' => NotificationsModule::KIND,
-                'signature' => NotificationsModule::signature($send->class),
+                'fingerprint' => NotificationsModule::fingerprint($send->class),
                 'tag' => $send->outcome,
                 'message' => Text::clip($pending['message']),
                 'body' => json_encode($pending['body'], NotificationsModule::JSON),

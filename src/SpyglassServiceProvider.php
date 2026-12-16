@@ -27,7 +27,6 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 use Keepsuit\Spyglass\Commands\AdvisoriesCommand;
-use Keepsuit\Spyglass\Commands\ExceptionCommand;
 use Keepsuit\Spyglass\Commands\ExceptionsCommand;
 use Keepsuit\Spyglass\Commands\ForgetCommand;
 use Keepsuit\Spyglass\Commands\HealthCommand;
@@ -63,13 +62,12 @@ class SpyglassServiceProvider extends PackageServiceProvider
         $package
             ->name('laravel-spyglass')
             ->hasConfigFile()
-            ->hasMigrations(['create_spyglass_tables', 'create_spyglass_alerts_table', 'create_spyglass_trace_rules_table', 'update_spyglass_tables_for_0_5'])
+            ->hasMigrations(['create_spyglass_tables', 'update_spyglass_tables_for_1_0'])
             ->hasCommands([
                 PruneCommand::class,
                 MonitorCommand::class,
                 StatusCommand::class,
                 ExceptionsCommand::class,
-                ExceptionCommand::class,
                 JobsCommand::class,
                 ScheduleCommand::class,
                 LogsCommand::class,
