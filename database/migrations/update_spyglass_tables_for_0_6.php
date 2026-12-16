@@ -7,8 +7,8 @@ use Illuminate\Support\Facades\Schema;
 use Keepsuit\Spyglass\Facades\Spyglass;
 
 /**
- * From the 0.5 schema to 1.0: `fingerprint` instead of `signature` in the shared tables, the shipped kinds named
- * after their modules, and `ref` in `spyglass_entries`. Does nothing on a fresh 1.0 install.
+ * From the 0.5 schema to 0.6: `fingerprint` instead of `signature` in the shared tables, the shipped kinds named
+ * after their modules, and `ref` in `spyglass_entries`. Does nothing on a fresh install.
  *
  * Each statement commits on its own, so every step checks whether it already ran: a failed run can be run again.
  */
@@ -31,7 +31,7 @@ return new class extends Migration
     public function up(): void
     {
         if (Schema::hasColumn('spyglass_entries', 'level')) {
-            throw new RuntimeException('Spyglass 1.0 upgrades the 0.5 tables only: install Spyglass 0.5 and run its migrations first.');
+            throw new RuntimeException('Spyglass 0.6 upgrades the 0.5 tables only: install Spyglass 0.5 and run its migrations first.');
         }
 
         $this->rename('signature', 'fingerprint', self::INDEXES);

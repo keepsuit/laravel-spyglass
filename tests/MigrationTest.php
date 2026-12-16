@@ -118,7 +118,7 @@ it('upgrades the 0.5 tables and their rows to the schema of a fresh install, and
     seedSpyglassV05();
     // More than one chunk of the kind update.
     DB::table('spyglass_entries')->insert(array_map(fn (int $i) => ['kind' => 'exception', 'signature' => str_repeat('a', 40), 'recorded_at' => '2026-01-02 10:00:00.000', 'message' => "Bulk {$i}"], range(1, 1001)));
-    $update = spyglassMigration('update_spyglass_tables_for_1_0');
+    $update = spyglassMigration('update_spyglass_tables_for_0_6');
 
     $update->up();
 
@@ -147,10 +147,10 @@ it('upgrades the 0.5 tables and their rows to the schema of a fresh install, and
 it('replaces the groups recorded under a new kind while it runs with the renamed ones', function () {
     installSpyglassV05();
     seedSpyglassV05();
-    // As a process already on 1.0 records once the column is renamed.
+    // As a process already on 0.6 records once the column is renamed.
     DB::table('spyglass_groups')->insert(['kind' => 'exceptions', 'signature' => str_repeat('a', 40), 'source_type' => 'job', 'source_hash' => sha1('A'), 'source' => 'A', 'count' => 1, 'last_seen_at' => '2026-01-01 10:05:00.000']);
 
-    spyglassMigration('update_spyglass_tables_for_1_0')->up();
+    spyglassMigration('update_spyglass_tables_for_0_6')->up();
 
     expect(DB::table('spyglass_groups')->where('kind', 'exceptions')->where('source_type', 'job')->get(['source', 'last_seen_at'])->map(fn (object $row) => [$row->source, substr($row->last_seen_at, 0, 19)])->all())
         ->toBe([['A', '2026-01-01 10:00:00']]);
@@ -159,7 +159,7 @@ it('replaces the groups recorded under a new kind while it runs with the renamed
 it('leaves a fresh install as it is', function () {
     $fresh = spyglassSchema();
 
-    spyglassMigration('update_spyglass_tables_for_1_0')->up();
+    spyglassMigration('update_spyglass_tables_for_0_6')->up();
 
     expect(spyglassSchema())->toBe($fresh);
 });
@@ -167,12 +167,12 @@ it('leaves a fresh install as it is', function () {
 it('refuses the tables of a release before 0.5', function () {
     installSpyglassV05(upgraded: false);
 
-    expect(fn () => spyglassMigration('update_spyglass_tables_for_1_0')->up())->toThrow(RuntimeException::class, 'install Spyglass 0.5 and run its migrations first');
+    expect(fn () => spyglassMigration('update_spyglass_tables_for_0_6')->up())->toThrow(RuntimeException::class, 'install Spyglass 0.5 and run its migrations first');
 });
 
 it('runs again after failing at any statement', function (string $direction) {
     $failure = injectMigrationFailure();
-    $update = spyglassMigration('update_spyglass_tables_for_1_0');
+    $update = spyglassMigration('update_spyglass_tables_for_0_6');
     $prepare = function () use ($update, $direction) {
         installSpyglassV05();
         seedSpyglassV05();
