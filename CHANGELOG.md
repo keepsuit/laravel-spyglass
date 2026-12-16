@@ -23,7 +23,6 @@ A custom module that writes the shared tables must use `fingerprint` in place of
 - **Shared tables.** `signature` becomes `fingerprint` in `spyglass_entries` and `spyglass_groups`. `spyglass_entries` gains `ref`, a ULID shared by entries recorded together (26 characters, indexed). The shipped kinds follow their module names: `exceptions`, `logs` and `request-traces`. The glossary's fingerprint is the identity of any group.
 - A custom module can be named `exception`, `log` or `request-trace`: only `heartbeat` stays reserved among the kinds.
 - The request traces report lists the entries of the exceptions and logs modules under their new kinds, `exceptions` and `logs`.
-- The README states that Spyglass follows semantic versioning, apart from the experimental custom module API and the format of the agent reports.
 
 ### Removed
 

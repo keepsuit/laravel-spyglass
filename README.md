@@ -6,9 +6,6 @@
 
 Spyglass is one dashboard for a Laravel application in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls, request traces, mail and notification sends and health checks. It is meant to replace Telescope, Horizon's dashboard and Pulse with something that is safe to keep enabled in production.
 
-> [!NOTE]
-> Spyglass follows semantic versioning, except for the experimental [custom module API](#custom-modules) and the format of the [agent reports](#coding-agents). Read the [changelog](CHANGELOG.md) before upgrading.
-
 - **Low overhead.** Entries are buffered in memory and written in one batch at the end of each request, job or command. Nothing is pushed to the queue, and a storage failure never breaks the application.
 - **Driver agnostic.** Data comes from Laravel events, so queue metrics are the same with `queue:work` and with Horizon. Redis is not required.
 - **Multi-tenant aware.** Chosen [Context](https://laravel.com/docs/context) keys are stored with every entry, and a resolver turns them into a scope to filter by, for example the current tenant.
