@@ -14,6 +14,8 @@ use Illuminate\Support\Facades\Route;
  * Sent right away, never queued: an alert for a stuck queue must not wait in it. Never a trace or a context:
  * alerts end up in mailboxes and chats.
  *
+ * @internal
+ *
  * @phpstan-import-type StoredAlert from Monitor
  */
 class AlertNotification extends Notification

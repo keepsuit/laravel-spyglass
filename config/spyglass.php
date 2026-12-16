@@ -81,7 +81,7 @@ return [
         'channels' => [
             // Comma-separated.
             'mail' => array_values(array_filter(array_map('trim', explode(',', (string) env('SPYGLASS_ALERTS_MAIL', ''))))),
-            'slack' => env('SPYGLASS_SLACK_WEBHOOK'),
+            'slack' => env('SPYGLASS_ALERTS_SLACK'),
         ],
         // Hours between reminders while a condition is still failing. Null: no reminder.
         'remind_after' => null,
@@ -115,11 +115,11 @@ return [
         Modules\Queue\QueueModule::class => [
             'enabled' => env('SPYGLASS_QUEUE_ENABLED', true),
             'retention' => [
-                'aggregates' => 7,
+                'counters' => 7,
                 'failed_jobs' => 30,
             ],
-            // Also keep aggregates per scope, next to the totals. Adds a row per active scope.
-            'aggregate_by_scope' => false,
+            // Also keep the counters per scope, next to the totals. Adds a row per active scope.
+            'counters_by_scope' => false,
             // Seconds the oldest pending job of a queue can wait before the queue is stuck, by `connection:queue`;
             // `*` for the others. Behind a `failover` connection, the backend's key wins over the failover's.
             'stuck_after' => [
@@ -186,7 +186,7 @@ return [
             'enabled' => env('SPYGLASS_REQUEST_TRACES_ENABLED', false),
             // Trace rules of the dashboard, read from the cache on every request. Off: only `Spyglass::traceWhen()`
             // chooses the requests to trace, and a request that it does not choose costs nothing more.
-            'rules' => env('SPYGLASS_REQUEST_TRACE_RULES', true),
+            'rules' => env('SPYGLASS_REQUEST_TRACES_RULES', true),
             'retention' => [
                 'traces' => 1,
             ],
@@ -229,7 +229,7 @@ return [
             // Security advisories of the installed packages, refreshed daily by `spyglass:advisories`.
             'advisories' => [
                 // Sends the names of the installed packages to packagist.org once a day.
-                'enabled' => env('SPYGLASS_ADVISORIES_ENABLED', false),
+                'enabled' => env('SPYGLASS_HEALTH_ADVISORIES_ENABLED', false),
                 // Advisory ids (PKSA-…) or CVE ids never reported.
                 'ignore' => [],
             ],

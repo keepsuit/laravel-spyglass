@@ -116,7 +116,7 @@ Every option is described in [`config/spyglass.php`](config/spyglass.php). `SPYG
 
 ### Modules
 
-Modules are listed in `spyglass.modules`, keyed by class, in dashboard order. Each one can be turned off with its `SPYGLASS_<MODULE>_ENABLED` variable, for example `SPYGLASS_LOGS_ENABLED=false`.
+Modules are listed in `spyglass.modules`, keyed by class, in dashboard order. Each one can be turned on or off with its variable: `SPYGLASS_SCHEDULE_ENABLED`, `SPYGLASS_QUEUE_ENABLED`, `SPYGLASS_EXCEPTIONS_ENABLED`, `SPYGLASS_LOGS_ENABLED`, `SPYGLASS_HTTP_CALLS_ENABLED`, `SPYGLASS_REQUEST_TRACES_ENABLED`, `SPYGLASS_NOTIFICATIONS_ENABLED` and `SPYGLASS_HEALTH_ENABLED`, for example `SPYGLASS_LOGS_ENABLED=false`.
 
 A module missing from a published config file is disabled. After an upgrade that adds a module, copy its entry from the package config to enable it.
 
@@ -137,7 +137,7 @@ Spyglass::resolveScopeUsing(fn (array $context) => isset($context['tenant_id'])
     : null);
 ```
 
-The exceptions, queue, logs and HTTP calls pages can then be filtered by scope, and the console commands take `--scope`. Queue counters are kept per scope only with the `aggregate_by_scope` option of the queue module, which adds a row per active scope.
+The exceptions, queue, logs and HTTP calls pages can then be filtered by scope, and the console commands take `--scope`. Queue counters are kept per scope only with the `counters_by_scope` option of the queue module, which adds a row per active scope.
 
 To show names instead of ids, return a label for each scope. The callback receives the scopes on the page; a scope without a label is shown as it is.
 
@@ -199,7 +199,7 @@ A request trace holds the request's route, status, duration, user and scope, its
 
 With `capture_body` on, the request body is stored too, at most 16 KB: the values of `mask_keys` become `***` at any depth, matched case-insensitively, and files are reduced to their name, type and size. Setting `mask_headers` or `mask_keys` replaces the default list.
 
-At most `per_minute` request traces (10) are kept each minute and at most `max_events` trace events (500) each, the others counted as dropped. Request traces are kept for `retention.traces` days, 1 by default, and expired rules are pruned with them. Active rules are read from the cache once per request while the module is enabled: with several servers, use a shared cache store, or a rule reaches only the server that cached it last. The store is the one set by `SPYGLASS_CACHE_STORE`, the application's default without it (see [Storage and cache](#storage-and-cache)). With the `database` store that read is a query. With a store kept per process, such as `array`, each PHP-FPM request reads the rules from their table, and an Octane worker keeps the rules it read until the first one expires, or for good when it read none, without seeing those added since. With `rules` set to `false` (`SPYGLASS_REQUEST_TRACE_RULES=false`), only `traceWhen()` chooses the requests to trace: no cache read, no rules on the page, and their endpoints answer 404.
+At most `per_minute` request traces (10) are kept each minute and at most `max_events` trace events (500) each, the others counted as dropped. Request traces are kept for `retention.traces` days, 1 by default, and expired rules are pruned with them. Active rules are read from the cache once per request while the module is enabled: with several servers, use a shared cache store, or a rule reaches only the server that cached it last. The store is the one set by `SPYGLASS_CACHE_STORE`, the application's default without it (see [Storage and cache](#storage-and-cache)). With the `database` store that read is a query. With a store kept per process, such as `array`, each PHP-FPM request reads the rules from their table, and an Octane worker keeps the rules it read until the first one expires, or for good when it read none, without seeing those added since. With `rules` set to `false` (`SPYGLASS_REQUEST_TRACES_RULES=false`), only `traceWhen()` chooses the requests to trace: no cache read, no rules on the page, and their endpoints answer 404.
 
 ### Notifications
 
@@ -231,7 +231,7 @@ The page lists the sends, filtered by outcome, class, channel, scope and, with `
 The Health module can show the security advisories published on Packagist for the installed versions of the application's packages. It is off by default, as it sends the names of the installed packages to packagist.org:
 
 ```dotenv
-SPYGLASS_ADVISORIES_ENABLED=true
+SPYGLASS_HEALTH_ADVISORIES_ENABLED=true
 ```
 
 `spyglass:advisories` reads the installed packages from Composer's `InstalledVersions`, leaving out the dev requirements and the metapackages, and posts their names, never their versions, to `https://packagist.org/api/security-advisories/`, 500 per request. The versions are matched locally against each advisory's affected versions, as `composer audit` does: neither the Composer binary nor `composer.lock` is needed in production, only outbound access to packagist.org. The command is scheduled daily while the Health module and the option are on; run it by hand to refresh right away, for example after a deploy. A failed refresh, such as Packagist unreachable or an answer it cannot read, keeps the advisories already stored and the time of the last successful refresh, is logged, and exits non-zero. An advisory whose affected versions constraint cannot be read is discarded, and the refresh still succeeds: it is listed in one warning of the application's log, and an advisory already stored keeps its row as it was, so its alert does not recover.
@@ -240,7 +240,7 @@ SPYGLASS_ADVISORIES_ENABLED=true
 Modules\Health\HealthModule::class => [
     // ...
     'advisories' => [
-        'enabled' => env('SPYGLASS_ADVISORIES_ENABLED', false),
+        'enabled' => env('SPYGLASS_HEALTH_ADVISORIES_ENABLED', false),
         // Advisory ids (PKSA-…) or CVE ids never reported.
         'ignore' => ['PKSA-xxxx-xxxx-xxxx', 'CVE-2026-12345'],
     ],
@@ -270,13 +270,13 @@ Schedule::command('spyglass:prune')->dailyAt('03:00');
 A stopped scheduler or a stuck queue produces no event, so Spyglass reads them as heartbeats.
 
 - **Scheduler heartbeat.** `spyglass:monitor` is scheduled every minute, in the background and also in maintenance mode, and stores the time of its last run in `spyglass_groups` (kind `heartbeat`): a cache flush does not reset it. A stopped scheduler also stops `spyglass:monitor`, so this heartbeat is meant to be checked from outside the application, with the [monitoring endpoints](#monitoring-endpoints). With `schedule_monitor` set to `false`, schedule `spyglass:monitor` yourself, every minute, or the heartbeat stays unknown.
-- **Queue heartbeats.** The age of the oldest pending job of each queue, read live from the queue backend with `creationTimeOfOldestPendingJob()`. A queue is stuck when it is older than its threshold in the queue module's `stuck_after` option, in seconds, keyed by `connection:queue`, with `*` for the others (default 600, 10 minutes). Behind a `failover` connection the queue is looked up as `<backend connection>:<queue>`, then `<failover connection>:<queue>` for each failover connection that reaches the backend, then `*`. Worker presence is not checked: zero workers can be normal with an autoscaler, which reacts to a pending job. `spyglass:status` shows every queue seen in the aggregates retention, plus the default queue of the default connection even before its first job (of every connection it reaches when it is a `failover`, as a job pushed during an outage of the first one stays on a later one; `sync`, `null`, `deferred` and `background` connections run the job in place and are skipped), and counts the stuck ones in its queue `count`. The queue page shows the first 20 queues seen in the last 24 hours. An age is unavailable when the driver cannot report it, or when the oldest pending job has no creation time, such as a raw redis payload.
+- **Queue heartbeats.** The age of the oldest pending job of each queue, read live from the queue backend with `creationTimeOfOldestPendingJob()`. A queue is stuck when it is older than its threshold in the queue module's `stuck_after` option, in seconds, keyed by `connection:queue`, with `*` for the others (default 600, 10 minutes). Behind a `failover` connection the queue is looked up as `<backend connection>:<queue>`, then `<failover connection>:<queue>` for each failover connection that reaches the backend, then `*`. Worker presence is not checked: zero workers can be normal with an autoscaler, which reacts to a pending job. `spyglass:status` shows every queue seen in the counters retention, plus the default queue of the default connection even before its first job (of every connection it reaches when it is a `failover`, as a job pushed during an outage of the first one stays on a later one; `sync`, `null`, `deferred` and `background` connections run the job in place and are skipped), and counts the stuck ones in its queue `count`. The queue page shows the first 20 queues seen in the last 24 hours. An age is unavailable when the driver cannot report it, or when the oldest pending job has no creation time, such as a raw redis payload.
 
 | Queue driver | Oldest pending job age |
 |---|---|
 | `database` | Supported, from the job's `available_at`: a released job counts from when it became available again |
 | `redis` | Supported, from the `createdAt` of the job at the head of the queue, set when the job is queued: a delayed or released job counts from when it was first queued, so it can read as stuck as soon as it becomes pending |
-| `failover` | As the connection that stores the jobs, the first one while it works. If an existing connection is turned into a `failover` wrapper, its retained `<old connection>:<queue>` aggregates can count a stuck queue twice until they age out of `retention.aggregates` |
+| `failover` | As the connection that stores the jobs, the first one while it works. If an existing connection is turned into a `failover` wrapper, its retained `<old connection>:<queue>` counters can count a stuck queue twice until they age out of `retention.counters` |
 | `sqs`, `beanstalkd`, `sync`, `null` and other drivers | Unavailable: Laravel does not report it, and Spyglass shows it as unavailable |
 
 ### Alerts
@@ -287,7 +287,7 @@ A stopped scheduler or a stuck queue produces no event, so Spyglass reads them a
 'alerts' => [
     'channels' => [
         'mail' => ['ops@example.com'],
-        'slack' => env('SPYGLASS_SLACK_WEBHOOK'),
+        'slack' => env('SPYGLASS_ALERTS_SLACK'),
     ],
 ],
 ```
@@ -303,6 +303,7 @@ A stopped scheduler or a stuck queue produces no event, so Spyglass reads them a
 | `health.advisories` | Advisory | A [security advisory](#security-advisories) affects an installed package, with the option on | No longer reported by the last refresh | On |
 | `queue.failed_jobs` | Job class | A failed job in the last hour | No failed job for an hour | Off |
 | `logs.critical` | Log level and message | An entry at `critical` or above in the last hour | No entry for an hour | Off |
+| `http-calls.failing` | Fingerprint | A failed call in the last hour | No failed call for an hour | Off |
 
 A condition is named `{module}.{condition}`, and turned on or off by the `alerts` option of its module, which it needs enabled:
 
@@ -367,7 +368,7 @@ The query form suits uptime monitors that cannot set headers, but the token then
 | `spyglass_schedule_tasks_failing` | | Tasks whose last run failed or was interrupted, or missed |
 | `spyglass_health_check_status` | `check`, `status` | 1 for the current status (`ok`, `info`, `warning` or `error`) of each health check, 0 for the others |
 
-The queues are those of the [heartbeats](#heartbeats): every queue seen within the aggregates retention, each costing two calls to its queue backend (the pending size and the oldest pending job) and three samples per scrape. Each metric family but the scheduler heartbeat comes from its module, and a [custom module](#metric-families) can add its own. The metric families of a disabled module are left out, and so are those that cannot be read, such as those stored in an unreachable database: the failed jobs and the queue ages are read apart, so one is still served when the other fails. The failures are logged, and the other modules are still served; logs are throttled to one a minute per process, so when several parts fail at once, some of their logs are lost. Every pod reads the same application-wide values, apart from the health checks, run by the pod scraped, which can take up to 8 seconds. On each host, both endpoints share one run of the health checks for 5 seconds through the cache: never across hosts, as each pod checks its own connections. Results are shared per hostname, so replicas must have distinct hostnames (Kubernetes pods and Docker replicas do); without a hostname the checks run on every request. They run live while the cache is down.
+The queues are those of the [heartbeats](#heartbeats): every queue seen within the counters retention, each costing two calls to its queue backend (the pending size and the oldest pending job) and three samples per scrape. Each metric family but the scheduler heartbeat comes from its module, and a [custom module](#metric-families) can add its own. The metric families of a disabled module are left out, and so are those that cannot be read, such as those stored in an unreachable database: the failed jobs and the queue ages are read apart, so one is still served when the other fails. The failures are logged, and the other modules are still served; logs are throttled to one a minute per process, so when several parts fail at once, some of their logs are lost. Every pod reads the same application-wide values, apart from the health checks, run by the pod scraped, which can take up to 8 seconds. On each host, both endpoints share one run of the health checks for 5 seconds through the cache: never across hosts, as each pod checks its own connections. Results are shared per hostname, so replicas must have distinct hostnames (Kubernetes pods and Docker replicas do); without a hostname the checks run on every request. They run live while the cache is down.
 
 Both endpoints run without the dashboard middleware: `monitoring.health.middleware` and `monitoring.metrics.middleware` list the middleware each runs instead, empty by default, such as `throttle:60,1` against token guessing or an IP allowlist to keep `metrics` internal while `health` stays reachable by uptime monitors. Spyglass does not reject proxied requests to tell an in-cluster call from one through the ingress: restrict the network with `middleware`, or in the infrastructure, such as ingress rules or a `NetworkPolicy`. For an in-cluster `/metrics` without a token, an application middleware can allow the private addresses only:
 
@@ -506,7 +507,7 @@ if (class_exists(\Keepsuit\Spyglass\Spyglass::class)) {
 
 The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key: a list or a scalar the application sets replaces the default whole, so `[]` empties a list. A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. Call it from `register()`, in any order with Spyglass's own provider: the defaults are in the config as soon as it returns. A deferred provider is not supported: loaded once Spyglass has booted, its module has no routes or listeners, and Spyglass, when enabled, logs a warning. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
 
-The module's static `name()` is its key in URLs and in the API, and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, `monitoring`, taken by the [monitoring endpoints](#monitoring-endpoints), or `heartbeat`, the kind of the heartbeats.
+The module's static `name()` is its key in URLs and in the API, and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, `monitoring`, taken by the [monitoring endpoints](#monitoring-endpoints), `heartbeat`, the kind of the heartbeats, or `database`, `cache` or `package`, the prefixes of the Health module's own check keys.
 
 ### Hooks
 
@@ -733,7 +734,7 @@ The commands read the database of the environment they run in. Document in the a
 
 The same reports are available from the browser, behind the same authorization:
 
-- **JSON API.** The read endpoints under `/spyglass/api` (`overview`, `exceptions`, `exceptions/{fingerprint}`, `queue`, `queue/failed-jobs/{uuid}`, `schedule`, `schedule/{key}`, `logs`, `http-calls`, `http-calls/{id}`, `request-traces`, `request-traces/{uuid}`, `health`) answer `?format=agent` with the report of the matching command, and `?format=agent-markdown` with its Markdown. They take the command options as query values: `since`, `scope`, `limit`, `unresolved`, `failed`, `level`, `status`, `host`. `health` reports the same as `spyglass:health`: its checks, run on the request, and its [security advisories](#security-advisories) once enabled.
+- **JSON API.** The read endpoints under `/spyglass/api` (`overview`, `exceptions`, `exceptions/{fingerprint}`, `queue`, `queue/failed-jobs/{uuid}`, `schedule`, `schedule/{task}`, `logs`, `http-calls`, `http-calls/{id}`, `request-traces`, `request-traces/{uuid}`, `health`) answer `?format=agent` with the report of the matching command, and `?format=agent-markdown` with its Markdown. They take the command options as query values: `since`, `scope`, `limit`, `unresolved`, `failed`, `level`, `status`, `host`. `health` reports the same as `spyglass:health`: its checks, run on the request, and its [security advisories](#security-advisories) once enabled.
 - **Copy prompt.** The pages of an exception, of a failed job, of a failed HTTP call, of a request trace and of a scheduled task whose last run failed or was interrupted have a "Copy prompt" button. It copies an instruction and the Markdown report of the page, within the page's scope filter, to paste into a coding agent. A failed job missing from the Spyglass index, because it failed before the queue module was enabled, has no report and no "Copy prompt".
 - **WebMCP tools.** When the browser exposes [WebMCP](https://github.com/webmachinelearning/webmcp) (`document.modelContext`), the dashboard registers tools for the enabled modules: `spyglass_status`, `spyglass_list_exceptions`, `spyglass_get_exception`, `spyglass_failed_jobs`, `spyglass_schedule`, `spyglass_search_logs`, `spyglass_http_calls`, `spyglass_request_traces`, `spyglass_notifications` and `spyglass_health` to read, and `spyglass_resolve_exception`, `spyglass_reopen_exception`, `spyglass_retry_job`, `spyglass_forget_job`, `spyglass_add_trace_rule`, `spyglass_update_trace_rule` and `spyglass_delete_trace_rule` to write. Each write asks the user to confirm in the page first. Without WebMCP the dashboard is unchanged.
 

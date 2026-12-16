@@ -46,7 +46,7 @@ class QueueController extends Controller
         $from = Buckets::start(self::RANGES[$range], self::STEPS[$range]);
 
         // Aggregates are kept per scope only when configured: otherwise they ignore the scope filter.
-        $aggregateFilters = ['range', 'queue', 'job', ...(QueueModule::config('aggregate_by_scope') ? ['scope'] : [])];
+        $aggregateFilters = ['range', 'queue', 'job', ...(QueueModule::config('counters_by_scope') ? ['scope'] : [])];
         $aggregateBy = array_intersect_key($filters, array_flip(array_diff($aggregateFilters, ['range'])));
         $totals = $this->queries->totals($from, $to, [], $aggregateBy)->first() ?? [];
 

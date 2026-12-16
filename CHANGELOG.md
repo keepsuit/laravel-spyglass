@@ -12,6 +12,8 @@ Publish and run the new migration (`php artisan vendor:publish --tag=spyglass-mi
 
 A custom module that writes the shared tables must use `fingerprint` in place of `signature`, and read the exception occurrences, log entries and request traces under their new kinds.
 
+Three environment variables are renamed: `SPYGLASS_REQUEST_TRACE_RULES` to `SPYGLASS_REQUEST_TRACES_RULES`, `SPYGLASS_SLACK_WEBHOOK` to `SPYGLASS_ALERTS_SLACK` and `SPYGLASS_ADVISORIES_ENABLED` to `SPYGLASS_HEALTH_ADVISORIES_ENABLED`. In the queue module options, `retention.aggregates` becomes `retention.counters` and `aggregate_by_scope` becomes `counters_by_scope`. Rename them in a published config file too: with the old option names the queue counters are no longer pruned and are never kept per scope, and the file keeps reading the old variables.
+
 `spyglass:exception {fingerprint}`, the hidden alias of `spyglass:exceptions {fingerprint}`, is removed.
 
 ### Added
@@ -21,7 +23,8 @@ A custom module that writes the shared tables must use `fingerprint` in place of
 ### Changed
 
 - **Shared tables.** `signature` becomes `fingerprint` in `spyglass_entries` and `spyglass_groups`. `spyglass_entries` gains `ref`, a ULID shared by entries recorded together (26 characters, indexed). The shipped kinds follow their module names: `exceptions`, `logs` and `request-traces`. The glossary's fingerprint is the identity of any group.
-- A custom module can be named `exception`, `log` or `request-trace`: only `heartbeat` stays reserved among the kinds.
+- A custom module can be named `exception`, `log` or `request-trace`: only `heartbeat` stays reserved among the kinds. It cannot be named `database`, `cache` or `package`, the prefixes of the Health module's own check keys.
+- The `Spyglass` methods meant for custom modules (`insert`, `upsert`, `captureContext`, `storageAvailable`, `utc` and `stamp`) are marked experimental, and the middleware and alert notification classes internal.
 - The request traces report lists the entries of the exceptions and logs modules under their new kinds, `exceptions` and `logs`.
 
 ### Removed

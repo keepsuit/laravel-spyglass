@@ -329,7 +329,7 @@ it('describes the queue', function () {
     expect(apiWidget($scoped, 'processed')['value'])->toBe(6)
         ->and(apiWidget($scoped, 'failed_jobs')['rows'])->toBe([]);
 
-    config([moduleKey('queue').'.aggregate_by_scope' => true]);
+    config([moduleKey('queue').'.counters_by_scope' => true]);
     $scoped = $this->getJson('/spyglass/api/queue?scope=tenant:other')->assertOk()->json();
 
     expect(apiWidget($scoped, 'processed'))->toMatchArray(['value' => 0, 'filters' => ['range', 'queue', 'job', 'scope']]);

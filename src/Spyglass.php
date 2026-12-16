@@ -123,6 +123,8 @@ class Spyglass
     /**
      * False while the storage is known not to answer: during a health check run after its database check failed or
      * was not run, or after a flush lost the connection. Check it before reading the Spyglass tables in a health check.
+     *
+     * @experimental
      */
     public function storageAvailable(): bool
     {
@@ -277,6 +279,8 @@ class Spyglass
     /**
      * Snapshot of the whitelisted Context, or of the given values, and the scope derived from it, as `scope` and `context` columns.
      *
+     * @experimental
+     *
      * @param  array<string, mixed>|null  $context
      * @return array{scope: ?string, context: ?string}
      */
@@ -306,6 +310,8 @@ class Spyglass
     /**
      * Buffer a row, adding `scope` and `context` captured now unless the row already has a `scope`.
      *
+     * @experimental
+     *
      * @param  array<string, mixed>  $row
      */
     public function insert(string $table, array $row): void
@@ -321,6 +327,8 @@ class Spyglass
      * Buffer an upsert on the unique `$key` columns. Calls with the same key are merged in memory
      * (last `$values` win, `$increment` is summed, `$max` keeps the greatest, `$min` the smallest) and stored in one
      * batch per table. No context is captured: merge `captureContext()` into `$values` if needed.
+     *
+     * @experimental
      *
      * @param  non-empty-array<non-empty-string, mixed>  $key
      * @param  array<string, mixed>  $values
@@ -392,6 +400,8 @@ class Spyglass
     /**
      * A datetime to the second, in UTC as `Y-m-d H:i:s`: for the datetime columns of a module's own tables that have
      * second precision. Use `stamp()` for the shared tables.
+     *
+     * @experimental
      */
     public static function utc(CarbonInterface $time): string
     {
@@ -402,6 +412,8 @@ class Spyglass
      * A datetime with milliseconds, in UTC as `Y-m-d H:i:s.v`: required by the shared tables, whose datetime columns
      * have millisecond precision. On SQLite, a value to the second compares as earlier than the same second with
      * milliseconds.
+     *
+     * @experimental
      */
     public static function stamp(CarbonInterface $time): string
     {

@@ -7,6 +7,9 @@ use Illuminate\Http\Request;
 use Keepsuit\Spyglass\Spyglass;
 use Symfony\Component\HttpFoundation\Response;
 
+/**
+ * @internal
+ */
 class Authorize
 {
     public function __construct(protected Spyglass $spyglass) {}

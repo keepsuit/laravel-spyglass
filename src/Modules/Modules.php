@@ -40,9 +40,10 @@ class Modules
         $name = $class::name();
 
         // The name is a URL segment and the kind of the module's entries in a 16-character column, where `:` starts
-        // a suffix. The reserved names are the heartbeats' kind and the routes outside the modules.
-        if (! preg_match('/^[a-z][a-z0-9_-]{0,15}\z/', $name) || in_array($name, ['heartbeat', 'overview', 'modules', 'monitoring'], true)) {
-            throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than heartbeat, overview, modules and monitoring.");
+        // a suffix. The reserved names are the heartbeats' kind, the routes outside the modules and the prefixes of
+        // the health module's own check keys, which a module's `{name}:{key}` checks would collide with.
+        if (! preg_match('/^[a-z][a-z0-9_-]{0,15}\z/', $name) || in_array($name, ['heartbeat', 'overview', 'modules', 'monitoring', 'database', 'cache', 'package'], true)) {
+            throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than heartbeat, overview, modules, monitoring, database, cache and package.");
         }
 
         // Before Spyglass registers, on a config that was not published: merging the package config keeps an

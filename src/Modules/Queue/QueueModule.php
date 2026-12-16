@@ -100,7 +100,7 @@ class QueueModule extends Module
                 QueueName::of($event->connectionName, $event->queue),
                 JobName::from($payload),
                 'queued',
-                static::config('aggregate_by_scope') ? Spyglass::captureContext()['scope'] : null,
+                static::config('counters_by_scope') ? Spyglass::captureContext()['scope'] : null,
             );
         });
 
@@ -186,7 +186,7 @@ class QueueModule extends Module
     public function prunable(): array
     {
         return [
-            Buckets::TABLE => ['column' => 'bucket', 'retention' => 'aggregates', 'kind' => array_values(self::kinds())],
+            Buckets::TABLE => ['column' => 'bucket', 'retention' => 'counters', 'kind' => array_values(self::kinds())],
             self::FAILED_JOBS => ['column' => 'failed_at', 'retention' => 'failed_jobs'],
         ];
     }
@@ -472,7 +472,7 @@ class QueueModule extends Module
         // Clipped first: a scope that clips to '' would count in the total twice.
         $scope = Text::clip($scope ?? '', 191);
 
-        if ($scope !== '' && static::config('aggregate_by_scope')) {
+        if ($scope !== '' && static::config('counters_by_scope')) {
             Spyglass::upsert(Buckets::TABLE, [...$key, 'scope' => $scope], increment: $increment, max: ['max' => $duration ?? 0]);
         }
     }

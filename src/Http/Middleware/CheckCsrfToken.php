@@ -11,6 +11,8 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * The CSRF check of the `web` group, also when `spyglass.middleware` leaves it out. Reads pass through: the check
  * needs a session, which that configuration may not start.
+ *
+ * @internal
  */
 class CheckCsrfToken
 {

@@ -7,6 +7,9 @@ use Illuminate\Http\Request;
 use Keepsuit\Spyglass\Spyglass;
 use Symfony\Component\HttpFoundation\Response;
 
+/**
+ * @internal
+ */
 class EnsureModuleEnabled
 {
     public function handle(Request $request, Closure $next, string $module): Response
