@@ -11,7 +11,7 @@ All notable changes to `laravel-spyglass` will be documented in this file.
 
 A 0.6 installation already has the 1.0 schema: no migration to publish or run.
 
-1.0 publishes a single migration, `create_spyglass_tables`, with the whole schema. The five migrations published by 0.x keep working, but an installation can optionally align with the migrations the package publishes. Overwrite the published `create_spyglass_tables` with the 1.0 one, which keeps its file name and its row in the `migrations` table, and also any change made to it by hand:
+1.0 publishes a single migration, `create_spyglass_tables`, with the whole schema. The five migrations published by 0.x keep working, but an installation can optionally align with the migrations the package publishes. Overwrite the published `create_spyglass_tables` with the 1.0 one: it keeps its file name, so its row in the `migrations` table stays valid, but any change made to it by hand is lost:
 
 ```bash
 php artisan vendor:publish --tag=spyglass-migrations --force
