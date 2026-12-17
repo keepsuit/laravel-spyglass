@@ -6,9 +6,6 @@
 
 Spyglass is one dashboard for a Laravel application in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls, request traces, mail and notification sends and health checks. It is meant to replace Telescope, Horizon's dashboard and Pulse with something that is safe to keep enabled in production.
 
-> [!NOTE]
-> Spyglass is in its `0.x` releases: a minor version can include breaking changes. Read the [changelog](CHANGELOG.md) before upgrading.
-
 - **Low overhead.** Entries are buffered in memory and written in one batch at the end of each request, job or command. Nothing is pushed to the queue, and a storage failure never breaks the application.
 - **Driver agnostic.** Data comes from Laravel events, so queue metrics are the same with `queue:work` and with Horizon. Redis is not required.
 - **Multi-tenant aware.** Chosen [Context](https://laravel.com/docs/context) keys are stored with every entry, and a resolver turns them into a scope to filter by, for example the current tenant.
@@ -63,7 +60,7 @@ php artisan vendor:publish --tag="spyglass-migrations"
 php artisan migrate
 ```
 
-When upgrading, publish the tag again and run `php artisan migrate`: it adds the migrations of the new version, such as `create_spyglass_alerts_table` from 0.3 or `update_spyglass_tables_for_0_6` from 0.6, and leaves those already published as they are, so any `0.x` installation upgrades in one step. The [changelog](CHANGELOG.md) lists the steps of each version.
+When upgrading, publish the tag again and run `php artisan migrate`: it adds the migrations of the new version, if any, and leaves those already published as they are. A `0.x` installation upgrades to 0.6 and runs its migrations before upgrading to 1.0. The [changelog](CHANGELOG.md) lists the steps of each version.
 
 The tables are created on the `SPYGLASS_DB_CONNECTION` connection, or on the default connection when it is not set. In a multi-tenant application, keep the migration with the central migrations (for example `database/migrations`, not a tenant migrations path): Spyglass stores the entries of every tenant in one place, filterable by scope.
 
@@ -479,7 +476,7 @@ It does store exception messages, the authenticated user id of an occurrence, lo
 ## Custom modules
 
 > [!WARNING]
-> Experimental. The API in this section can change in any `0.x` or `1.x` release until a later `1.x` marks it stable: `Module`, `Widget`, `Summary`, `Condition`, `Alert`, `Family`, `Check`, `Result`, the shared tables, and on the `Spyglass` facade `module()`, `enabled()`, `insert()`, `upsert()`, `flush()`, `captureContext()`, `ignore()`, `connection()`, `connectionName()`, `storageAvailable()`, `stamp()` and `utc()`. Anything else in the package is internal.
+> Experimental. The API in this section can change in any `1.x` release until a later `1.x` marks it stable: `Module`, `Widget`, `Summary`, `Condition`, `Alert`, `Family`, `Check`, `Result`, the shared tables, and on the `Spyglass` facade `module()`, `enabled()`, `insert()`, `upsert()`, `flush()`, `captureContext()`, `ignore()`, `connection()`, `connectionName()`, `storageAvailable()`, `stamp()` and `utc()`. Anything else in the package is internal.
 
 Compatibility covers the required parameters by position and the optional parameters by name: pass the optional ones as named arguments. New parameters, field types and keys of returned arrays are always added as optional.
 
@@ -500,7 +497,7 @@ public function register(): void
 }
 ```
 
-A package that integrates with Spyglass without requiring it registers the module only when Spyglass is installed, and lists it under `suggest`. As the API is experimental, it also declares the Spyglass versions it does not support under `conflict`, such as `"keepsuit/laravel-spyglass": "<0.2 || >=0.3"`:
+A package that integrates with Spyglass without requiring it registers the module only when Spyglass is installed, and lists it under `suggest`. As the API is experimental, it also declares the Spyglass versions it does not support under `conflict`, such as `"keepsuit/laravel-spyglass": "<1.0 || >=1.1"`:
 
 ```php
 if (class_exists(\Keepsuit\Spyglass\Spyglass::class)) {
