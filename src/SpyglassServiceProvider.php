@@ -62,7 +62,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
         $package
             ->name('laravel-spyglass')
             ->hasConfigFile()
-            ->hasMigrations(['create_spyglass_tables', 'create_spyglass_alerts_table', 'create_spyglass_trace_rules_table', 'update_spyglass_tables_for_0_5', 'update_spyglass_tables_for_0_6'])
+            ->hasMigration('create_spyglass_tables')
             ->hasCommands([
                 PruneCommand::class,
                 MonitorCommand::class,
