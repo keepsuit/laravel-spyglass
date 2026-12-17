@@ -6,7 +6,10 @@ All notable changes to `laravel-spyglass` will be documented in this file.
 
 ### Upgrade
 
-Spyglass 1.0 upgrades from 0.6 only: a 0.5 or older installation upgrades to 0.6 and runs its migrations first. A 0.6 installation already has the 1.0 schema: no migration to publish or run.
+> [!WARNING]
+> **Upgrade to 1.0 from 0.6 only.** 1.0 no longer ships the migrations that bring older tables to its schema: an installation on 0.5 or older that upgrades straight to 1.0 gets no migration to run, and Spyglass then fails to read and write its tables, whose columns keep their old names. Upgrade to 0.6 first (`composer require keepsuit/laravel-spyglass:^0.6`), publish and run its migrations (`php artisan vendor:publish --tag=spyglass-migrations`, then `php artisan migrate`), and only then upgrade to 1.0. `php artisan migrate:status` lists `update_spyglass_tables_for_0_6` as ran once the installation is ready.
+
+A 0.6 installation already has the 1.0 schema: no migration to publish or run.
 
 1.0 publishes a single migration, `create_spyglass_tables`, with the whole schema. The five migrations published by 0.x keep working, but an installation can optionally align with the migrations the package publishes. Overwrite the published `create_spyglass_tables` with the 1.0 one, which keeps its file name and its row in the `migrations` table, and also any change made to it by hand:
 
