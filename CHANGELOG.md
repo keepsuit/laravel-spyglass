@@ -2,13 +2,15 @@
 
 All notable changes to `laravel-spyglass` will be documented in this file.
 
-## [Unreleased](https://github.com/keepsuit/laravel-spyglass/compare/v0.6.0...HEAD)
+## [Unreleased](https://github.com/keepsuit/laravel-spyglass/compare/v1.0.0...HEAD)
+
+## [v1.0.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.6.0...v1.0.0) - 2026-12-17
 
 ### Upgrade
 
-> [!WARNING]
+> \[!WARNING\]
 > **Upgrade to 1.0 from 0.6 only.** 1.0 no longer ships the migrations that bring older tables to its schema: an installation on 0.5 or older that upgrades straight to 1.0 gets no migration to run, and Spyglass then fails to read and write its tables, whose columns keep their old names. Upgrade to 0.6 first (`composer require keepsuit/laravel-spyglass:^0.6`), publish and run its migrations (`php artisan vendor:publish --tag=spyglass-migrations`, then `php artisan migrate`), and only then upgrade to 1.0. `php artisan migrate:status` lists `update_spyglass_tables_for_0_6` as ran once the installation is ready.
-
+>
 A 0.6 installation already has the 1.0 schema: no migration to publish or run.
 
 1.0 publishes a single migration, `create_spyglass_tables`, with the whole schema. The five migrations published by 0.x keep working, but an installation can optionally align with the migrations the package publishes. Overwrite the published `create_spyglass_tables` with the 1.0 one: it keeps its file name, so its row in the `migrations` table stays valid, but any change made to it by hand is lost:
@@ -16,7 +18,6 @@ A 0.6 installation already has the 1.0 schema: no migration to publish or run.
 ```bash
 php artisan vendor:publish --tag=spyglass-migrations --force
 ```
-
 Delete the other four from `database/migrations` (`*_create_spyglass_alerts_table.php`, `*_create_spyglass_trace_rules_table.php`, `*_update_spyglass_tables_for_0_5.php`, `*_update_spyglass_tables_for_0_6.php`), then their rows, for example with `php artisan tinker`:
 
 ```php
@@ -24,7 +25,6 @@ DB::table(config('database.migrations.table'))->where(fn ($query) => collect([
     'create_spyglass_alerts_table', 'create_spyglass_trace_rules_table', 'update_spyglass_tables_for_0_5', 'update_spyglass_tables_for_0_6',
 ])->each(fn (string $name) => $query->orWhere('migration', 'like', "%_{$name}")))->delete();
 ```
-
 ### Changed
 
 - The 0.x migrations are merged into a single `create_spyglass_tables`, the only migration a fresh installation publishes (#29).
