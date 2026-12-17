@@ -87,7 +87,7 @@ it('lists the trace rules with the request traces', function () {
 
 it('shows a request trace with its timeline and entries, without bindings, headers, body or mail recipients', function () {
     $this->withHeaders(['X-Visible' => 'yes'])->post('/checkout/acme', ['card' => 'card-4242'])->assertServerError();
-    $uuid = DB::table(Sources::ENTRIES)->where('kind', 'request-trace')->value('source_id');
+    $uuid = DB::table(Sources::ENTRIES)->where('kind', 'request-traces')->value('source_id');
 
     $report = traceJson(['uuid' => $uuid]);
 
@@ -95,14 +95,14 @@ it('shows a request trace with its timeline and entries, without bindings, heade
         ->and(array_column($report['timeline'], 'type'))->toBe(['query', 'mail', 'exception'])
         ->and($report['timeline'][1]['text'])->toBe('Your order')
         ->and($report['timeline'][2]['fingerprint'])->toBe(exceptionGroupsTable()->first()->fingerprint)
-        ->and(array_column($report['entries'], 'kind'))->toContain('exception')
+        ->and(array_column($report['entries'], 'kind'))->toContain('exceptions')
         ->and($report['omitted'])->toContain('bindings')
         ->and(json_encode($report))->not->toContain('card-4242')->not->toContain('X-Visible')->not->toContain('ada@example.com');
 });
 
 it('answers the agent format of the request traces pages, and offers a prompt on a trace', function () {
     $this->post('/checkout/acme')->assertServerError();
-    $uuid = DB::table(Sources::ENTRIES)->where('kind', 'request-trace')->value('source_id');
+    $uuid = DB::table(Sources::ENTRIES)->where('kind', 'request-traces')->value('source_id');
 
     expect($this->getJson('/spyglass/api/request-traces?format=agent&scope=acme')->assertOk()->json('items.0.uuid'))->toBe($uuid)
         ->and($this->getJson("/spyglass/api/request-traces/{$uuid}?format=agent")->assertOk()->json('uuid'))->toBe($uuid)

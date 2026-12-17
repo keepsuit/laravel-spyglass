@@ -42,7 +42,7 @@ class ContractModule extends Module
             Spyglass::insert('spyglass_test_entries', ['name' => $name, 'created_at' => Spyglass::utc(Date::now())]);
             Spyglass::insert('spyglass_entries', [
                 'kind' => 'contract',
-                'signature' => sha1($name),
+                'fingerprint' => sha1($name),
                 'recorded_at' => Spyglass::stamp(Date::now()),
                 'message' => $name,
                 ...Spyglass::captureContext(context: ['tenant' => 'acme']),

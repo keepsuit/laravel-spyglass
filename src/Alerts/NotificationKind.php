@@ -2,6 +2,9 @@
 
 namespace Keepsuit\Spyglass\Alerts;
 
+/**
+ * @internal
+ */
 enum NotificationKind: string
 {
     case Failing = 'failing';

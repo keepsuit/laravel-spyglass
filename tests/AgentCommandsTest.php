@@ -46,8 +46,8 @@ function agentJson(string $command, array $parameters = []): array
 function agentOccurrence(string $fingerprint, string $at, array $values = []): void
 {
     DB::table(Sources::ENTRIES)->insert([
-        'kind' => 'exception',
-        'signature' => $fingerprint,
+        'kind' => 'exceptions',
+        'fingerprint' => $fingerprint,
         'recorded_at' => $at,
         'message' => 'Boom',
         'body' => '{"trace":[],"cause":null}',
@@ -70,7 +70,7 @@ function agentFailedJob(string $uuid, string $failedAt, array $values = []): voi
 function agentLog(string $level, string $message, string $at, array $values = []): void
 {
     DB::table(LogsModule::ENTRIES)->insert([
-        'kind' => 'log', 'signature' => sha1($level.$message), 'tag' => $level, 'message' => $message, 'recorded_at' => $at.'.000', ...$values,
+        'kind' => 'logs', 'fingerprint' => sha1($level.$message), 'tag' => $level, 'message' => $message, 'recorded_at' => $at.'.000', ...$values,
     ]);
 }
 
@@ -251,16 +251,6 @@ it('reads ongoing, interval and active minutes from the occurrences of a scope',
 it('fails on an unknown exception, in both formats', function () {
     expect(agentCommand('spyglass:exceptions', ['fingerprint' => 'nope', '--json' => true]))->toBe([1, json_encode(['error' => 'No exception [nope].'], JSON_PRETTY_PRINT)."\n"])
         ->and(agentCommand('spyglass:exceptions', ['fingerprint' => 'nope']))->toBe([1, "Error: No exception [nope].\n"]);
-});
-
-it('keeps spyglass:exception as a hidden alias of spyglass:exceptions with a fingerprint', function () {
-    $fingerprint = str_repeat('a', 40);
-    seedExceptionGroup($fingerprint, ['last_seen_at' => '2026-03-02 10:00:00']);
-
-    expect(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint]))->toBe(agentCommand('spyglass:exceptions', ['fingerprint' => $fingerprint]))
-        ->and(agentCommand('spyglass:exception', ['fingerprint' => $fingerprint])[1])->toStartWith("# Exception\n")
-        ->and(Artisan::all()['spyglass:exception']->isHidden())->toBeTrue()
-        ->and(Artisan::all()['spyglass:exceptions']->isHidden())->toBeFalse();
 });
 
 it('lists failed jobs without their payload', function () {

@@ -93,17 +93,17 @@ class HealthModule extends Module
     }
 
     /**
-     * Each stored advisory, by signature.
+     * Each stored advisory, by fingerprint.
      *
-     * @param  list<string>  $signatures  failing so far
+     * @param  list<string>  $fingerprints  failing so far
      * @return array<string, Alert|false>
      */
-    protected function advisories(array $signatures): array
+    protected function advisories(array $fingerprints): array
     {
-        $results = array_fill_keys($signatures, false);
+        $results = array_fill_keys($fingerprints, false);
 
         foreach (app(Advisories::class)->all() as $advisory) {
-            $results[$advisory['signature']] = new Alert(
+            $results[$advisory['fingerprint']] = new Alert(
                 subject: "Security advisory for {$advisory['package']}: {$advisory['title']}",
                 resolved: "Advisory no longer applies to {$advisory['package']}: {$advisory['title']}",
                 // The severity, last, is the only line that can be missing.

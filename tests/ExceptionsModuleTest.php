@@ -725,5 +725,5 @@ it('prunes old occurrences and groups last seen before their retention', functio
 
     expect(exceptionGroupsTable()->pluck('class')->all())->toBe([ExceptionsModuleTestException::class])
         ->and(exceptionOccurrences())->toHaveCount(1)
-        ->and(sourcesTable()->where('kind', 'exception')->count())->toBe(1);
+        ->and(sourcesTable()->where('kind', 'exceptions')->count())->toBe(1);
 });

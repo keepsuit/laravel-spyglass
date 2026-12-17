@@ -301,7 +301,7 @@ it('reports the sends to agents and the console, never their recipients', functi
 it('prunes the sends and their counts past the retention, and no other kind', function () {
     $this->travelTo(now()->subDays(8));
     Mail::to('old@example.com')->send(new OrderShipped);
-    DB::table(Sources::ENTRIES)->insert(['kind' => 'log', 'signature' => sha1('x'), 'tag' => 'error', 'message' => 'Old log', 'recorded_at' => Spyglass::stamp(now())]);
+    DB::table(Sources::ENTRIES)->insert(['kind' => 'logs', 'fingerprint' => sha1('x'), 'tag' => 'error', 'message' => 'Old log', 'recorded_at' => Spyglass::stamp(now())]);
     Spyglass::flush();
     $this->travelBack();
     Mail::to('new@example.com')->send(new OrderShipped);
@@ -311,7 +311,7 @@ it('prunes the sends and their counts past the retention, and no other kind', fu
 
     expect(array_map(fn (array $row) => sendDetails($row['id'])['recipients'], sends()))->toBe(['n***@example.com'])
         ->and(DB::table(Buckets::TABLE)->where('kind', 'notifications')->count())->toBe(1)
-        ->and(DB::table(Sources::ENTRIES)->where('kind', 'log')->count())->toBe(1);
+        ->and(DB::table(Sources::ENTRIES)->where('kind', 'logs')->count())->toBe(1);
 });
 
 it('records nothing while the module is disabled, the default', function () {

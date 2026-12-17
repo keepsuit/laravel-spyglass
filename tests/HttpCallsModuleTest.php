@@ -55,7 +55,7 @@ it('records a failed call for a response at or above the threshold, and nothing 
 
     expect($calls)->toHaveCount(1)
         ->and($calls[0])->toMatchArray([
-            'signature' => sha1('GET|api.stripe.com|503'),
+            'fingerprint' => sha1('GET|api.stripe.com|503'),
             'tag' => '503',
             'message' => 'GET api.stripe.com/v1/charges?key=***&limit=***',
         ])
@@ -101,7 +101,7 @@ it('records a connection failure, with the time the handler spent on it', functi
 
     expect($calls)->toHaveCount(1)
         ->and($calls[0])->toMatchArray([
-            'signature' => sha1('POST|api.example.com|connection'),
+            'fingerprint' => sha1('POST|api.example.com|connection'),
             'tag' => 'connection',
             'message' => 'POST api.example.com/v1?token=***',
         ])
@@ -129,7 +129,7 @@ it('groups failed calls by method, host and status, keeping the path on each', f
     Http::get('https://api.example.com:443/default-port');
     Spyglass::flush();
 
-    expect(array_map(fn ($call) => [$call['signature'], $call['body']['path']], failedCalls()))->toBe([
+    expect(array_map(fn ($call) => [$call['fingerprint'], $call['body']['path']], failedCalls()))->toBe([
         [sha1('GET|api.example.com|503'), '/orders/1'],
         [sha1('GET|api.example.com|503'), '/orders/2'],
         [sha1('GET|api.example.com|502'), '/orders/3'],
@@ -381,7 +381,7 @@ it('prunes the failed calls and their sources past the retention, and no other k
     Http::fake(['*' => Http::response('', 503)]);
     $this->travelTo(now()->subDays(8));
     Http::get('https://old.example.com/v1');
-    DB::table(Sources::ENTRIES)->insert(['kind' => 'log', 'signature' => sha1('x'), 'tag' => 'error', 'message' => 'Old log', 'recorded_at' => Spyglass::stamp(now())]);
+    DB::table(Sources::ENTRIES)->insert(['kind' => 'logs', 'fingerprint' => sha1('x'), 'tag' => 'error', 'message' => 'Old log', 'recorded_at' => Spyglass::stamp(now())]);
     Spyglass::flush();
     $this->travelBack();
     Http::get('https://new.example.com/v1');
@@ -391,7 +391,7 @@ it('prunes the failed calls and their sources past the retention, and no other k
 
     expect(array_column(failedCalls(), 'message'))->toBe(['GET new.example.com/v1'])
         ->and(DB::table(Sources::GROUPS)->where('kind', 'http-calls')->count())->toBe(1)
-        ->and(DB::table(Sources::ENTRIES)->where('kind', 'log')->count())->toBe(1);
+        ->and(DB::table(Sources::ENTRIES)->where('kind', 'logs')->count())->toBe(1);
 });
 
 /**

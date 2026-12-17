@@ -12,8 +12,8 @@ uses(WithLogsModule::class);
 function seedLogEntry(string $message, string $loggedAt, array $values = []): void
 {
     DB::table(LogsModule::ENTRIES)->insert([
-        'kind' => 'log',
-        'signature' => sha1($message),
+        'kind' => 'logs',
+        'fingerprint' => sha1($message),
         'tag' => $values['level'] ?? 'error',
         'message' => $message,
         // As stored: compared as strings on SQLite.

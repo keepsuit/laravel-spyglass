@@ -307,9 +307,9 @@ it('keeps the scope captured when the job started after the context is cleared',
         ->and(json_decode(queueFailedRows()[0]['context'], true))->toBe(['tenant' => 'acme']);
 });
 
-it('keeps aggregates per scope next to the totals when enabled', function () {
+it('keeps the counters per scope next to the totals when enabled', function () {
     config()->set([
-        moduleKey('queue').'.aggregate_by_scope' => true,
+        moduleKey('queue').'.counters_by_scope' => true,
         'spyglass.context' => ['tenant'],
     ]);
     SpyglassFacade::resolveScopeUsing(fn (array $context) => isset($context['tenant']) ? "tenant:{$context['tenant']}" : null);
@@ -330,7 +330,7 @@ it('keeps aggregates per scope next to the totals when enabled', function () {
 });
 
 it('counts a scope that clips to nothing in the total only, once', function () {
-    config()->set(moduleKey('queue').'.aggregate_by_scope', true);
+    config()->set(moduleKey('queue').'.counters_by_scope', true);
     SpyglassFacade::resolveScopeUsing(fn () => "\0");
 
     QueueJob::dispatch();

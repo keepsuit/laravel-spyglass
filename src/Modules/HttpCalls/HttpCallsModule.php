@@ -51,7 +51,7 @@ class HttpCallsModule extends Module
     /**
      * The key of a call group: its method, host and status (`connection` for a connection failure).
      */
-    public static function signature(string $method, string $host, string $status): string
+    public static function fingerprint(string $method, string $host, string $status): string
     {
         return sha1("{$method}|{$host}|{$status}");
     }
@@ -196,16 +196,16 @@ class HttpCallsModule extends Module
     }
 
     /**
-     * Call groups with failed calls since `$since`, by signature.
+     * Call groups with failed calls since `$since`, by fingerprint.
      *
-     * @param  list<string>  $signatures  failing so far
+     * @param  list<string>  $fingerprints  failing so far
      * @return array<string, Alert|false>
      */
-    protected function failingGroups(array $signatures, CarbonInterface $since, int $limit): array
+    protected function failingGroups(array $fingerprints, CarbonInterface $since, int $limit): array
     {
         $minutes = Text::minutesSince($since);
 
-        return Alert::forKeys($signatures, app(HttpCallQueries::class)->groups($since, $signatures, $limit), 'signature', function (object $group) use ($minutes) {
+        return Alert::forKeys($fingerprints, app(HttpCallQueries::class)->groups($since, $fingerprints, $limit), 'fingerprint', function (object $group) use ($minutes) {
             // The message starts with the method and the host, which hold no `/`.
             $label = Str::before((string) data_get($group, 'message'), '/').' '.data_get($group, 'status');
             $id = data_get($group, 'id');

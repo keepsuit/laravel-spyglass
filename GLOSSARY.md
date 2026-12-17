@@ -61,7 +61,7 @@ All the **Occurrences** of one exception class thrown at the same place in **App
 _Avoid_: Issue, error group
 
 **Fingerprint**:
-The identity of an **Exception group** or a **Log group**. For an exception it ignores the message; for a log it is the level and the message.
+The identity of a group of entries, such as an **Exception group**, a **Log group** or a **Call group**. For an exception it ignores the message; for a log it is the level and the message; for a failed call its method, host and status.
 _Avoid_: Hash, signature
 
 **Occurrence**:

@@ -75,8 +75,8 @@ function runToProcessEnd(string $scenario): Connection
 function exceptionGroupsTable(?Connection $db = null): Builder
 {
     return ($db ?? DB::connection())->table(Sources::GROUPS)
-        ->select(['id', 'signature as fingerprint', 'tag as class', 'message', 'data', 'count', 'first_seen_at', 'last_seen_at', 'resolved_at'])
-        ->where('kind', 'exception')
+        ->select(['id', 'fingerprint', 'tag as class', 'message', 'data', 'count', 'first_seen_at', 'last_seen_at', 'resolved_at'])
+        ->where('kind', 'exceptions')
         ->where('source_type', '');
 }
 
@@ -87,10 +87,10 @@ function exceptionOccurrencesTable(?Connection $db = null): Builder
 {
     return ($db ?? DB::connection())->table(Sources::ENTRIES)
         ->select([
-            'id', 'signature as fingerprint', 'recorded_at as occurred_at', 'message', 'body',
+            'id', 'fingerprint', 'recorded_at as occurred_at', 'message', 'body',
             'source_type', 'source', 'source_id', 'route', 'user_id', 'scope', 'context',
         ])
-        ->where('kind', 'exception');
+        ->where('kind', 'exceptions');
 }
 
 /**
@@ -124,7 +124,7 @@ function logEntriesTable(): Builder
 {
     return DB::table(Sources::ENTRIES)
         ->select(['id', 'tag as level', 'message', 'body as log_context', 'recorded_at as logged_at', 'source_type', 'source', 'source_id', 'scope', 'context'])
-        ->where('kind', 'log');
+        ->where('kind', 'logs');
 }
 
 /**
@@ -133,7 +133,7 @@ function logEntriesTable(): Builder
 function sourcesTable(): Builder
 {
     return DB::table(Sources::GROUPS)
-        ->select(['id', 'kind', 'signature', 'source_type', 'source_hash', 'source', 'count', 'last_seen_at'])
+        ->select(['id', 'kind', 'fingerprint', 'source_type', 'source_hash', 'source', 'count', 'last_seen_at'])
         ->where('source_type', '!=', '');
 }
 
@@ -143,8 +143,8 @@ function sourcesTable(): Builder
 function seedExceptionGroup(string $fingerprint, array $group = [], array $scopes = []): void
 {
     DB::table(Sources::GROUPS)->insert([
-        'kind' => 'exception',
-        'signature' => $fingerprint,
+        'kind' => 'exceptions',
+        'fingerprint' => $fingerprint,
         'tag' => RuntimeException::class,
         'message' => 'Boom',
         'data' => json_encode(['file' => 'app/Foo.php', 'line' => 1]),
@@ -156,8 +156,8 @@ function seedExceptionGroup(string $fingerprint, array $group = [], array $scope
 
     foreach ($scopes as $scope) {
         DB::table(Sources::ENTRIES)->insert([
-            'kind' => 'exception',
-            'signature' => $fingerprint,
+            'kind' => 'exceptions',
+            'fingerprint' => $fingerprint,
             'recorded_at' => '2026-03-01 10:00:00',
             'message' => 'Boom',
             'body' => '{"trace":[],"cause":null}',

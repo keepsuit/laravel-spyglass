@@ -98,7 +98,7 @@ function apiTask(string $label, string $expression = '* * * * *'): void
 function apiLogEntry(string $level, string $message, string $body = '{}', string $at = '2026-03-01 12:00:00'): int
 {
     return DB::table(Sources::ENTRIES)->insertGetId([
-        'kind' => 'log', 'signature' => LogsModule::signature($level, $message), 'tag' => $level, 'recorded_at' => $at,
+        'kind' => 'logs', 'fingerprint' => LogsModule::fingerprint($level, $message), 'tag' => $level, 'recorded_at' => $at,
         'message' => $message, 'body' => $body, 'source_type' => 'command', 'source' => 'backup', 'context' => '{"tenant":"a"}',
     ]);
 }
@@ -329,7 +329,7 @@ it('describes the queue', function () {
     expect(apiWidget($scoped, 'processed')['value'])->toBe(6)
         ->and(apiWidget($scoped, 'failed_jobs')['rows'])->toBe([]);
 
-    config([moduleKey('queue').'.aggregate_by_scope' => true]);
+    config([moduleKey('queue').'.counters_by_scope' => true]);
     $scoped = $this->getJson('/spyglass/api/queue?scope=tenant:other')->assertOk()->json();
 
     expect(apiWidget($scoped, 'processed'))->toMatchArray(['value' => 0, 'filters' => ['range', 'queue', 'job', 'scope']]);
@@ -424,7 +424,7 @@ it('marks ongoing exception groups and shows their interval and active minutes',
     Date::setTestNow('2026-03-01 12:01:30');
     seedExceptionGroup(str_repeat('a', 40), ['count' => 3, 'first_seen_at' => '2026-03-01 11:56:00', 'last_seen_at' => '2026-03-01 12:00:00'], ['tenant:a']);
     seedExceptionGroup(str_repeat('b', 40), ['last_seen_at' => '2026-03-01 09:00:00']);
-    DB::table(Sources::ENTRIES)->where('signature', str_repeat('a', 40))->update(['recorded_at' => '2026-03-01 12:00:00']);
+    DB::table(Sources::ENTRIES)->where('fingerprint', str_repeat('a', 40))->update(['recorded_at' => '2026-03-01 12:00:00']);
 
     $groups = apiWidget($this->getJson('/spyglass/api/exceptions')->assertOk()->json(), 'groups');
 
@@ -467,9 +467,9 @@ it('sorts exception groups by a sortable column only', function () {
 it('shows an exception group with its sources and occurrences', function () {
     $fingerprint = str_repeat('a', 40);
     seedExceptionGroup($fingerprint);
-    DB::table(Sources::GROUPS)->insert(['kind' => 'exception', 'signature' => $fingerprint, 'source_type' => 'job', 'source_hash' => sha1('A'), 'source' => 'A', 'count' => 3, 'last_seen_at' => '2026-03-01 12:00:00']);
+    DB::table(Sources::GROUPS)->insert(['kind' => 'exceptions', 'fingerprint' => $fingerprint, 'source_type' => 'job', 'source_hash' => sha1('A'), 'source' => 'A', 'count' => 3, 'last_seen_at' => '2026-03-01 12:00:00']);
     DB::table(Sources::ENTRIES)->insert([
-        'kind' => 'exception', 'signature' => $fingerprint, 'recorded_at' => '2026-03-01 12:00:00', 'message' => 'Boom',
+        'kind' => 'exceptions', 'fingerprint' => $fingerprint, 'recorded_at' => '2026-03-01 12:00:00', 'message' => 'Boom',
         'body' => '{"trace":[{"file":"app/Foo.php","line":12,"function":"handle"}],"cause":null}', 'source_type' => 'job', 'source' => 'A',
     ]);
 
@@ -539,7 +539,7 @@ it('describes logs and shows an entry with its sources', function () {
     Date::setTestNow('2026-03-01 12:30:00');
     $error = apiLogEntry('error', 'Disk full', '{"disk":"local"}');
     $warning = apiLogEntry('warning', 'Slow', '{"ms":', '2026-03-01 11:00:00');
-    DB::table(Sources::GROUPS)->insert(['kind' => 'log', 'signature' => LogsModule::signature('error', 'Disk full'), 'source_type' => 'command', 'source_hash' => sha1('backup'), 'source' => 'backup', 'count' => 7, 'last_seen_at' => '2026-03-01 12:00:00']);
+    DB::table(Sources::GROUPS)->insert(['kind' => 'logs', 'fingerprint' => LogsModule::fingerprint('error', 'Disk full'), 'source_type' => 'command', 'source_hash' => sha1('backup'), 'source' => 'backup', 'count' => 7, 'last_seen_at' => '2026-03-01 12:00:00']);
 
     $entries = apiWidget($this->getJson('/spyglass/api/logs')->assertOk()->json(), 'entries');
 

@@ -14,6 +14,11 @@ uses(WithQueueModule::class);
 
 const SPYGLASS_SHARED_TABLES = ['spyglass_entries', 'spyglass_groups', 'spyglass_queue_failed_jobs'];
 
+const SPYGLASS_TABLES = [
+    'spyglass_entries', 'spyglass_groups', 'spyglass_buckets', 'spyglass_queue_failed_jobs', 'spyglass_schedule_tasks', 'spyglass_schedule_runs',
+    'spyglass_alerts', 'spyglass_trace_rules',
+];
+
 function spyglassMigration(string $name): Migration
 {
     return require __DIR__."/../database/migrations/{$name}.php";
@@ -120,6 +125,33 @@ function seedSpyglassV04(): void
     ]);
 }
 
+function installSpyglassV05(): void
+{
+    installSpyglassV04();
+    spyglassMigration('update_spyglass_tables_for_0_5')->up();
+}
+
+function seedSpyglassV05(): void
+{
+    $entry = ['tag' => null, 'body' => null, 'source_type' => null, 'source_id' => null];
+
+    DB::table('spyglass_entries')->insert([
+        ['kind' => 'exception', 'signature' => str_repeat('a', 40), 'recorded_at' => '2026-01-01 10:00:00.000', 'message' => 'Boom', ...$entry, 'body' => '{"trace":[],"cause":null}'],
+        ['kind' => 'log', 'signature' => str_repeat('b', 40), 'recorded_at' => '2026-01-01 10:00:00.000', 'message' => 'Disk full', ...$entry, 'tag' => 'error'],
+        ['kind' => 'request-trace', 'signature' => sha1('GET /'), 'recorded_at' => '2026-01-01 10:00:00.000', 'message' => 'GET /', ...$entry, 'source_type' => 'request', 'source_id' => 'trace-1'],
+        ['kind' => 'http-calls', 'signature' => str_repeat('c', 40), 'recorded_at' => '2026-01-01 10:00:00.000', 'message' => 'GET api.example.com/', ...$entry, 'tag' => '503'],
+    ]);
+
+    $group = ['source_type' => '', 'source_hash' => '', 'source' => null, 'tag' => null, 'message' => null, 'count' => 0, 'last_seen_at' => '2026-01-01 10:00:00.000'];
+
+    DB::table('spyglass_groups')->insert([
+        ['kind' => 'exception', 'signature' => str_repeat('a', 40), ...$group, 'tag' => RuntimeException::class, 'message' => 'Boom', 'count' => 1],
+        ['kind' => 'exception', 'signature' => str_repeat('a', 40), ...$group, 'source_type' => 'job', 'source_hash' => sha1('A'), 'source' => 'A', 'count' => 1],
+        ['kind' => 'log', 'signature' => str_repeat('b', 40), ...$group, 'source_type' => 'command', 'source_hash' => sha1('backup'), 'source' => 'backup', 'count' => 1],
+        ['kind' => 'heartbeat', 'signature' => sha1('scheduler'), ...$group],
+    ]);
+}
+
 /**
  * Throws after the `$failAt`-th statement that writes, as a migration failing there would.
  *
@@ -143,7 +175,8 @@ afterEach(function () {
 });
 
 it('upgrades the 0.4 tables and their rows, and back', function () {
-    // Migrated by the Migrator, as a fresh install is.
+    // The 0.5 schema: a fresh install without the 0.6 migration.
+    spyglassMigration('update_spyglass_tables_for_0_6')->down();
     $fresh = schemaOf([...SPYGLASS_SHARED_TABLES, 'spyglass_buckets']);
 
     installSpyglassV04();
@@ -223,7 +256,7 @@ it('upgrades the 0.4 tables and their rows, and back', function () {
     expect(schemaOf([...SPYGLASS_SHARED_TABLES, 'spyglass_buckets']))->toBe($fresh);
 });
 
-it('gives a fresh install the 0.5 schema', function () {
+it('gives a fresh install the 0.5 columns and indexes', function () {
     $columns = fn (string $table) => collect(Schema::getColumns($table))->keyBy('name');
     $indexes = fn (string $table) => collect(Schema::getIndexes($table))->map(fn (array $index) => [$index['columns'], $index['unique']])->all();
     // SQLite keeps no length.
@@ -271,12 +304,124 @@ it('sums the aggregates whose queues share a bucket key once clipped or joined',
     ]);
 });
 
-it('runs again after failing at any statement', function (string $direction) {
+it('runs the 0.5 migration again after failing at any statement', function (string $direction) {
     $failure = injectMigrationFailure();
     $update = spyglassMigration('update_spyglass_tables_for_0_5');
     $prepare = function () use ($update, $direction) {
         installSpyglassV04();
         seedSpyglassV04();
+
+        if ($direction === 'down') {
+            $update->up();
+        }
+    };
+
+    $prepare();
+    $failure->writes = 0;
+    $update->{$direction}();
+    $expected = spyglassState();
+    $statements = $failure->writes;
+
+    for ($failAt = 1; $failAt <= $statements; $failAt++) {
+        $prepare();
+        [$failure->writes, $failure->failAt] = [0, $failAt];
+
+        expect(fn () => $update->{$direction}())->toThrow(RuntimeException::class, 'Injected failure');
+
+        $failure->failAt = null;
+        $update->{$direction}();
+
+        expect(spyglassState())->toEqual($expected, "Failed after statement {$failAt}");
+    }
+})->with(['up', 'down']);
+
+it('upgrades a 0.1 install through every migration to the schema of a fresh install', function () {
+    $fresh = schemaOf(SPYGLASS_TABLES);
+
+    // As 0.1 left it: `create_spyglass_tables` alone, unchanged since.
+    foreach ([...SPYGLASS_TABLES, 'spyglass_queue_aggregates'] as $table) {
+        Schema::dropIfExists($table);
+    }
+
+    spyglassMigration('create_spyglass_tables')->up();
+    seedSpyglassV04();
+
+    foreach (['create_spyglass_alerts_table', 'create_spyglass_trace_rules_table', 'update_spyglass_tables_for_0_5', 'update_spyglass_tables_for_0_6'] as $name) {
+        spyglassMigration($name)->up();
+    }
+
+    expect(schemaOf(SPYGLASS_TABLES))->toBe($fresh)
+        ->and(DB::table('spyglass_entries')->distinct()->orderBy('kind')->pluck('kind')->all())->toBe(['exceptions', 'logs'])
+        ->and(DB::table('spyglass_groups')->distinct()->orderBy('kind')->pluck('kind')->all())->toBe(['exceptions', 'health', 'heartbeat']);
+});
+
+it('upgrades the 0.5 tables and their rows to the schema of a fresh install, and back', function () {
+    // Migrated by the Migrator, as a fresh install is.
+    $fresh = schemaOf(SPYGLASS_TABLES);
+
+    installSpyglassV05();
+    $old = schemaOf(SPYGLASS_TABLES);
+    seedSpyglassV05();
+    // More than one chunk of the kind update.
+    DB::table('spyglass_entries')->insert(array_map(fn (int $i) => ['kind' => 'exception', 'signature' => str_repeat('a', 40), 'recorded_at' => '2026-01-02 10:00:00.000', 'message' => "Bulk {$i}"], range(1, 1001)));
+    $update = spyglassMigration('update_spyglass_tables_for_0_6');
+
+    $update->up();
+
+    expect(schemaOf(SPYGLASS_TABLES))->toBe($fresh)
+        ->and(DB::table('spyglass_entries')->distinct()->orderBy('kind')->pluck('kind')->all())->toBe(['exceptions', 'http-calls', 'logs', 'request-traces'])
+        ->and(DB::table('spyglass_entries')->where('kind', 'exceptions')->count())->toBe(1002)
+        // PostgreSQL pads `char` columns.
+        ->and(DB::table('spyglass_groups')->orderBy('id')->get(['kind', 'fingerprint'])->map(fn (object $row) => [$row->kind, rtrim($row->fingerprint)])->all())->toBe([
+            ['exceptions', str_repeat('a', 40)],
+            ['exceptions', str_repeat('a', 40)],
+            ['logs', str_repeat('b', 40)],
+            ['heartbeat', sha1('scheduler')],
+        ])
+        ->and(DB::table('spyglass_entries')->whereNotNull('ref')->exists())->toBeFalse();
+
+    $update->down();
+
+    expect(schemaOf(SPYGLASS_TABLES))->toBe($old)
+        ->and(DB::table('spyglass_entries')->distinct()->orderBy('kind')->pluck('kind')->all())->toBe(['exception', 'http-calls', 'log', 'request-trace']);
+
+    $update->up();
+
+    expect(schemaOf(SPYGLASS_TABLES))->toBe($fresh);
+});
+
+it('replaces the groups recorded under a new kind while it runs with the renamed ones', function () {
+    installSpyglassV05();
+    seedSpyglassV05();
+    // As a process already on 0.6 records once the column is renamed.
+    DB::table('spyglass_groups')->insert(['kind' => 'exceptions', 'signature' => str_repeat('a', 40), 'source_type' => 'job', 'source_hash' => sha1('A'), 'source' => 'A', 'count' => 1, 'last_seen_at' => '2026-01-01 10:05:00.000']);
+
+    spyglassMigration('update_spyglass_tables_for_0_6')->up();
+
+    expect(DB::table('spyglass_groups')->where('kind', 'exceptions')->where('source_type', 'job')->get(['source', 'last_seen_at'])->map(fn (object $row) => [$row->source, substr($row->last_seen_at, 0, 19)])->all())
+        ->toBe([['A', '2026-01-01 10:00:00']]);
+});
+
+it('does nothing when the 0.6 migration runs again', function () {
+    $fresh = schemaOf(SPYGLASS_TABLES);
+
+    spyglassMigration('update_spyglass_tables_for_0_6')->up();
+
+    expect(schemaOf(SPYGLASS_TABLES))->toBe($fresh);
+});
+
+it('refuses to run the 0.6 migration before the 0.5 one', function () {
+    installSpyglassV04();
+
+    expect(fn () => spyglassMigration('update_spyglass_tables_for_0_6')->up())->toThrow(RuntimeException::class, 'Run update_spyglass_tables_for_0_5 before update_spyglass_tables_for_0_6');
+});
+
+it('runs the 0.6 migration again after failing at any statement', function (string $direction) {
+    $failure = injectMigrationFailure();
+    $update = spyglassMigration('update_spyglass_tables_for_0_6');
+    $prepare = function () use ($update, $direction) {
+        installSpyglassV05();
+        seedSpyglassV05();
 
         if ($direction === 'down') {
             $update->up();

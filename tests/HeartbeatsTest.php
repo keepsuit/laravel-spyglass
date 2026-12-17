@@ -202,7 +202,7 @@ it('checks every queue, past the cap of the queue page', function () {
         ->and(app(QueueQueries::class)->sizes(now()->subDay()))->toHaveCount(20);
 });
 
-it('checks the queues seen within the aggregates retention', function () {
+it('checks the queues seen within the counters retention', function () {
     heartbeatQueue('database', 'recent', now()->subDays(6)->toDateTimeString());
     heartbeatQueue('database', 'old', now()->subDays(8)->toDateTimeString());
 

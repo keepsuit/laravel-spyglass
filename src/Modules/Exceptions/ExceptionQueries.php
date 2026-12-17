@@ -43,9 +43,9 @@ class ExceptionQueries
         $groups = $this->groupsTable()
             ->when($scope !== null, fn (Builder $query) => $query
                 ->joinSub($this->scoped((string) $scope)
-                    ->select('signature')
+                    ->select('fingerprint')
                     ->selectRaw('count(*) as count, min(recorded_at) as first_seen_at, max(recorded_at) as last_seen_at')
-                    ->groupBy('signature'), 'scoped', 'scoped.signature', '=', ExceptionsModule::GROUPS.'.signature')
+                    ->groupBy('fingerprint'), 'scoped', 'scoped.fingerprint', '=', ExceptionsModule::GROUPS.'.fingerprint')
                 ->addSelect(['scoped.count as scoped_count', 'scoped.first_seen_at as scoped_first_seen_at', 'scoped.last_seen_at as scoped_last_seen_at']))
             ->when(($filters['status'] ?? null) === 'unresolved', fn (Builder $query) => $this->whereUnresolved($query))
             ->when(($filters['status'] ?? null) === 'resolved', fn (Builder $query) => $this->whereResolved($query))
@@ -80,7 +80,7 @@ class ExceptionQueries
      */
     public function group(string $fingerprint, ?string $scope = null): ?object
     {
-        $group = $this->groupsTable()->where('signature', $fingerprint)->first();
+        $group = $this->groupsTable()->where('fingerprint', $fingerprint)->first();
 
         if ($group === null) {
             return null;
@@ -91,7 +91,7 @@ class ExceptionQueries
 
         if ($scope !== null) {
             $this->withScope($group, (array) $this->scoped($scope)
-                ->where('signature', $fingerprint)
+                ->where('fingerprint', $fingerprint)
                 ->selectRaw('count(*) as count, min(recorded_at) as first_seen_at, max(recorded_at) as last_seen_at')
                 ->first(), $scope);
         }
@@ -115,15 +115,15 @@ class ExceptionQueries
         return array_map($this->withLocation(...), Candidates::of(
             fn (?array $keys) => $this->whereUnresolved($this->groupsTable())->when(
                 $keys !== null,
-                fn (Builder $query) => $query->whereIn("{$groups}.signature", $keys),
+                fn (Builder $query) => $query->whereIn("{$groups}.fingerprint", $keys),
                 fn (Builder $query) => $query->where("{$groups}.last_seen_at", '>=', $from)
                     ->where(fn (Builder $query) => $query->where("{$groups}.first_seen_at", '>=', $from)->orWhere(fn (Builder $query) => $query
                         ->whereNotNull("{$groups}.resolved_at")
                         // Reopened in the window: no occurrence stored between the resolution and the window. Occurrences
                         // are throttled, so the first one after the resolution may be missing, never one before the window.
                         ->whereNotExists(fn (Builder $query) => $query->from(ExceptionsModule::OCCURRENCES)
-                            ->where('kind', 'exception')
-                            ->whereColumn(ExceptionsModule::OCCURRENCES.'.signature', "{$groups}.signature")
+                            ->where('kind', 'exceptions')
+                            ->whereColumn(ExceptionsModule::OCCURRENCES.'.fingerprint', "{$groups}.fingerprint")
                             ->whereColumn(ExceptionsModule::OCCURRENCES.'.recorded_at', '>', "{$groups}.resolved_at")
                             ->where(ExceptionsModule::OCCURRENCES.'.recorded_at', '<', $from)))),
             ),
@@ -146,7 +146,7 @@ class ExceptionQueries
      */
     public function sources(string $fingerprint, int $limit = 100): array
     {
-        return app(Sources::class)->of('exception', $fingerprint, $limit);
+        return app(Sources::class)->of('exceptions', $fingerprint, $limit);
     }
 
     /**
@@ -159,11 +159,11 @@ class ExceptionQueries
     {
         $occurrences = $this->spyglass->connection()->table(ExceptionsModule::OCCURRENCES)
             ->select([
-                'id', 'signature as fingerprint', 'recorded_at as occurred_at', 'message', 'body',
-                'source_type', 'source', 'source_id', 'route', 'user_id', 'scope', 'context',
+                'id', 'fingerprint', 'recorded_at as occurred_at', 'message', 'body',
+                'source_type', 'source', 'source_id', 'ref', 'route', 'user_id', 'scope', 'context',
             ])
-            ->where('kind', 'exception')
-            ->where('signature', $fingerprint)
+            ->where('kind', 'exceptions')
+            ->where('fingerprint', $fingerprint)
             ->when($scope !== null, fn (Builder $query) => $query->where('scope', $scope))
             ->orderByDesc('recorded_at')
             ->orderByDesc('id')
@@ -201,16 +201,16 @@ class ExceptionQueries
 
         // Bounds without milliseconds: on SQLite, `11:01:00` sorts before `11:01:00.000`.
         $minutes = $this->spyglass->connection()->table(ExceptionsModule::OCCURRENCES)
-            ->select('signature')
+            ->select('fingerprint')
             ->selectRaw("count(distinct {$minute}) as minutes")
-            ->where('kind', 'exception')
-            ->whereIn('signature', array_map(strtolower(...), $fingerprints))
+            ->where('kind', 'exceptions')
+            ->whereIn('fingerprint', array_map(strtolower(...), $fingerprints))
             ->when($scope !== null, fn (Builder $query) => $query->where('scope', $scope))
             ->where('recorded_at', '>=', $now->copy()->subMinutes(59)->format('Y-m-d H:i:s'))
             ->where('recorded_at', '<', $now->copy()->addMinute()->format('Y-m-d H:i:s'))
-            ->groupBy('signature')
-            ->pluck('minutes', 'signature')
-            ->mapWithKeys(fn ($count, $signature) => [strtolower((string) $signature) => (int) $count]);
+            ->groupBy('fingerprint')
+            ->pluck('minutes', 'fingerprint')
+            ->mapWithKeys(fn ($count, $fingerprint) => [strtolower((string) $fingerprint) => (int) $count]);
 
         return array_combine($fingerprints, array_map(fn (string $fingerprint) => $minutes[strtolower($fingerprint)] ?? 0, $fingerprints));
     }
@@ -220,13 +220,13 @@ class ExceptionQueries
      */
     public function resolve(string $fingerprint): bool
     {
-        return $this->whereUnresolved($this->groupsTable()->where('signature', $fingerprint))
+        return $this->whereUnresolved($this->groupsTable()->where('fingerprint', $fingerprint))
             ->update(['resolved_at' => Spyglass::stamp(Date::now())]) > 0;
     }
 
     public function unresolve(string $fingerprint): bool
     {
-        return $this->whereResolved($this->groupsTable()->where('signature', $fingerprint))
+        return $this->whereResolved($this->groupsTable()->where('fingerprint', $fingerprint))
             ->update(['resolved_at' => null]) > 0;
     }
 
@@ -239,12 +239,12 @@ class ExceptionQueries
      */
     public function hourly(CarbonInterface $from, array $filters = []): array
     {
-        return Buckets::entries('exception', $from, fn (Builder $query) => $query
+        return Buckets::entries('exceptions', $from, fn (Builder $query) => $query
             ->when(isset($filters['scope']), fn (Builder $query) => $query->where('scope', $filters['scope'] ?? null))
-            ->when(isset($filters['class']), fn (Builder $query) => $query->whereIn('signature', fn (Builder $groups) => $groups
+            ->when(isset($filters['class']), fn (Builder $query) => $query->whereIn('fingerprint', fn (Builder $groups) => $groups
                 ->from(ExceptionsModule::GROUPS)
-                ->select('signature')
-                ->where('kind', 'exception')
+                ->select('fingerprint')
+                ->where('kind', 'exceptions')
                 ->where('source_type', '')
                 ->where('tag', $filters['class'] ?? null))));
     }
@@ -257,7 +257,7 @@ class ExceptionQueries
     public function classes(int $limit = 100): array
     {
         return array_values($this->spyglass->connection()->table(ExceptionsModule::GROUPS)
-            ->where('kind', 'exception')
+            ->where('kind', 'exceptions')
             ->where('source_type', '')
             ->whereNotNull('tag')
             ->distinct()
@@ -276,7 +276,7 @@ class ExceptionQueries
     public function scopes(int $limit = 100): array
     {
         return array_values($this->spyglass->connection()->table(ExceptionsModule::OCCURRENCES)
-            ->where('kind', 'exception')
+            ->where('kind', 'exceptions')
             ->whereNotNull('scope')
             ->distinct()
             ->orderBy('scope')
@@ -289,19 +289,29 @@ class ExceptionQueries
     /**
      * The total row of each group: the others count its sources. Qualified, as `groups()` joins the occurrences.
      */
+    /**
+     * The exception group of the occurrence stored with `$ref`, with its `fingerprint` and `class`.
+     */
+    public function groupByRef(string $ref): ?object
+    {
+        $fingerprint = $this->spyglass->connection()->table(ExceptionsModule::OCCURRENCES)->where('ref', $ref)->where('kind', 'exceptions')->value('fingerprint');
+
+        return $fingerprint === null ? null : $this->groupsTable()->where(ExceptionsModule::GROUPS.'.fingerprint', $fingerprint)->first();
+    }
+
     protected function groupsTable(): Builder
     {
-        $columns = ['id', 'signature as fingerprint', 'tag as class', 'message', 'data', 'count', 'first_seen_at', 'last_seen_at', 'resolved_at'];
+        $columns = ['id', 'fingerprint', 'tag as class', 'message', 'data', 'count', 'first_seen_at', 'last_seen_at', 'resolved_at'];
 
         return $this->spyglass->connection()->table(ExceptionsModule::GROUPS)
             ->select(array_map(fn (string $column) => ExceptionsModule::GROUPS.'.'.$column, $columns))
-            ->where(ExceptionsModule::GROUPS.'.kind', 'exception')
+            ->where(ExceptionsModule::GROUPS.'.kind', 'exceptions')
             ->where(ExceptionsModule::GROUPS.'.source_type', '');
     }
 
     protected function scoped(string $scope): Builder
     {
-        return $this->spyglass->connection()->table(ExceptionsModule::OCCURRENCES)->where('kind', 'exception')->where('scope', $scope);
+        return $this->spyglass->connection()->table(ExceptionsModule::OCCURRENCES)->where('kind', 'exceptions')->where('scope', $scope);
     }
 
     /**
@@ -322,7 +332,7 @@ class ExceptionQueries
 
         // ponytail: a query per group of the page, bounded by its size; one query with a window function if it shows.
         data_set($group, 'message', $this->scoped($scope)
-            ->where('signature', data_get($group, 'fingerprint'))
+            ->where('fingerprint', data_get($group, 'fingerprint'))
             ->orderByDesc('recorded_at')
             ->orderByDesc('id')
             ->value('message'));

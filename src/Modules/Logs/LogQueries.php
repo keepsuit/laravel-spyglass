@@ -28,7 +28,7 @@ class LogQueries
      */
     public function sources(string $level, string $message, int $limit = 100): array
     {
-        return app(Sources::class)->of('log', LogsModule::signature($level, $message), $limit);
+        return app(Sources::class)->of('logs', LogsModule::fingerprint($level, $message), $limit);
     }
 
     /**
@@ -70,13 +70,13 @@ class LogQueries
     {
         return Candidates::of(
             fn (?array $keys) => $this->spyglass->connection()->table(LogsModule::ENTRIES)
-                ->select('signature as fingerprint', 'tag as level')
+                ->select('fingerprint', 'tag as level')
                 ->selectRaw('count(*) as count, max(id) as id, max(message) as message, max(recorded_at) as last_seen_at')
-                ->where('kind', 'log')
+                ->where('kind', 'logs')
                 ->whereIn('tag', $levels)
                 ->where('recorded_at', '>=', Spyglass::stamp($since))
-                ->when($keys !== null, fn (Builder $query) => $query->whereIn('signature', $keys))
-                ->groupBy('signature', 'tag'),
+                ->when($keys !== null, fn (Builder $query) => $query->whereIn('fingerprint', $keys))
+                ->groupBy('fingerprint', 'tag'),
             $fingerprints,
             'fingerprint',
             'last_seen_at',
@@ -93,7 +93,7 @@ class LogQueries
      */
     public function hourly(CarbonInterface $from, array $filters = []): array
     {
-        return Buckets::entries('log', $from, fn (Builder $query) => $query->where(self::columns($filters)), by: 'tag');
+        return Buckets::entries('logs', $from, fn (Builder $query) => $query->where(self::columns($filters)), by: 'tag');
     }
 
     /**
@@ -104,7 +104,7 @@ class LogQueries
     public function scopes(int $limit = 100): array
     {
         return array_values($this->spyglass->connection()->table(LogsModule::ENTRIES)
-            ->where('kind', 'log')
+            ->where('kind', 'logs')
             ->whereNotNull('scope')
             ->distinct()
             ->orderBy('scope')
@@ -129,6 +129,6 @@ class LogQueries
     {
         return $this->spyglass->connection()->table(LogsModule::ENTRIES)
             ->select(['id', 'tag as level', 'message', 'body as log_context', 'recorded_at as logged_at', 'source_type', 'source', 'source_id', 'scope', 'context'])
-            ->where('kind', 'log');
+            ->where('kind', 'logs');
     }
 }

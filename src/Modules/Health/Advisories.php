@@ -26,7 +26,7 @@ use UnexpectedValueException;
  * @phpstan-import-type CheckResult from HealthQueries
  *
  * @phpstan-type PackagistAdvisory array{advisoryId: string, title: string, affectedVersions: string, link?: ?string, cve?: ?string, severity?: ?string, reportedAt?: ?string}
- * @phpstan-type Advisory array{signature: string, package: string, title: string, advisory_id: string, installed_version: string, affected_versions: string, link: ?string, cve: ?string, severity: ?string, reported_at: ?string, first_seen_at: string, last_seen_at: string}
+ * @phpstan-type Advisory array{fingerprint: string, package: string, title: string, advisory_id: string, installed_version: string, affected_versions: string, link: ?string, cve: ?string, severity: ?string, reported_at: ?string, first_seen_at: string, last_seen_at: string}
  */
 class Advisories
 {
@@ -100,10 +100,10 @@ class Advisories
                     continue;
                 }
 
-                // By signature: an advisory listed twice would make the upsert touch one row twice, which PostgreSQL rejects.
-                $rows[$signature = sha1($id.$package)] = [
+                // By fingerprint: an advisory listed twice would make the upsert touch one row twice, which PostgreSQL rejects.
+                $rows[$fingerprint = sha1($id.$package)] = [
                     'kind' => self::KIND,
-                    'signature' => $signature,
+                    'fingerprint' => $fingerprint,
                     'source_type' => '',
                     'source_hash' => '',
                     'tag' => $package,
@@ -129,10 +129,10 @@ class Advisories
 
             // A stored advisory whose constraint is unreadable now keeps its row as it was, even with a readable copy.
             if (($upserts = array_diff_key($rows, $unreadable)) !== []) {
-                $table()->upsert(array_values($upserts), ['kind', 'signature', 'source_type', 'source_hash'], ['tag', 'message', 'data', 'last_seen_at']);
+                $table()->upsert(array_values($upserts), ['kind', 'fingerprint', 'source_type', 'source_hash'], ['tag', 'message', 'data', 'last_seen_at']);
             }
 
-            $table()->where('kind', self::KIND)->whereNotIn('signature', [...array_keys($rows), ...array_keys($unreadable)])->delete();
+            $table()->where('kind', self::KIND)->whereNotIn('fingerprint', [...array_keys($rows), ...array_keys($unreadable)])->delete();
             $this->heartbeats->recordAdvisories();
         });
 
@@ -205,14 +205,14 @@ class Advisories
             ->where('kind', self::KIND)
             ->orderBy('tag')
             ->orderBy('id')
-            ->get(['signature', 'tag', 'message', 'data', 'first_seen_at', 'last_seen_at'])
+            ->get(['fingerprint', 'tag', 'message', 'data', 'first_seen_at', 'last_seen_at'])
             ->all();
 
         return array_values(array_map(function (object $row) {
             $source = (array) json_decode((string) data_get($row, 'data'), true);
 
             return [
-                'signature' => (string) data_get($row, 'signature'),
+                'fingerprint' => (string) data_get($row, 'fingerprint'),
                 'package' => (string) data_get($row, 'tag'),
                 'title' => (string) data_get($row, 'message'),
                 'advisory_id' => (string) ($source['advisory_id'] ?? ''),

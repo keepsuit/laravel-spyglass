@@ -60,10 +60,10 @@ it('prunes each kind of a shared table by its own retention', function () {
 
     // Logs are kept 7 days, exceptions 30.
     expect(logMessages())->toBe([])
-        ->and(sourcesTable()->where('kind', 'log')->count())->toBe(0)
+        ->and(sourcesTable()->where('kind', 'logs')->count())->toBe(0)
         ->and(exceptionOccurrencesTable()->pluck('message')->all())->toBe(['Old exception'])
         ->and(exceptionGroupsTable()->count())->toBe(1)
-        ->and(sourcesTable()->where('kind', 'exception')->count())->toBe(1);
+        ->and(sourcesTable()->where('kind', 'exceptions')->count())->toBe(1);
 });
 
 it('lists only log entries among the shared entries', function () {

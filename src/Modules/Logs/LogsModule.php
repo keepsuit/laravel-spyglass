@@ -56,15 +56,15 @@ class LogsModule extends Module
     public function prunable(): array
     {
         return [
-            self::ENTRIES => ['column' => 'recorded_at', 'retention' => 'entries', 'kind' => 'log'],
-            Sources::GROUPS => ['column' => 'last_seen_at', 'retention' => 'entries', 'kind' => 'log'],
+            self::ENTRIES => ['column' => 'recorded_at', 'retention' => 'entries', 'kind' => 'logs'],
+            Sources::GROUPS => ['column' => 'last_seen_at', 'retention' => 'entries', 'kind' => 'logs'],
         ];
     }
 
     /**
      * The key of a log message among the sources: its level and its stored message.
      */
-    public static function signature(string $level, string $message): string
+    public static function fingerprint(string $level, string $message): string
     {
         return sha1($level.'|'.$message);
     }

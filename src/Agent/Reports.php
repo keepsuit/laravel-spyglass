@@ -353,9 +353,9 @@ class Reports
             ...HttpCallsModule::reportItem($call),
             'source_id' => $call['source_id'],
             'context' => $this->decode($call['context']),
-            'sources' => $this->sources($queries->sources((string) $call['signature'], self::LISTED)),
+            'sources' => $this->sources($queries->sources((string) $call['fingerprint'], self::LISTED)),
             'calls_sampling' => 'at most one a minute per call group, scope and source; source counts are exact',
-            'calls' => array_map(HttpCallsModule::reportItem(...), $this->spyglass->withScopeLabels($queries->calls(['signature' => (string) $call['signature']], perPage: $limit)->items())),
+            'calls' => array_map(HttpCallsModule::reportItem(...), $this->spyglass->withScopeLabels($queries->calls(['fingerprint' => (string) $call['fingerprint']], perPage: $limit)->items())),
         ];
     }
 
@@ -461,8 +461,8 @@ class Reports
             ], fn ($value) => $value !== null), array_values(array_filter((array) ($trace['timeline'] ?? []), is_array(...)))),
             'entries' => array_map(fn (object $entry) => [
                 'kind' => $entry->kind,
-                'id' => $entry->kind === 'exception' ? null : (int) $entry->id,
-                'fingerprint' => $entry->kind === 'exception' ? $entry->signature : null,
+                'id' => $entry->kind === 'exceptions' ? null : (int) $entry->id,
+                'fingerprint' => $entry->kind === 'exceptions' ? $entry->fingerprint : null,
                 'level' => $entry->level,
                 'message' => $this->text($entry->message),
                 'recorded_at' => $this->datetime($entry->recorded_at),

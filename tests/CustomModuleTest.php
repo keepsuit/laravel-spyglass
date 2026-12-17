@@ -89,12 +89,13 @@ it('rejects a module whose name cannot be its kind or is taken', function (strin
     'outside ASCII' => 'téléchargements',
     'starting with a digit' => '2fa',
     'empty' => '',
-    'reserved for exceptions' => 'exception',
-    'reserved for logs' => 'log',
     'reserved for the heartbeats' => 'heartbeat',
     'reserved for the overview' => 'overview',
     'reserved for the module list' => 'modules',
     'reserved for the monitoring endpoints' => 'monitoring',
+    'reserved for the database health checks' => 'database',
+    'reserved for the cache health checks' => 'cache',
+    'reserved for the package health checks' => 'package',
     'taken by a registered module' => 'notes',
     'taken by a configured module' => 'test',
     'taken by a package module left out of the config' => 'health',
@@ -118,7 +119,7 @@ it('warns about a module registered once Spyglass has booted, such as from a def
 
 function storeNote(string $message, string $recordedAt, string $kind = 'notes'): void
 {
-    DB::table('spyglass_entries')->insert(['kind' => $kind, 'signature' => sha1($message), 'recorded_at' => $recordedAt, 'message' => $message]);
+    DB::table('spyglass_entries')->insert(['kind' => $kind, 'fingerprint' => sha1($message), 'recorded_at' => $recordedAt, 'message' => $message]);
 }
 
 arch('the notes module uses the public API only')
@@ -169,7 +170,7 @@ it('appears in the overview and in spyglass:status', function () {
 it('is pruned by spyglass:prune with its retention, leaving the entries of other kinds', function () {
     storeNote('Recent', now('UTC')->subDays(29)->toDateTimeString());
     storeNote('Old', now('UTC')->subDays(31)->toDateTimeString());
-    storeNote('Old log', now('UTC')->subDays(31)->toDateTimeString(), kind: 'log');
+    storeNote('Old log', now('UTC')->subDays(31)->toDateTimeString(), kind: 'logs');
 
     $this->artisan('spyglass:prune')->expectsOutputToContain('spyglass_entries (notes)')->assertSuccessful();
 

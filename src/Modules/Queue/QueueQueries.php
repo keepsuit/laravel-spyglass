@@ -123,7 +123,7 @@ class QueueQueries
     }
 
     /**
-     * The queue heartbeats of every queue seen within the aggregates retention and of the default queue, with the age
+     * The queue heartbeats of every queue seen within the counters retention and of the default queue, with the age
      * in seconds of their oldest pending job (0 without one) and whether it waited longer than their `stuck_after`.
      * `oldest_pending_seconds` and `stuck` are null when the driver cannot report them. Empty when the queue module is
      * disabled. On redis the age counts from when the job was queued, delay and releases included.
@@ -137,7 +137,7 @@ class QueueQueries
         }
 
         // Longer than the dashboard's day: a queue stuck for days may see no new job queued.
-        $days = QueueModule::config('retention.aggregates');
+        $days = QueueModule::config('retention.counters');
         $since = Date::now()->subDays(is_numeric($days) ? (int) $days : 7);
 
         return $this->spyglass->remember($this->cacheKey('heartbeats:v1', $since, null), self::SIZES_FOR, fn () => array_values($this->queues($since, null)

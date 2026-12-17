@@ -85,12 +85,12 @@ class LogHandler extends AbstractHandler
         }
 
         // Counted even when throttled, so the sources of a message are exact.
-        app(Sources::class)->count('log', LogsModule::signature($result['level'], $result['message']), $result['source']);
+        app(Sources::class)->count('logs', LogsModule::fingerprint($result['level'], $result['message']), $result['source']);
 
         if ($result['admitted']) {
             Spyglass::insert(LogsModule::ENTRIES, [
-                'kind' => 'log',
-                'signature' => LogsModule::signature($result['level'], $result['message']),
+                'kind' => 'logs',
+                'fingerprint' => LogsModule::fingerprint($result['level'], $result['message']),
                 'tag' => $result['level'],
                 'message' => $result['message'],
                 'body' => $result['log_context'],

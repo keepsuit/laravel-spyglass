@@ -45,7 +45,7 @@ it('paginates groups', function () {
 });
 
 it('shows a group with its occurrences, newest first', function () {
-    DB::table(ExceptionsModule::OCCURRENCES)->where('signature', str_repeat('a', 40))->limit(1)->update(['recorded_at' => '2026-03-01 12:00:00', 'message' => 'Newest']);
+    DB::table(ExceptionsModule::OCCURRENCES)->where('fingerprint', str_repeat('a', 40))->limit(1)->update(['recorded_at' => '2026-03-01 12:00:00', 'message' => 'Newest']);
 
     expect(exceptionQueries()->group(str_repeat('a', 40))->class)->toBe(RuntimeException::class)
         ->and(exceptionQueries()->group(str_repeat('z', 40)))->toBeNull()
@@ -86,7 +86,7 @@ describe('in a scope', function () {
         // The same exception in two tenants: the group holds the totals across them.
         seedExceptionGroup($this->fingerprint, ['message' => 'In beta', 'count' => 9, 'first_seen_at' => '2026-03-01 09:00:00', 'last_seen_at' => '2026-03-01 13:00:00']);
         $occurrence = fn (string $scope, string $at, string $message) => DB::table(ExceptionsModule::OCCURRENCES)->insert([
-            'kind' => 'exception', 'signature' => $this->fingerprint, 'recorded_at' => $at, 'message' => $message, 'body' => '[]', 'scope' => $scope,
+            'kind' => 'exceptions', 'fingerprint' => $this->fingerprint, 'recorded_at' => $at, 'message' => $message, 'body' => '[]', 'scope' => $scope,
         ]);
         $occurrence('alpha', '2026-03-01 09:00:00', 'Older in alpha');
         $occurrence('alpha', '2026-03-01 10:00:00', 'In alpha');
@@ -114,7 +114,7 @@ describe('in a scope', function () {
     it('sorts by the totals of the scope', function () {
         // Fewer in total, more in alpha, and seen there later.
         seedExceptionGroup(sha1('other'), ['count' => 1, 'last_seen_at' => '2026-03-01 11:00:00'], ['alpha', 'alpha', 'alpha']);
-        DB::table(ExceptionsModule::OCCURRENCES)->where('signature', sha1('other'))->update(['recorded_at' => '2026-03-01 11:00:00']);
+        DB::table(ExceptionsModule::OCCURRENCES)->where('fingerprint', sha1('other'))->update(['recorded_at' => '2026-03-01 11:00:00']);
         $order = fn (?array $sort) => collect(exceptionQueries()->groups(['scope' => 'alpha'], sort: $sort)->items())->pluck('fingerprint')->all();
 
         expect($order(['count', true]))->toBe([sha1('other'), $this->fingerprint])
@@ -138,7 +138,7 @@ describe('in a scope', function () {
 
     it('counts the active minutes of the last hour in the scope', function () {
         Date::setTestNow('2026-03-01 13:30:30');
-        DB::table(ExceptionsModule::OCCURRENCES)->insert(['kind' => 'exception', 'signature' => $this->fingerprint, 'recorded_at' => '2026-03-01 13:10:00', 'message' => 'x', 'body' => '[]', 'scope' => 'alpha']);
+        DB::table(ExceptionsModule::OCCURRENCES)->insert(['kind' => 'exceptions', 'fingerprint' => $this->fingerprint, 'recorded_at' => '2026-03-01 13:10:00', 'message' => 'x', 'body' => '[]', 'scope' => 'alpha']);
 
         expect(exceptionQueries()->activeMinutes([$this->fingerprint], 'alpha'))->toBe([$this->fingerprint => 1])
             ->and(exceptionQueries()->activeMinutes([$this->fingerprint], 'beta'))->toBe([$this->fingerprint => 1])
@@ -146,7 +146,7 @@ describe('in a scope', function () {
     });
 
     it('keeps the status of the group, reopened by another scope', function () {
-        DB::table(ExceptionsModule::GROUPS)->where('signature', $this->fingerprint)->update(['resolved_at' => '2026-03-01 11:00:00']);
+        DB::table(ExceptionsModule::GROUPS)->where('fingerprint', $this->fingerprint)->update(['resolved_at' => '2026-03-01 11:00:00']);
 
         expect(exceptionQueries()->group($this->fingerprint, 'alpha')->resolved_at)->toBeNull()
             ->and(collect(exceptionQueries()->groups(['scope' => 'alpha', 'status' => 'unresolved'])->items())->pluck('fingerprint'))->toContain($this->fingerprint)
@@ -209,7 +209,7 @@ describe('active minutes', function () {
     beforeEach(function () {
         Date::setTestNow('2026-03-01 12:00:30');
         $this->occur = fn (string $fingerprint, string $at) => DB::table(ExceptionsModule::OCCURRENCES)->insert([
-            'kind' => 'exception', 'signature' => $fingerprint, 'recorded_at' => $at, 'message' => 'x', 'body' => '[]',
+            'kind' => 'exceptions', 'fingerprint' => $fingerprint, 'recorded_at' => $at, 'message' => 'x', 'body' => '[]',
         ]);
     });
 

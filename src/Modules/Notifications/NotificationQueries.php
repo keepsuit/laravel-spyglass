@@ -114,7 +114,7 @@ class NotificationQueries
         }
 
         if (isset($filters['class'])) {
-            $query->where('signature', NotificationsModule::signature($filters['class']));
+            $query->where('fingerprint', NotificationsModule::fingerprint($filters['class']));
         }
 
         if (isset($filters['scope'])) {
@@ -185,7 +185,7 @@ class NotificationQueries
     protected function sendsTable(): Builder
     {
         return $this->spyglass->connection()->table(NotificationsModule::ENTRIES)
-            ->select(['id', 'signature', 'tag as outcome', 'message', 'body', 'recorded_at', 'source_type', 'source', 'source_id', 'scope', 'context'])
+            ->select(['id', 'fingerprint', 'tag as outcome', 'message', 'body', 'recorded_at', 'source_type', 'source', 'source_id', 'scope', 'context'])
             ->where('kind', NotificationsModule::KIND);
     }
 }

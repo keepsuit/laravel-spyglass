@@ -4,6 +4,37 @@ All notable changes to `laravel-spyglass` will be documented in this file.
 
 ## [Unreleased](https://github.com/keepsuit/laravel-spyglass/compare/v0.5.0...HEAD)
 
+### Upgrade
+
+Any 0.x installation upgrades to 0.6 in one step: publishing the migrations adds those it lacks, and `migrate` runs them in order. An installation older than 0.5 also follows the upgrade notes of the versions in between. Spyglass 1.0 will ship a single migration and upgrade from 0.6 only.
+
+Publish and run the new migrations (`php artisan vendor:publish --tag=spyglass-migrations`, then `php artisan migrate`): `update_spyglass_tables_for_0_6` renames `signature` to `fingerprint` in `spyglass_entries` and `spyglass_groups`, with the indexes that contain it, renames the kinds of the stored rows `exception` to `exceptions`, `log` to `logs` and `request-trace` to `request-traces`, and adds the `ref` column to `spyglass_entries`. The kinds are renamed in chunks, so it takes longer on a large `spyglass_entries`, and building the index on `ref` blocks writes to `spyglass_entries` on PostgreSQL while it builds. Run it during a deploy with the processes that record to Spyglass stopped (web, queue workers, scheduler), or accept losing the entries they write meanwhile: those of processes still running an older version fail once the columns are renamed. Each step commits on its own: after a failure, fix the cause and run `migrate` again, and the migration resumes where it stopped. Its `down()` restores the 0.5 schema and kinds. The migrations already published stay as they are.
+
+A custom module that writes the shared tables must use `fingerprint` in place of `signature`, and read the exception occurrences, log entries and request traces under their new kinds.
+
+Three environment variables are renamed: `SPYGLASS_REQUEST_TRACE_RULES` to `SPYGLASS_REQUEST_TRACES_RULES`, `SPYGLASS_SLACK_WEBHOOK` to `SPYGLASS_ALERTS_SLACK` and `SPYGLASS_ADVISORIES_ENABLED` to `SPYGLASS_HEALTH_ADVISORIES_ENABLED`. In the queue module options, `retention.aggregates` becomes `retention.counters` and `aggregate_by_scope` becomes `counters_by_scope`. Rename them in a published config file too: with the old option names the queue counters are no longer pruned and are never kept per scope, and the file keeps reading the old variables.
+
+`spyglass:exception {fingerprint}`, the hidden alias of `spyglass:exceptions {fingerprint}`, is removed.
+
+### Added
+
+- **Failed call links.** An exception thrown for a stored failed call, such as the `RequestException` of `->throw()` or a `ConnectionException`, even when wrapped by the application, takes the failed call's `ref`. Its occurrence links to the failed call on the exception group page, and the failed call links to its exception group, when both are stored and the other module is enabled.
+
+### Changed
+
+- **Shared tables.** `signature` becomes `fingerprint` in `spyglass_entries` and `spyglass_groups`. `spyglass_entries` gains `ref`, a ULID shared by entries recorded together (26 characters, indexed). The shipped kinds follow their module names: `exceptions`, `logs` and `request-traces`. The glossary's fingerprint is the identity of any group.
+- A custom module can be named `exception`, `log` or `request-trace`: only `heartbeat` stays reserved among the kinds. It cannot be named `database`, `cache` or `package`, the prefixes of the Health module's own check keys.
+- The `Spyglass` methods meant for custom modules (`insert`, `upsert`, `captureContext`, `storageAvailable`, `utc` and `stamp`) are marked experimental, and the middleware and alert notification classes internal.
+- The request traces report lists the entries of the exceptions and logs modules under their new kinds, `exceptions` and `logs`.
+
+### Removed
+
+- The hidden `spyglass:exception` command: use `spyglass:exceptions {fingerprint}`.
+
+### Experimental API
+
+The shared tables change shape: `signature` becomes `fingerprint`, `spyglass_entries` gains `ref`, and the shipped kinds are plural.
+
 ## [v0.5.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.4.0...v0.5.0) - 2026-12-14
 
 ### Upgrade

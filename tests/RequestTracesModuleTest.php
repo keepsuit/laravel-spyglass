@@ -38,7 +38,7 @@ function traceRule(array $rule): int
  */
 function requestTraces(): array
 {
-    return DB::table(Sources::ENTRIES)->where('kind', 'request-trace')->orderBy('id')->get()
+    return DB::table(Sources::ENTRIES)->where('kind', 'request-traces')->orderBy('id')->get()
         ->map(fn ($row) => ['body' => json_decode($row->body, true)] + (array) $row)
         ->all();
 }
@@ -313,10 +313,10 @@ it('prunes request traces after a day when the module entry leaves the retention
     config()->set(moduleKey('request-traces'), ['enabled' => true]);
     Date::setTestNow('2026-03-03 12:00:00');
     foreach (['2026-03-01 11:00:00', '2026-03-03 11:00:00'] as $at) {
-        DB::table(Sources::ENTRIES)->insert(['kind' => 'request-trace', 'signature' => sha1('x'), 'message' => 'GET /', 'recorded_at' => $at, 'source_type' => 'request']);
+        DB::table(Sources::ENTRIES)->insert(['kind' => 'request-traces', 'fingerprint' => sha1('x'), 'message' => 'GET /', 'recorded_at' => $at, 'source_type' => 'request']);
     }
 
     $this->artisan('spyglass:prune')->assertSuccessful();
 
-    expect(DB::table(Sources::ENTRIES)->where('kind', 'request-trace')->pluck('recorded_at')->map(fn ($at) => substr($at, 0, 19))->all())->toBe(['2026-03-03 11:00:00']);
+    expect(DB::table(Sources::ENTRIES)->where('kind', 'request-traces')->pluck('recorded_at')->map(fn ($at) => substr($at, 0, 19))->all())->toBe(['2026-03-03 11:00:00']);
 });

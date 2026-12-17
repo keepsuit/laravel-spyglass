@@ -258,17 +258,17 @@ final class Sources
     }
 
     /**
-     * Count `$source` for the exception group, log message or call group `$signature`: the origins of each, exactly.
+     * Count `$source` for the exception group, log message or call group `$fingerprint`: the origins of each, exactly.
      *
-     * @param  'exception'|'log'|'http-calls'  $kind
+     * @param  'exceptions'|'logs'|'http-calls'  $kind
      * @param  array{source_type: string, name: string}  $source
      */
-    public function count(string $kind, string $signature, array $source): void
+    public function count(string $kind, string $fingerprint, array $source): void
     {
         // Keyed by digest: a prefix that fits the index would merge long routes.
         Spyglass::upsert(self::GROUPS, [
             'kind' => $kind,
-            'signature' => $signature,
+            'fingerprint' => $fingerprint,
             'source_type' => $source['source_type'],
             'source_hash' => sha1($source['name']),
         ], values: [
@@ -278,16 +278,16 @@ final class Sources
     }
 
     /**
-     * The sources of `$signature`, most frequent first.
+     * The sources of `$fingerprint`, most frequent first.
      *
-     * @param  'exception'|'log'|'http-calls'  $kind
+     * @param  'exceptions'|'logs'|'http-calls'  $kind
      * @return array<int, stdClass> with `source_type`, `source`, `count` and `last_seen_at`
      */
-    public function of(string $kind, string $signature, int $limit = 100): array
+    public function of(string $kind, string $fingerprint, int $limit = 100): array
     {
         return Spyglass::connection()->table(self::GROUPS)
             ->where('kind', $kind)
-            ->where('signature', $signature)
+            ->where('fingerprint', $fingerprint)
             ->where('source_type', '!=', '')
             ->orderByDesc('count')
             ->orderBy('source')
