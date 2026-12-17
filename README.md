@@ -63,7 +63,7 @@ php artisan vendor:publish --tag="spyglass-migrations"
 php artisan migrate
 ```
 
-When upgrading, publish the tag again and run `php artisan migrate`: it adds the migrations of the new version, such as `update_spyglass_tables_for_0_6` from 0.6, and leaves those already published as they are. An installation older than 0.5 upgrades to 0.5 and runs its migrations before upgrading to 0.6. The [changelog](CHANGELOG.md) lists the steps of each version.
+When upgrading, publish the tag again and run `php artisan migrate`: it adds the migrations of the new version, such as `create_spyglass_alerts_table` from 0.3 or `update_spyglass_tables_for_0_6` from 0.6, and leaves those already published as they are, so any `0.x` installation upgrades in one step. The [changelog](CHANGELOG.md) lists the steps of each version.
 
 The tables are created on the `SPYGLASS_DB_CONNECTION` connection, or on the default connection when it is not set. In a multi-tenant application, keep the migration with the central migrations (for example `database/migrations`, not a tenant migrations path): Spyglass stores the entries of every tenant in one place, filterable by scope.
 
