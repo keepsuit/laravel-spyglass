@@ -652,7 +652,7 @@ class QueueModule extends Module
         return [
             // On redis a delayed job reaching the head reads stuck for a moment; a worker restart, for a few minutes.
             new Condition('stuck', $this->stuckQueues(...), grace: 15),
-            new Condition('failed_jobs', $this->failedJobs(...), recovery: false, events: $this->failedJobCounts(...), cooldown: 1440),
+            new Condition('failed_jobs', $this->failedJobs(...), recovery: false, counts: $this->failedJobCounts(...), cooldown: 1440),
         ];
     }
 

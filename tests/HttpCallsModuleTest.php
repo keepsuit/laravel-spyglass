@@ -404,7 +404,7 @@ it('counts a burst of failed calls within a minute as one minute, never alerting
     $this->artisan('spyglass:digest')->assertSuccessful();
 
     Notification::assertSentOnDemandTimes(AlertNotification::class, 0);
-    Notification::assertSentOnDemand(DigestNotification::class, fn (DigestNotification $digest) => $digest->events === ['GET api.stripe.com 503: failed in 1 minute']);
+    Notification::assertSentOnDemand(DigestNotification::class, fn (DigestNotification $digest) => $digest->counts === ['GET api.stripe.com 503: failed in 1 minute']);
 });
 
 it('counts the failed calls of several sources in the same minute as one minute', function () {

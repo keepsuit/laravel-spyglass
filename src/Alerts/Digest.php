@@ -82,21 +82,21 @@ class Digest
             }
         }
 
-        $events = [];
+        $counts = [];
 
         foreach ($conditions as $id => $condition) {
             try {
-                array_push($events, ...($condition->events === null ? [] : ($condition->events)(Date::now()->subDay())));
+                array_push($counts, ...($condition->counts === null ? [] : ($condition->counts)(Date::now()->subDay())));
             } catch (Throwable $e) {
-                $this->spyglass->report("Spyglass could not read the {$id} events for the digest", $e);
+                $this->spyglass->report("Spyglass could not read the {$id} counts for the digest", $e);
             }
         }
 
-        if ($open === [] && $events === [] && $resolved === []) {
+        if ($open === [] && $counts === [] && $resolved === []) {
             return false;
         }
 
-        (new AnonymousNotifiable)->route('mail', $route)->notifyNow(new DigestNotification($open, $events, $resolved, $muted->count()));
+        (new AnonymousNotifiable)->route('mail', $route)->notifyNow(new DigestNotification($open, $counts, $resolved, $muted->count()));
 
         // Sent: a key left over is reported again by the next digest, never a reason to fail.
         foreach ($reported as $id => $closedAt) {

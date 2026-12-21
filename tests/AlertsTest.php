@@ -708,7 +708,7 @@ describe('failed jobs', function () {
         $this->artisan('spyglass:digest')->assertSuccessful();
 
         expect(sentDigest()->open)->toBe([])
-            ->and(sentDigest()->events)->toBe(['App\Jobs\Regrab: 2 failed jobs']);
+            ->and(sentDigest()->counts)->toBe(['App\Jobs\Regrab: 2 failed jobs']);
     });
 
     it('keeps a key cooling down for its configured cooldown, past the retention of the alerts', function () {
@@ -755,8 +755,8 @@ describe('failed jobs', function () {
         $this->artisan('spyglass:digest')->assertSuccessful();
 
         expect(sentAlerts())->toBe(['[Shop] Failed jobs: App\Jobs\Critical'])
-            ->and(sentDigest()->events)->toHaveCount(102)
-            ->and(sentDigest()->events)->toContain('App\Jobs\Critical: 1 failed job');
+            ->and(sentDigest()->counts)->toHaveCount(102)
+            ->and(sentDigest()->counts)->toContain('App\Jobs\Critical: 1 failed job');
     });
 
     it('does not count failed jobs older than 15 minutes toward the threshold', function () {
@@ -839,7 +839,7 @@ it('alerts for log messages at critical and above, once enabled, and sends no re
 
     expect(sentAlerts())->toBe(['[Shop] Critical log: Payment gateway down'])
         ->and(alertRow('logs.critical')->status)->toBe('cooldown')
-        ->and(sentDigest()->events)->toBe(['Critical log: Payment gateway down: at least 1 entries']);
+        ->and(sentDigest()->counts)->toBe(['Critical log: Payment gateway down: at least 1 entries']);
 });
 
 describe('reminders', function () {
@@ -1331,7 +1331,7 @@ describe('custom modules', function () {
         AlertingModule::$results = ['api' => false];
         monitorEveryMinute(6);
         // Between the digest's read and its cleanup, the key fails again and recovers within its grace period.
-        AlertingModule::$conditions = [new Condition('down', fn () => AlertingModule::$results, grace: 2, events: function () use ($alert) {
+        AlertingModule::$conditions = [new Condition('down', fn () => AlertingModule::$results, grace: 2, counts: function () use ($alert) {
             AlertingModule::$results = ['api' => $alert];
             app(Monitor::class)->run();
             $this->travel(1)->minutes();
@@ -1982,7 +1982,7 @@ describe('digest', function () {
         $digest = sentDigest();
 
         expect($digest->open)->toBe(['Deploy failed: api (muted)', 'Scheduled task failed: backup:run'])
-            ->and($digest->events)->toBe(['backup:run: 1 failed run', 'App\Jobs\SendInvoice: 1 failed job'])
+            ->and($digest->counts)->toBe(['backup:run: 1 failed run', 'App\Jobs\SendInvoice: 1 failed job'])
             ->and($digest->resolved)->toBe(['Deploy recovered: web (failed for <1s from 2026-03-01 12:00:00 UTC)'])
             ->and($digest->muted)->toBe(1)
             ->and($digest->subject())->toBe('[Shop] Spyglass daily digest: 2 open, 1 resolved')
@@ -2047,7 +2047,7 @@ describe('digest', function () {
         $this->artisan('spyglass:digest')->assertSuccessful();
 
         expect(sentDigest()->open)->toBe(['Deploy failed: api (muted)'])
-            ->and(sentDigest()->events)->toBe([])
+            ->and(sentDigest()->counts)->toBe([])
             ->and(sentDigest()->resolved)->toBe([]);
     });
 

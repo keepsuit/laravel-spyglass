@@ -15,12 +15,12 @@ class DigestNotification extends Notification
 {
     /**
      * @param  list<string>  $open  subjects of the alerts still open
-     * @param  list<string>  $events  of the last 24 hours, grouped with counts
+     * @param  list<string>  $counts  of the last 24 hours, grouped with counts
      * @param  list<string>  $resolved  subjects of the recoveries since the last digest
      */
     public function __construct(
         public readonly array $open,
-        public readonly array $events,
+        public readonly array $counts,
         public readonly array $resolved,
         public readonly int $muted,
     ) {}
@@ -50,7 +50,7 @@ class DigestNotification extends Notification
     {
         $mail = (new MailMessage)->subject($this->subject())->greeting($this->subject());
 
-        foreach (['Open alerts' => $this->open, 'Last 24 hours' => $this->events, 'Resolved since the last digest' => $this->resolved] as $title => $lines) {
+        foreach (['Open alerts' => $this->open, 'Last 24 hours' => $this->counts, 'Resolved since the last digest' => $this->resolved] as $title => $lines) {
             if ($lines !== []) {
                 $mail->line("**{$title}**")->lines($lines);
             }

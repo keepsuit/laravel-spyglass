@@ -876,7 +876,7 @@ class ScheduleModule extends Module
 
     public function alerts(): array
     {
-        return [new Condition('failing', $this->failingTasks(...), severity: Severity::Digest, events: $this->failedRunCounts(...))];
+        return [new Condition('failing', $this->failingTasks(...), severity: Severity::Digest, counts: $this->failedRunCounts(...))];
     }
 
     /**

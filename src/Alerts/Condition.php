@@ -26,7 +26,7 @@ final readonly class Condition
      * @param  Closure(list<string> $failing, CarbonInterface $since, int $limit): array<string, Alert|false|null>  $evaluate
      * @param  int  $grace  minutes a key must stay failing before it alerts
      * @param  bool  $recovery  whether a recovered key is reported in the digest: false for a condition counting events
-     * @param  (Closure(CarbonInterface $since): list<string>)|null  $events  the digest lines of its events since `$since`, grouped with counts
+     * @param  (Closure(CarbonInterface $since): list<string>)|null  $counts  the digest lines of what happened since `$since`, grouped with counts
      * @param  ?int  $cooldown  minutes after a notification before the same key is sent again, ignored with `$recovery`:
      *                          a condition with a state has none
      */
@@ -37,7 +37,7 @@ final readonly class Condition
         public int $grace = 0,
         public Severity $severity = Severity::Immediate,
         public bool $recovery = true,
-        public ?Closure $events = null,
+        public ?Closure $counts = null,
         ?int $cooldown = null,
     ) {
         $this->cooldown = $recovery ? null : $cooldown;
@@ -66,7 +66,7 @@ final readonly class Condition
             is_numeric($grace) ? max(0, (int) $grace) : $this->grace,
             $severity ?? $this->severity,
             $this->recovery,
-            $this->events,
+            $this->counts,
             is_numeric($cooldown) ? max(0, (int) $cooldown) : $this->cooldown,
         );
     }

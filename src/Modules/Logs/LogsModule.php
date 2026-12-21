@@ -155,7 +155,7 @@ class LogsModule extends Module
 
     public function alerts(): array
     {
-        return [new Condition('critical', $this->criticalMessages(...), enabledByDefault: false, recovery: false, events: $this->criticalCounts(...), cooldown: 1440)];
+        return [new Condition('critical', $this->criticalMessages(...), enabledByDefault: false, recovery: false, counts: $this->criticalCounts(...), cooldown: 1440)];
     }
 
     /**

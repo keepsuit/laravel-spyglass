@@ -43,7 +43,7 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 
 ### Changed
 
-- `Condition::$confirm` is replaced by `Condition::$grace`, `$severity`, `$recovery`, `$events` and `$cooldown`, and `Alert` takes an optional `$severity` (experimental API).
+- `Condition::$confirm` is replaced by `Condition::$grace`, `$severity`, `$recovery`, `$counts` and `$cooldown`, and `Alert` takes an optional `$severity` (experimental API).
 - The `state` of an alert notification's `toArray()` is `failing` or `reminder`: `resolved` is no longer sent.
 
 ## [v1.0.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.6.0...v1.0.0) - 2026-12-17

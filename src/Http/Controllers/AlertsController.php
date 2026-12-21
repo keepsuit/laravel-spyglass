@@ -82,7 +82,7 @@ class AlertsController extends Controller
                 Widget::field('notified_at', 'Last notified', 'datetime'),
                 Widget::field('cooldown_until', 'Cooldown until', 'datetime'),
                 Widget::field('muted', 'Muted', 'boolean'),
-            ], $cooling, actions: $mute, empty: 'No key cooling down.', note: 'A key counting events is not sent again until its cooldown expires; its events are counted in the digest.'),
+            ], $cooling, actions: $mute, empty: 'No key cooling down.', note: 'A key cooling down is not sent again until its cooldown expires; its failures meanwhile are counted in the digest.'),
             Widget::table('resolved', 'Resolved since the last digest', [
                 Widget::field('resolved_link', 'Alert', 'link'),
                 Widget::field('condition', 'Condition', 'code'),
