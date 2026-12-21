@@ -43,7 +43,7 @@ class AlertsController extends Controller
 
         if (($report = $this->agent($request, 'Alerts', fn () => [
             'open' => array_map(fn (array $row) => array_intersect_key($row, array_flip(['condition', 'key', 'key_hash', 'subject', 'severity', 'since', 'ok_since', 'muted'])), $open),
-            'resolved' => array_map(fn (array $row) => array_intersect_key($row, array_flip(['condition', 'key', 'resolved', 'ok_since'])), $resolved),
+            'resolved' => array_map(fn (array $row) => array_intersect_key($row, array_flip(['condition', 'key', 'resolved', 'since', 'ok_since'])), $resolved),
             'muted' => array_map(fn (array $mute) => array_intersect_key($mute, array_flip(['condition', 'key', 'key_hash', 'until', 'created_at'])), $muted),
         ])) !== null) {
             return $report;
@@ -63,6 +63,7 @@ class AlertsController extends Controller
             Widget::table('resolved', 'Resolved since the last digest', [
                 Widget::field('resolved_link', 'Alert', 'link'),
                 Widget::field('condition', 'Condition', 'code'),
+                Widget::field('since', 'Failing since', 'datetime'),
                 Widget::field('ok_since', 'Ok since', 'datetime'),
             ], $resolved, empty: 'Nothing resolved since the last digest.'),
             Widget::table('muted', 'Muted keys', [

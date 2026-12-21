@@ -353,7 +353,7 @@ describe('dashboard and agents', function () {
     });
 });
 
-it('alerts per call group at 3 failed calls within 15 minutes once enabled, and sends no recovery', function () {
+it('alerts per call group at 3 failed calls within 15 minutes, and sends no recovery', function () {
     Notification::fake();
     Date::setTestNow('2026-03-01 12:00:00');
     config()->set('spyglass.alerts.channels', ['mail' => 'ops@example.com']);
@@ -368,8 +368,6 @@ it('alerts per call group at 3 failed calls within 15 minutes once enabled, and 
     };
 
     $call();
-    $this->artisan('spyglass:monitor')->assertSuccessful();
-    config()->set(moduleKey('http-calls').'.alerts.failing', true);
     $this->artisan('spyglass:monitor')->assertSuccessful();
 
     expect($subjects())->toBe([]);
@@ -388,7 +386,7 @@ it('alerts per call group at 3 failed calls within 15 minutes once enabled, and 
     }
 
     expect($subjects())->toBe(['[Laravel] Failing HTTP calls: GET api.stripe.com 503'])
-        ->and(DB::table('spyglass_alerts')->count())->toBe(0);
+        ->and(DB::table('spyglass_alerts')->pluck('status')->all())->toBe(['cooldown']);
 });
 
 it('alerts for a call group at its own threshold', function () {

@@ -193,7 +193,7 @@ class HttpCallsModule extends Module
 
     public function alerts(): array
     {
-        return [new Condition('failing', $this->failingGroups(...), enabledByDefault: false, recovery: false, events: $this->failedCallCounts(...))];
+        return [new Condition('failing', $this->failingGroups(...), recovery: false, events: $this->failedCallCounts(...), cooldown: 1440)];
     }
 
     /**

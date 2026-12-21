@@ -17,4 +17,7 @@ enum AlertStatus: string
 
     /** Recovered, kept until the next digest reports it. */
     case Closed = 'closed';
+
+    /** Recovered, for a condition counting events: kept with its `notified` until its cooldown expires. */
+    case Cooldown = 'cooldown';
 }

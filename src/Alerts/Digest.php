@@ -6,6 +6,7 @@ use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
+use Keepsuit\Spyglass\Support\Text;
 use stdClass;
 use Throwable;
 
@@ -56,7 +57,7 @@ class Digest
         })->all());
 
         $closed = $rows->where('status', AlertStatus::Closed->value);
-        $resolved = array_values($closed->map(fn (stdClass $row) => (string) json_decode($row->alert, true)['resolved'])->all());
+        $resolved = array_values($closed->map(self::resolved(...))->all());
 
         $events = [];
 
@@ -78,5 +79,26 @@ class Digest
         $this->spyglass->connection()->table(Monitor::TABLE)->whereIn('id', $closed->pluck('id')->all())->where('status', AlertStatus::Closed)->delete();
 
         return true;
+    }
+
+    /**
+     * With how long it failed, and whether it was never sent: a key can recover within its grace period.
+     */
+    protected static function resolved(stdClass $row): string
+    {
+        /** @var StoredAlert $alert */
+        $alert = json_decode($row->alert, true);
+        $details = [];
+
+        if (($alert['since'] ?? null) !== null && ($alert['ok_since'] ?? null) !== null) {
+            $seconds = Date::parse($alert['since'], 'UTC')->diffInSeconds(Date::parse($alert['ok_since'], 'UTC'));
+            $details[] = 'failed for '.Text::interval($seconds).' from '.Text::datetime($alert['since']);
+        }
+
+        if (($alert['severity'] ?? Severity::Immediate->value) === Severity::Immediate->value && json_decode($row->notified, true) === []) {
+            $details[] = 'not notified';
+        }
+
+        return $alert['resolved'].($details === [] ? '' : ' ('.implode(', ', $details).')');
     }
 }

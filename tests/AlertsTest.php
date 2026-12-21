@@ -540,7 +540,7 @@ it('alerts for a health check in error for a minute, and sends nothing when it r
         monitor();
 
         expect(sentAlerts())->toBe([])
-            ->and(alertRow('health.error'))->toBeNull();
+            ->and(alertRow('health.error')->status)->toBe('closed');
 
         config()->set('app.debug', true);
         monitorEveryMinute(2);
@@ -641,9 +641,7 @@ it('sends only the first line of a message, never a stack trace in it', function
 });
 
 describe('failed jobs', function () {
-    beforeEach(fn () => config()->set(moduleKey('queue').'.alerts.failed_jobs', true));
-
-    it('alerts per job class at 3 failed jobs within 15 minutes, once enabled, and sends no recovery', function () {
+    it('alerts per job class at its first failed job, and sends no recovery', function () {
         config()->set(moduleKey('queue').'.alerts.failed_jobs', false);
         alertFailedJob('1', 'App\Jobs\SendInvoice');
 
@@ -653,22 +651,70 @@ describe('failed jobs', function () {
 
         config()->set(moduleKey('queue').'.alerts.failed_jobs', true);
         monitor();
-        alertFailedJob('2', 'App\Jobs\SendInvoice');
-        alertFailedJob('3', 'App\Jobs\SyncStock');
-        monitor();
-
-        expect(sentAlerts())->toBe([]);
-
-        alertFailedJob('4', 'App\Jobs\SendInvoice');
-        monitor();
         $this->travel(61)->minutes();
         monitorEveryMinute(6);
 
         expect(sentAlerts())->toBe(['[Shop] Failed jobs: App\Jobs\SendInvoice'])
-            ->and(DB::table('spyglass_alerts')->count())->toBe(0);
+            ->and(alertRow('queue.failed_jobs')->status)->toBe('cooldown');
+    });
+
+    it('sends a job class at most once per cooldown, while its failed jobs keep counting in the digest', function () {
+        $failAt = function (string $at) {
+            $this->travelTo(Date::parse($at, 'UTC'));
+            alertFailedJob($at, 'App\Jobs\Regrab');
+            monitor();
+            $this->travel(61)->minutes();
+            monitorEveryMinute(6);
+
+            return count(sentAlerts());
+        };
+
+        expect($failAt('2026-12-19 17:57:00'))->toBe(1)
+            ->and($failAt('2026-12-20 12:06:00'))->toBe(1)
+            ->and($failAt('2026-12-20 21:11:00'))->toBe(2)
+            ->and($failAt('2026-12-21 15:13:00'))->toBe(2);
+
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentDigest()->open)->toBe([])
+            ->and(sentDigest()->events)->toBe(['App\Jobs\Regrab: 2 failed jobs']);
+    });
+
+    it('keeps a key cooling down for its configured cooldown, past the retention of the alerts', function () {
+        config()->set(moduleKey('queue').'.alerts.failed_jobs', ['cooldown' => 2880]);
+        $fail = function (string $uuid) {
+            alertFailedJob($uuid, 'App\Jobs\SendInvoice');
+            monitor();
+            $this->travel(61)->minutes();
+            monitorEveryMinute(6);
+        };
+
+        $fail('1');
+        $this->travel(30)->hours();
+        $fail('2');
+
+        expect(sentAlerts())->toBe(['[Shop] Failed jobs: App\Jobs\SendInvoice'])
+            ->and(alertRow('queue.failed_jobs')->status)->toBe('cooldown');
+
+        $this->travel(17)->hours();
+        $fail('3');
+
+        expect(sentAlerts())->toHaveCount(2);
+    });
+
+    it('does not send again an alert stored before its start was', function () {
+        $alert = ['subject' => 'Failed jobs: App\Jobs\SendInvoice', 'resolved' => 'No failed jobs', 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null];
+        DB::table('spyglass_alerts')->insert(['condition' => 'queue.failed_jobs', 'key_hash' => sha1('App\Jobs\SendInvoice'), 'key' => 'App\Jobs\SendInvoice', 'status' => 'failing', 'alert' => json_encode($alert), 'notified' => json_encode(['mail' => '2026-02-27 13:00:00.000']), 'evaluated_at' => '2026-03-01 11:59:00.000']);
+        alertFailedJob('1', 'App\Jobs\SendInvoice');
+
+        monitor();
+
+        expect(sentAlerts())->toBe([])
+            ->and(json_decode(alertRow('queue.failed_jobs')->alert, true)['since'])->toBe('2026-02-27 13:00:00.000');
     });
 
     it('does not count failed jobs older than 15 minutes toward the threshold', function () {
+        config()->set(moduleKey('queue').'.alerts.failed_jobs', ['threshold' => 3]);
         alertFailedJob('1', 'App\Jobs\SendInvoice', '2026-03-01 11:40:00');
         alertFailedJob('2', 'App\Jobs\SendInvoice', '2026-03-01 11:50:00');
         alertFailedJob('3', 'App\Jobs\SendInvoice');
@@ -728,7 +774,7 @@ it('sends only the conditions on by default when a module has no alerts option',
 
     monitor();
 
-    expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException']);
+    expect(sentAlerts())->toBe(['[Shop] New exception: RuntimeException', '[Shop] Failed jobs: App\Jobs\SendInvoice']);
 });
 
 it('alerts for log messages at critical and above, once enabled, and sends no recovery', function () {
@@ -743,8 +789,11 @@ it('alerts for log messages at critical and above, once enabled, and sends no re
     $this->travel(61)->minutes();
     monitorEveryMinute(6);
 
+    $this->artisan('spyglass:digest')->assertSuccessful();
+
     expect(sentAlerts())->toBe(['[Shop] Critical log: Payment gateway down'])
-        ->and(DB::table('spyglass_alerts')->count())->toBe(0);
+        ->and(alertRow('logs.critical')->status)->toBe('cooldown')
+        ->and(sentDigest()->events)->toBe(['Critical log: Payment gateway down: at least 1 entries']);
 });
 
 describe('reminders', function () {
@@ -1437,7 +1486,7 @@ describe('custom modules', function () {
         monitor();
 
         expect(sentAlerts())->toBe([])
-            ->and(alertRow('alerting.down'))->toBeNull();
+            ->and(alertRow('alerting.down')->status)->toBe('closed');
     });
 
     it('alerts once a key failed for its whole grace period', function () {
@@ -1604,7 +1653,7 @@ describe('mutes', function () {
 describe('digest', function () {
     it('mails the open alerts, the events of the last day, the resolved alerts and the muted keys, then forgets the resolved', function () {
         config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]);
-        config()->set(moduleKey('queue').'.alerts.failed_jobs', true);
+        config()->set(moduleKey('queue').'.alerts.failed_jobs', ['threshold' => 2]);
         alertFailedJob('1', 'App\Jobs\SendInvoice');
         alertTask('backup:run');
         alertRun('backup:run', 'failed', '2026-03-01 03:00:00');
@@ -1619,11 +1668,25 @@ describe('digest', function () {
 
         expect($digest->open)->toBe(['Deploy failed: api (muted)', 'Scheduled task failed: backup:run'])
             ->and($digest->events)->toBe(['backup:run: 1 failed runs', 'App\Jobs\SendInvoice: 1 failed jobs'])
-            ->and($digest->resolved)->toBe(['Deploy recovered: web'])
+            ->and($digest->resolved)->toBe(['Deploy recovered: web (failed for <1s from 2026-03-01 12:00:00 UTC)'])
             ->and($digest->muted)->toBe(1)
             ->and($digest->subject())->toBe('[Shop] Spyglass daily digest: 2 open, 1 resolved')
             ->and($digest->toMail(new AnonymousNotifiable)->actionUrl)->toBe('http://localhost/spyglass/alerts')
             ->and(DB::table('spyglass_alerts')->pluck('status')->all())->toBe(['failing', 'failing']);
+    });
+
+    it('lists a key that recovered within its grace period, with how long it failed', function () {
+        config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]);
+        AlertingModule::$grace = 5;
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        monitorEveryMinute(2);
+        AlertingModule::$results = ['api' => false];
+        monitor();
+
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentAlerts())->toBe([])
+            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~2m from 2026-03-01 12:00:00 UTC, not notified)']);
     });
 
     it('is skipped when there is nothing to report, even with muted keys', function () {

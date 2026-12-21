@@ -19,9 +19,9 @@ use Throwable;
 
 /**
  * Evaluates the alert conditions of the enabled modules and notifies the `alerts.channels` of an immediate alert once
- * its key has failed for its grace period, and again after `alerts.remind_after` hours, unless the key is muted. A key
- * is resolved after reading ok for `SETTLE` minutes, without a notification: the digest reports it. A condition is
- * stored as `{module}.{name}`.
+ * its key has failed for its grace period, and again after `alerts.remind_after` hours, unless the key is muted or, for a
+ * condition counting events, cooling down. A key is resolved after reading ok for `SETTLE` minutes, without a
+ * notification: the digest reports it. A condition is stored as `{module}.{name}`.
  *
  * @phpstan-type StoredAlert array{subject: string, resolved: string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity?: string, since?: ?string, ok_since?: ?string}
  *
@@ -184,7 +184,7 @@ class Monitor
     /**
      * Before the evaluation, so a key back on this run is a new failure. After an outage longer than `FORGET_AFTER`
      * the keys are restamped instead: they are still open, and their retention restarts from this run. A closed key
-     * is kept until the digest reports it, at most twice as long.
+     * is kept until the digest reports it, at most twice as long, and a cooling down key until its cooldown expires.
      *
      * @param  list<string>  $conditions  enabled
      */
@@ -200,30 +200,41 @@ class Monitor
             ->where(fn (Builder $query) => $query
                 ->whereNotIn('condition', $conditions)
                 ->orWhere(fn (Builder $query) => $query
-                    ->where('status', '!=', AlertStatus::Closed)
+                    ->whereNotIn('status', [AlertStatus::Closed, AlertStatus::Cooldown])
                     ->where('evaluated_at', '<', Spyglass::stamp(Date::now()->subHours(self::FORGET_AFTER))))
-                ->orWhere('evaluated_at', '<', Spyglass::stamp(Date::now()->subHours(self::FORGET_AFTER * 2))))
+                ->orWhere(fn (Builder $query) => $query
+                    ->where('status', AlertStatus::Closed)
+                    ->where('evaluated_at', '<', Spyglass::stamp(Date::now()->subHours(self::FORGET_AFTER * 2)))))
             ->delete();
 
         app(Mutes::class)->prune();
     }
 
     /**
-     * Keys read as unknown: a pending key starts its grace period anew, and a settling key its settling.
+     * Keys read as unknown: a pending key starts its grace period anew, and a settling key its settling. A pending key
+     * keeps the notifications its cooldown counts from.
      *
      * @param  list<string>  $conditions
      */
     protected function unknown(array $conditions): void
     {
-        $this->table()->whereIn('condition', $conditions)->where('status', AlertStatus::Pending)->delete();
-
-        foreach ($this->table()->whereIn('condition', $conditions)->where('status', AlertStatus::Failing)->get() as $row) {
-            $this->unsettle($row);
+        foreach ($this->table()->whereIn('condition', $conditions)->whereIn('status', [AlertStatus::Pending, AlertStatus::Failing])->get() as $row) {
+            $this->unknownKey($row);
         }
     }
 
-    protected function unsettle(stdClass $row): void
+    protected function unknownKey(stdClass $row): void
     {
+        if ($row->status === AlertStatus::Pending->value) {
+            if (json_decode($row->notified, true) === []) {
+                $this->table()->where('id', $row->id)->delete();
+            } else {
+                $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Cooldown]);
+            }
+
+            return;
+        }
+
         /** @var StoredAlert $alert */
         $alert = json_decode($row->alert, true);
 
@@ -239,6 +250,14 @@ class Monitor
     protected function update(string $id, Condition $condition, array $channels): void
     {
         $rows = $this->rows($id);
+
+        foreach ($rows as $key => $row) {
+            if ($row->status === AlertStatus::Cooldown->value && ! $this->cooling($row, $condition)) {
+                $this->table()->where('id', $row->id)->delete();
+                $rows->forget($key);
+            }
+        }
+
         $open = array_values($rows->filter(fn (stdClass $row) => self::open($row))->keys()->map(strval(...))->all());
         $results = ($condition->evaluate)($open, Date::now()->subMinutes(self::WINDOW), self::LIMIT);
         $started = 0;
@@ -280,22 +299,31 @@ class Monitor
                 }
 
                 $rows->forget($key);
-                $alert['since'] = $fresh ? Spyglass::stamp(Date::now()) : ($stored['since'] ?? Spyglass::stamp(Date::now()));
+                /** @var array<string, string> $notified */
+                $notified = $row === null || ($fresh && $condition->cooldown === null) ? [] : (array) json_decode($row->notified, true);
+                // An alert stored before `since` existed started by its first notification at the latest.
+                $alert['since'] = $fresh ? Spyglass::stamp(Date::now()) : ($stored['since'] ?? ($notified === [] ? Spyglass::stamp(Date::now()) : min($notified)));
 
                 if (($fresh || $row->status === AlertStatus::Pending->value) && ! $this->elapsed($alert['since'], $condition->grace)) {
-                    $this->save($id, $key, AlertStatus::Pending, $alert, []);
+                    $this->save($id, $key, AlertStatus::Pending, $alert, $notified);
 
                     continue;
                 }
-
-                /** @var array<string, string> $notified */
-                $notified = $fresh ? [] : (array) json_decode($row->notified, true);
 
                 if ($severity === Severity::Immediate && ! $this->muted->has(Mutes::id($id, sha1($key)))) {
                     foreach ($channels as $channel => $route) {
                         $last = $notified[$channel] ?? null;
 
-                        if (($last === null || $this->remind($last, $alert)) && $this->send($channel, $route, $alert, $last === null ? NotificationKind::Failing : NotificationKind::Reminder)) {
+                        if ($last !== null && $condition->cooldown !== null && ! $this->elapsed($last, $condition->cooldown)) {
+                            continue;
+                        }
+
+                        // Sent before this alert started: during a cooldown, which has expired since.
+                        $kind = $last === null || Date::parse($last, 'UTC')->lt(Date::parse($alert['since'], 'UTC'))
+                            ? NotificationKind::Failing
+                            : ($this->remind($last, $alert) ? NotificationKind::Reminder : null);
+
+                        if ($kind !== null && $this->send($channel, $route, $alert, $kind)) {
                             // At the send: an occurrence during a slow run is not news to it.
                             $notified[$channel] = Spyglass::stamp(Date::now());
                         }
@@ -311,10 +339,8 @@ class Monitor
 
         // Unknown on this run.
         foreach ($rows as $row) {
-            if ($row->status === AlertStatus::Pending->value) {
-                $this->table()->where('id', $row->id)->delete();
-            } elseif ($row->status === AlertStatus::Failing->value) {
-                $this->unsettle($row);
+            if (self::open($row)) {
+                $this->unknownKey($row);
             }
         }
     }
@@ -341,30 +367,54 @@ class Monitor
     }
 
     /**
-     * A pending key is forgotten: nothing was sent. A failing key settles for `SETTLE` minutes, then closes, kept for
-     * the digest, or is forgotten when its condition counts events.
+     * A failing key settles for `SETTLE` minutes first, a pending one closes at once. A closed key is kept for the
+     * digest, or, when its condition counts events, while cooling down, else forgotten.
      */
     protected function recover(stdClass $row, Condition $condition): void
     {
-        if ($row->status === AlertStatus::Pending->value) {
-            $this->table()->where('id', $row->id)->delete();
-
-            return;
-        }
-
         /** @var StoredAlert $alert */
         $alert = json_decode($row->alert, true);
         $now = Spyglass::stamp(Date::now());
 
-        if (($alert['ok_since'] ?? null) === null || $this->gap($row)) {
-            $this->table()->where('id', $row->id)->update(['alert' => json_encode([...$alert, 'ok_since' => $now]), 'evaluated_at' => $now]);
-        } elseif (! $this->elapsed($alert['ok_since'], self::SETTLE)) {
-            $this->table()->where('id', $row->id)->update(['evaluated_at' => $now]);
-        } elseif ($condition->recovery) {
-            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed, 'evaluated_at' => $now]);
+        if ($row->status === AlertStatus::Failing->value) {
+            if (($alert['ok_since'] ?? null) === null || $this->gap($row)) {
+                $this->table()->where('id', $row->id)->update(['alert' => json_encode([...$alert, 'ok_since' => $now]), 'evaluated_at' => $now]);
+
+                return;
+            }
+
+            if (! $this->elapsed($alert['ok_since'], self::SETTLE)) {
+                $this->table()->where('id', $row->id)->update(['evaluated_at' => $now]);
+
+                return;
+            }
+        }
+
+        if ($condition->recovery) {
+            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed, 'alert' => json_encode([...$alert, 'ok_since' => $alert['ok_since'] ?? $now]), 'evaluated_at' => $now]);
+        } elseif ($this->cooling($row, $condition)) {
+            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Cooldown, 'evaluated_at' => $now]);
         } else {
             $this->table()->where('id', $row->id)->delete();
         }
+    }
+
+    /**
+     * Whether a channel was notified of the key within its condition's cooldown.
+     */
+    protected function cooling(stdClass $row, Condition $condition): bool
+    {
+        if ($condition->cooldown === null) {
+            return false;
+        }
+
+        foreach ((array) json_decode($row->notified, true) as $last) {
+            if (is_string($last) && ! $this->elapsed($last, $condition->cooldown)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

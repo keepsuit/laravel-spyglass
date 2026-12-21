@@ -652,7 +652,7 @@ class QueueModule extends Module
         return [
             // On redis a delayed job reaching the head reads stuck for a moment; a worker restart, for a few minutes.
             new Condition('stuck', $this->stuckQueues(...), grace: 15),
-            new Condition('failed_jobs', $this->failedJobs(...), enabledByDefault: false, recovery: false, events: $this->failedJobCounts(...)),
+            new Condition('failed_jobs', $this->failedJobs(...), recovery: false, events: $this->failedJobCounts(...), cooldown: 1440),
         ];
     }
 
@@ -697,7 +697,7 @@ class QueueModule extends Module
     protected function failedJobs(array $jobs, CarbonInterface $since, int $limit): array
     {
         $minutes = Text::minutesSince($since);
-        $rows = Candidates::atThreshold(app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit), $jobs, 'job', static::config('alerts.failed_jobs.threshold'));
+        $rows = Candidates::atThreshold(app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit), $jobs, 'job', static::config('alerts.failed_jobs.threshold'), 1);
 
         return Alert::forKeys($jobs, $rows, 'job', fn (object $row, string $job) => new Alert(
             subject: "Failed jobs: {$job}",

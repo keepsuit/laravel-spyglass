@@ -10,7 +10,7 @@ use InvalidArgumentException;
  * An alert condition a module declares in `Module::alerts()`, evaluated by `spyglass:monitor` on every run while the
  * module is enabled and its `alerts.{name}` option, defaulting to `$enabledByDefault`, is on. `alerts` set to `false`
  * turns off every condition of the module. The option can also be an array, which turns it on unless its `enabled`
- * is false, and overrides `severity` and `grace`.
+ * is false, and overrides `severity`, `grace` and `cooldown`.
  *
  * `$evaluate` gets the keys failing so far, the start of the last hour and the most keys it should start failing,
  * and returns each key it read as an `Alert` (failing) or `false` (ok). A key it leaves out or reports as null is
@@ -25,6 +25,7 @@ final readonly class Condition
      * @param  int  $grace  minutes a key must stay failing before it alerts
      * @param  bool  $recovery  whether a recovered key is reported in the digest: false for a condition counting events
      * @param  (Closure(CarbonInterface $since): list<string>)|null  $events  the digest lines of its events since `$since`, grouped with counts
+     * @param  ?int  $cooldown  minutes after a notification before the same key is sent again, for a condition counting events
      */
     public function __construct(
         public string $name,
@@ -34,6 +35,7 @@ final readonly class Condition
         public Severity $severity = Severity::Immediate,
         public bool $recovery = true,
         public ?Closure $events = null,
+        public ?int $cooldown = null,
     ) {
         // Part of a config key and of the stored `{module}.{name}`.
         if (preg_match('/^[a-z][a-z0-9_-]{0,31}\z/', $name) !== 1) {
@@ -42,7 +44,7 @@ final readonly class Condition
     }
 
     /**
-     * With the `severity` and `grace` of its module option.
+     * With the `severity`, `grace` and `cooldown` of its module option.
      *
      * @param  array<string, mixed>  $options
      */
@@ -50,7 +52,17 @@ final readonly class Condition
     {
         $severity = isset($options['severity']) ? Severity::tryFrom((string) $options['severity']) : null;
         $grace = $options['grace'] ?? null;
+        $cooldown = $options['cooldown'] ?? null;
 
-        return new self($this->name, $this->evaluate, $this->enabledByDefault, is_numeric($grace) ? max(0, (int) $grace) : $this->grace, $severity ?? $this->severity, $this->recovery, $this->events);
+        return new self(
+            $this->name,
+            $this->evaluate,
+            $this->enabledByDefault,
+            is_numeric($grace) ? max(0, (int) $grace) : $this->grace,
+            $severity ?? $this->severity,
+            $this->recovery,
+            $this->events,
+            is_numeric($cooldown) ? max(0, (int) $cooldown) : $this->cooldown,
+        );
     }
 }

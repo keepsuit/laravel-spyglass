@@ -141,9 +141,10 @@ return [
             'alerts' => [
                 // A queue stuck for 15 minutes.
                 'stuck' => true,
-                // 3 failed jobs of a job class within 15 minutes; each failed job is counted in the digest. Per job
-                // class: ['threshold' => ['*' => 3, App\Jobs\Backup::class => 1]], where `*` matches any part.
-                'failed_jobs' => false,
+                // A job failed after its last attempt, sent at most once a day per job class (`cooldown`, in minutes);
+                // each failed job is counted in the digest. A threshold of failed jobs within 15 minutes, per job class:
+                // ['threshold' => ['*' => 1, App\Jobs\Sync::class => 5]], where `*` matches any part.
+                'failed_jobs' => true,
             ],
         ],
 
@@ -173,7 +174,8 @@ return [
             // Lowest level stored.
             'level' => 'warning',
             'alerts' => [
-                // Log messages at `critical` and above, over the last hour.
+                // A log message at `critical` and above, sent at most once a day per message (`cooldown`, in minutes);
+                // each message is counted in the digest.
                 'critical' => false,
             ],
         ],
@@ -189,9 +191,10 @@ return [
             // Query string keys stored with their value. Every other value is stored as `***`.
             'query_allowlist' => [],
             'alerts' => [
-                // 3 failed calls of a call group within 15 minutes; each failed call is counted in the digest. Per
-                // call group: ['threshold' => ['*' => 3, 'POST api.example.com *' => 1]], matching `{method} {host} {status}`.
-                'failing' => false,
+                // 3 failed calls of a call group within 15 minutes, sent at most once a day per call group (`cooldown`,
+                // in minutes); each failed call is counted in the digest. Per call group:
+                // ['threshold' => ['*' => 3, 'POST api.example.com *' => 1]], matching `{method} {host} {status}`.
+                'failing' => true,
             ],
         ],
 
