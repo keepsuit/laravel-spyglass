@@ -48,7 +48,7 @@ function useRead<const S extends ToolInputSchema>({ name, title, description, in
 }
 
 type Write<S extends ToolInputSchema> = Tool<S> & {
-    question: (input: InferToolInput<S>) => string;
+    question: (input: InferToolInput<S>, signal?: AbortSignal) => string | Promise<string>;
     action: string;
     path: (input: InferToolInput<S>) => string;
     /** Form values posted with the call. */
@@ -66,7 +66,7 @@ function useWrite<const S extends ToolInputSchema>({ name, title, description, i
         annotations: { readOnlyHint: false, consequentialHint: true },
         execute: (input, { signal }) =>
             attempt(async () => {
-                if (!(await confirm(question(input), action, signal))) {
+                if (!(await confirm(await question(input, signal), action, signal))) {
                     return { done: false, message: 'The user declined.' };
                 }
 
@@ -102,11 +102,22 @@ const alertKey = {
     required: ['condition', 'key_hash'],
 } as const;
 
+type AlertRow = { condition?: string; key_hash?: string; key?: string; subject?: string; resolved?: string };
+
+/** The alert as the server lists it, by its subject or key: the hash alone means nothing to the user. */
+async function alertName(condition: string, keyHash: string, signal?: AbortSignal): Promise<string> {
+    const report = await api<Record<string, unknown>>(query('alerts', {}), { signal }).catch(() => null);
+    const rows = Object.values(report ?? {}).flatMap((value) => (Array.isArray(value) ? (value as AlertRow[]) : []));
+    const row = rows.find((row) => row.condition === condition && row.key_hash === keyHash);
+
+    return `${condition}: ${row?.subject ?? row?.resolved ?? row?.key ?? keyHash}`;
+}
+
 function AlertTools() {
     useRead({
         name: 'spyglass_alerts',
         title: 'Alerts',
-        description: 'Open alerts with their severity and since when they fail, alerts resolved since the last daily digest, and muted keys.',
+        description: 'Open alerts with their severity and since when they fail, keys recently alerted and cooling down, alerts resolved since the last daily digest, and muted keys.',
         inputSchema: { type: 'object', properties: {} },
         path: () => ['alerts', {}],
     });
@@ -115,7 +126,7 @@ function AlertTools() {
         title: 'Mute an alert',
         description: 'Mutes the key of an alert for 24 hours, 7 days or forever: it is still evaluated and listed in the digest, never sent on a channel.',
         inputSchema: { ...alertKey, properties: { ...alertKey.properties, duration: { type: 'string', enum: ['24h', '7d', 'forever'], description: 'How long it stays muted.' } }, required: [...alertKey.required, 'duration'] },
-        question: ({ condition, key_hash, duration }) => `Mute alert ${condition} ${key_hash} ${duration === 'forever' ? 'forever' : `for ${duration}`}?`,
+        question: async ({ condition, key_hash, duration }, signal) => `Mute alert ${await alertName(condition, key_hash, signal)} ${duration === 'forever' ? 'forever' : `for ${duration}`}?`,
         action: 'Mute',
         path: ({ condition, key_hash, duration }) => `alerts/${segment(condition)}/${segment(key_hash)}/mute/${segment(duration)}`,
     });
@@ -124,7 +135,7 @@ function AlertTools() {
         title: 'Unmute an alert',
         description: 'Unmutes the key of an alert: a key still failing is sent on the next run.',
         inputSchema: alertKey,
-        question: ({ condition, key_hash }) => `Unmute alert ${condition} ${key_hash}?`,
+        question: async ({ condition, key_hash }, signal) => `Unmute alert ${await alertName(condition, key_hash, signal)}?`,
         action: 'Unmute',
         path: ({ condition, key_hash }) => `alerts/${segment(condition)}/${segment(key_hash)}/unmute`,
     });

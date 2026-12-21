@@ -150,7 +150,8 @@ class Digest
 
         if ($recovery['since'] !== null) {
             $seconds = Date::parse($recovery['since'], 'UTC')->diffInSeconds(Date::parse($recovery['ok_since'], 'UTC'));
-            $details[] = 'failed for '.Text::interval($seconds).' from '.Text::datetime($recovery['since']);
+            $timezone = config('spyglass.alerts.digest.timezone') ?? config('app.timezone');
+            $details[] = 'failed for '.Text::interval($seconds).' from '.Date::parse($recovery['since'], 'UTC')->setTimezone((string) $timezone)->format('Y-m-d H:i:s T');
         }
 
         if ($recovery['unsent']) {

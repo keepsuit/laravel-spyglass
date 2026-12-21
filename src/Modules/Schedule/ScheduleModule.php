@@ -908,7 +908,7 @@ class ScheduleModule extends Module
 
         return array_values(app(ScheduleQueries::class)->tasks()
             ->filter(fn (array $task) => isset($counts[$task['key']]))
-            ->map(fn (array $task) => $this->alertName($task).': '.$counts[$task['key']].' failed runs')
+            ->map(fn (array $task) => $this->alertName($task).': '.$counts[$task['key']].' '.Str::plural('failed run', (int) $counts[$task['key']]))
             ->all());
     }
 

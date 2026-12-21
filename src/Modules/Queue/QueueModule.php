@@ -717,6 +717,6 @@ class QueueModule extends Module
      */
     protected function failedJobCounts(CarbonInterface $since): array
     {
-        return array_map(fn (object $row) => data_get($row, 'job').': '.data_get($row, 'count').' failed jobs', app(QueueQueries::class)->failedJobCounts($since));
+        return array_map(fn (object $row) => data_get($row, 'job').': '.data_get($row, 'count').' '.Str::plural('failed job', (int) data_get($row, 'count')), app(QueueQueries::class)->failedJobCounts($since));
     }
 }

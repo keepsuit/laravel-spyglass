@@ -426,7 +426,9 @@ class Monitor
                 'closed_at' => $now,
                 'unsent' => ($alert['severity'] ?? Severity::Immediate->value) === Severity::Immediate->value && json_decode($row->notified, true) === [],
             ];
-            $alert = [...$alert, 'ok_since' => $recovery['ok_since'], 'recovered' => [...($alert['recovered'] ?? []), $recovery]];
+            // Bounded as the closed keys are, when no digest ever reports them.
+            $kept = array_filter($alert['recovered'] ?? [], fn (array $old) => Date::parse($old['closed_at'], 'UTC')->gte(Date::now()->subHours(self::FORGET_AFTER * 2)));
+            $alert = [...$alert, 'ok_since' => $recovery['ok_since'], 'recovered' => [...array_values($kept), $recovery]];
             $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed, 'alert' => json_encode($alert), 'evaluated_at' => $now]);
         } elseif ($this->cooling($row, $condition)) {
             $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Cooldown, 'evaluated_at' => $now]);

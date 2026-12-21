@@ -23,6 +23,8 @@ A published 1.0 config file sets `'failed_jobs' => false` in the queue module's 
 
 A recovery 1.0 still owed to a channel is listed in the first digest after the upgrade.
 
+An installation that turned on `logs.critical` now gets its 24-hour cooldown: at most one notification a day per log message, the others counted in the digest. Set `'critical' => ['cooldown' => 60]` in the logs module's `alerts` for a shorter one.
+
 A custom module that declares an alert condition replaces `confirm: true` with `grace: 1`, its closest equivalent. A custom module can no longer be named `alerts`. A published config file keeps working; add `alerts.digest` to change the time of the digest, and the schedule module's `tasks` for per-task options.
 
 ### Added
@@ -34,7 +36,7 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 - A key of `schedule.failing`, `queue.stuck`, `health.error` or `health.advisories` that recovers within its grace period is listed in the next digest, with how long it failed; the digest shows how long each resolved alert failed.
 - **Per-task options** for scheduled tasks: `missed_after` and `immediate`.
 - **Mute.** Mute an alert key for 24 hours, 7 days or forever from the dashboard, and unmute it. A muted key is still evaluated and listed in the digest.
-- **Alerts page** in the dashboard, with the open alerts, those resolved since the last digest and the muted keys, and the `spyglass_alerts`, `spyglass_mute_alert` and `spyglass_unmute_alert` WebMCP tools.
+- **Alerts page** in the dashboard, with the open alerts, the keys recently alerted and cooling down, those resolved since the last digest and the muted keys, each with the mute actions, and the `spyglass_alerts`, `spyglass_mute_alert` and `spyglass_unmute_alert` WebMCP tools.
 - **Daily digest**, `spyglass:digest`, at `alerts.digest.at` in `alerts.digest.timezone`.
 - `queue.stuck` alerts link to the status report for a coding agent.
 

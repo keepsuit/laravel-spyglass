@@ -726,7 +726,7 @@ describe('failed jobs', function () {
 
         expect(sentAlerts())->toBe(['[Shop] Failed jobs: App\Jobs\Critical'])
             ->and(sentDigest()->events)->toHaveCount(102)
-            ->and(sentDigest()->events)->toContain('App\Jobs\Critical: 1 failed jobs');
+            ->and(sentDigest()->events)->toContain('App\Jobs\Critical: 1 failed job');
     });
 
     it('does not count failed jobs older than 15 minutes toward the threshold', function () {
@@ -1348,6 +1348,42 @@ describe('custom modules', function () {
             ->and((new Condition('down', fn () => [], cooldown: 60))->cooldown)->toBeNull();
     });
 
+    it('sends once a key that starts failing during its cooldown and still fails when it expires', function () {
+        AlertingModule::$conditions = [new Condition('down', fn () => AlertingModule::$results, recovery: false, cooldown: 30)];
+        $fail = fn () => AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+
+        $fail();
+        monitor();
+        AlertingModule::$results = ['api' => false];
+        monitorEveryMinute(6);
+        $fail();
+        monitorEveryMinute(20);
+
+        expect(sentAlerts())->toHaveCount(1);
+
+        monitorEveryMinute(20);
+
+        expect(sentAlerts())->toHaveCount(2)
+            ->and(sentNotifications()[1]->toArray(new AnonymousNotifiable)['state'])->toBe('failing');
+    });
+
+    it('forgets the recoveries older than two days when no digest reports them', function () {
+        $cycle = function () {
+            AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+            monitor();
+            AlertingModule::$results = ['api' => false];
+            monitorEveryMinute(6);
+            $this->travel(30)->hours();
+        };
+
+        $cycle();
+        $cycle();
+        $cycle();
+
+        // The first, closed at 2026-03-01 12:05, is past the two days.
+        expect(array_column(json_decode(alertRow('alerting.down')->alert, true)['recovered'], 'closed_at'))->toBe(['2026-03-02 18:11:00.000', '2026-03-04 00:17:00.000']);
+    });
+
     it('carries the recoveries of a key kept closed when its cooldown expires', function () {
         AlertingModule::$conditions = [new Condition('down', fn () => AlertingModule::$results, recovery: false, cooldown: 60)];
         $recovery = ['resolved' => 'Deploy recovered: api', 'path' => null, 'since' => null, 'ok_since' => '2026-03-01 10:00:00.000', 'closed_at' => '2026-03-01 10:00:00.000', 'unsent' => false];
@@ -1880,6 +1916,20 @@ describe('mutes', function () {
         expect(sentAlerts())->toBe(['[Shop] Deploy failed: api']);
     });
 
+    it('rejects a mute or an unmute without its CSRF token or without access', function () {
+        $hash = sha1('api');
+        // CSRF is not verified while running unit tests.
+        $this->app['env'] = 'local';
+        $this->post("/spyglass/api/alerts/alerting.down/{$hash}/mute/24h")->assertStatus(419);
+        $this->post("/spyglass/api/alerts/alerting.down/{$hash}/unmute")->assertStatus(419);
+        $this->app['env'] = 'testing';
+        Gate::define('viewSpyglass', fn ($user = null) => false);
+        $this->postJson("/spyglass/api/alerts/alerting.down/{$hash}/mute/24h")->assertForbidden();
+        $this->postJson("/spyglass/api/alerts/alerting.down/{$hash}/unmute")->assertForbidden();
+
+        expect(DB::table(Mutes::TABLE)->count())->toBe(0);
+    });
+
     it('mutes only the key of an alert, for a known duration', function () {
         $this->postJson('/spyglass/api/alerts/alerting.down/'.sha1('web').'/mute/24h')->assertNotFound();
         $this->postJson('/spyglass/api/alerts/alerting.down/'.sha1('api').'/mute/1h')->assertNotFound();
@@ -1905,7 +1955,7 @@ describe('digest', function () {
         $digest = sentDigest();
 
         expect($digest->open)->toBe(['Deploy failed: api (muted)', 'Scheduled task failed: backup:run'])
-            ->and($digest->events)->toBe(['backup:run: 1 failed runs', 'App\Jobs\SendInvoice: 1 failed jobs'])
+            ->and($digest->events)->toBe(['backup:run: 1 failed run', 'App\Jobs\SendInvoice: 1 failed job'])
             ->and($digest->resolved)->toBe(['Deploy recovered: web (failed for <1s from 2026-03-01 12:00:00 UTC)'])
             ->and($digest->muted)->toBe(1)
             ->and($digest->subject())->toBe('[Shop] Spyglass daily digest: 2 open, 1 resolved')
@@ -1925,6 +1975,33 @@ describe('digest', function () {
 
         expect(sentAlerts())->toBe([])
             ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~2m from 2026-03-01 12:00:00 UTC, not notified)']);
+    });
+
+    it('is sent with a muted open alert alone, marked muted', function () {
+        config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]);
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        monitor();
+        app(Mutes::class)->mute('alerting.down', 'api', null);
+
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentDigest()->open)->toBe(['Deploy failed: api (muted)'])
+            ->and(sentDigest()->events)->toBe([])
+            ->and(sentDigest()->resolved)->toBe([]);
+    });
+
+    it('prints the start of a recovery in its timezone', function () {
+        config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]);
+        config()->set('spyglass.alerts.digest.timezone', 'Europe/Rome');
+        AlertingModule::$grace = 5;
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        monitorEveryMinute(2);
+        AlertingModule::$results = ['api' => false];
+        monitor();
+
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~2m from 2026-03-01 13:00:00 CET, not notified)']);
     });
 
     it('is skipped when there is nothing to report, even with muted keys', function () {
@@ -2002,6 +2079,39 @@ describe('alerts page', function () {
         expect($report['open'][0])->toMatchArray(['condition' => 'alerting.down', 'key' => 'api', 'key_hash' => sha1('api'), 'muted' => true])
             ->and($report['resolved'][0]['resolved'])->toBe('Deploy recovered: web')
             ->and($report['muted'][0]['key'])->toBe('api');
+    });
+
+    it('lists a key cooling down after its alert, with the mute actions, and mutes it', function () {
+        alertFailedJob('1', 'App\Jobs\SendInvoice');
+        monitor();
+        $this->travel(61)->minutes();
+        monitorEveryMinute(6);
+        $hash = sha1('App\Jobs\SendInvoice');
+
+        $widgets = collect($this->getJson('/spyglass/api/alerts')->assertOk()->json('widgets'))->keyBy('key');
+        $report = $this->getJson('/spyglass/api/alerts?format=agent')->assertOk()->json();
+
+        expect(alertRow('queue.failed_jobs')->status)->toBe('cooldown')
+            ->and($widgets['recently_alerted']['rows'])->toHaveCount(1)
+            ->and($widgets['recently_alerted']['rows'][0])->toMatchArray(['condition' => 'queue.failed_jobs', 'key_hash' => $hash, 'muted' => false, 'notified_at' => '2026-03-01T12:06:00.000Z', 'cooldown_until' => '2026-03-02T12:06:00.000Z'])
+            ->and(array_column($widgets['recently_alerted']['actions'], 'url'))->toContain('alerts/{condition}/{key_hash}/mute/forever')
+            ->and(array_column($widgets['resolved']['actions'], 'url'))->toContain('alerts/{condition}/{key_hash}/mute/24h')
+            ->and($report['recently_alerted'][0])->toMatchArray(['condition' => 'queue.failed_jobs', 'key' => 'App\Jobs\SendInvoice', 'key_hash' => $hash, 'subject' => 'Failed jobs: App\Jobs\SendInvoice']);
+
+        $this->postJson("/spyglass/api/alerts/queue.failed_jobs/{$hash}/mute/forever")->assertNoContent();
+
+        expect(collect($this->getJson('/spyglass/api/alerts')->json('widgets'))->keyBy('key')['recently_alerted']['rows'][0]['muted'])->toBeTrue();
+    });
+
+    it('shows the page without the mutes table', function () {
+        $this->dropTable(Mutes::TABLE);
+
+        $widgets = collect($this->getJson('/spyglass/api/alerts')->assertOk()->json('widgets'))->keyBy('key');
+
+        expect($widgets['open']['rows'][0]['muted'])->toBeFalse()
+            ->and($widgets['muted']['rows'])->toBe([])
+            ->and($this->spyglassErrors[0]->message)->toStartWith('Spyglass could not read the muted alerts');
+        $this->spyglassErrors = [];
     });
 
     it('is listed right after the overview', function () {
