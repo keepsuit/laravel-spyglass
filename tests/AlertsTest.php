@@ -1920,10 +1920,12 @@ describe('mutes', function () {
     });
 
     it('mutes for 24 hours, 7 days or forever', function () {
-        foreach (['24h' => '2026-03-02 12:00:00.000', '7d' => '2026-03-08 12:00:00.000', 'forever' => null] as $duration => $until) {
+        foreach (['24h' => '2026-03-02 12:00:00', '7d' => '2026-03-08 12:00:00', 'forever' => null] as $duration => $until) {
             $this->postJson('/spyglass/api/alerts/alerting.down/'.sha1('api')."/mute/{$duration}")->assertNoContent();
 
-            expect(DB::table(Mutes::TABLE)->value('until'))->toBe($until);
+            $stored = DB::table(Mutes::TABLE)->value('until');
+
+            expect($stored === null ? null : Date::parse($stored)->toDateTimeString())->toBe($until);
         }
 
         expect(DB::table(Mutes::TABLE)->count())->toBe(1);
