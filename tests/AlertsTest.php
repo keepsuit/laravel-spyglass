@@ -328,6 +328,36 @@ describe('schedule', function () {
             ->and(json_decode(alertRow('schedule.failing')->alert, true)['ok_since'])->toBeNull();
     });
 
+    it('closes a frequent task still running on every fifth run, and alerts again when it fails later', function () {
+        alertTask('sync:run', expression: '*/5 * * * *');
+        alertRun('sync:run', 'failed', '2026-03-01 12:00:00');
+        monitorEveryMinute(5);
+
+        foreach (['12:05', '12:10', '12:15'] as $at) {
+            alertRun('sync:run', 'running', "2026-03-01 {$at}:00");
+            monitor();
+            DB::table(ScheduleModule::RUNS)->where('status', 'running')->update(['status' => 'success']);
+            $this->travel(1)->minutes();
+            monitorEveryMinute(4);
+        }
+
+        expect(alertRow('schedule.failing')->status)->toBe('closed');
+
+        alertRun('sync:run', 'failed', '2026-03-01 12:20:00');
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Scheduled task failed: sync:run', '[Shop] Scheduled task failed: sync:run']);
+    });
+
+    it('keeps a task unknown during its first run', function () {
+        alertTask('backup:run');
+        alertRun('backup:run', 'running', '2026-03-01 11:59:00');
+        monitor();
+
+        expect(sentAlerts())->toBe([])
+            ->and(alertRow('schedule.failing'))->toBeNull();
+    });
+
     it('alerts for a failing scheduled task, and closes it once it recovers without a notification', function () {
         alertTask('backup:run');
 
@@ -1288,10 +1318,7 @@ describe('custom modules', function () {
 
         expect(sentAlerts())->toBe(['[Shop] Deploy failed: api', '[Shop] Deploy failed: api'])
             ->and(sentDigest()->open)->toBe(['Deploy failed: api'])
-            ->and(sentDigest()->resolved)->toBe([
-                'Deploy recovered: api (failed for ~3m from 2026-03-01 12:00:00 UTC)',
-                'Deploy recovered: api (failed for ~1m from 2026-03-01 12:09:00 UTC, not notified)',
-            ])
+            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (2 times, failed for ~4m in total, first from 2026-03-01 12:00:00 UTC, 1 not notified)'])
             ->and(alertRow('alerting.down')->status)->toBe('failing')
             ->and(json_decode(alertRow('alerting.down')->alert, true)['recovered'])->toBe([]);
     });
@@ -1336,7 +1363,7 @@ describe('custom modules', function () {
         AlertingModule::$results = [];
         monitor();
 
-        expect(alertRow('alerting.down')->status)->toBe('closed');
+        expect(alertRow('alerting.down')->status)->toBe('pending');
 
         $this->travel(1441)->minutes();
         $fail();
@@ -1466,7 +1493,7 @@ describe('custom modules', function () {
 
         expect($reads)->toBe([])
             ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api']);
-    });
+    })->skip(! property_exists(QueryExecuted::class, 'readWriteType'), 'Laravel does not tell the reads of a query yet');
 
     it('reports in the digest a recovery 1.0 still owed to a channel', function () {
         DB::table('spyglass_alerts')->insert(['condition' => 'alerting.down', 'key_hash' => sha1('api'), 'key' => 'api', 'status' => 'resolved', 'alert' => json_encode(['subject' => 'Deploy failed: api', 'resolved' => 'Deploy recovered: api', 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null]), 'notified' => '{}', 'evaluated_at' => '2026-02-27 10:00:00.000']);
@@ -1975,6 +2002,40 @@ describe('digest', function () {
 
         expect(sentAlerts())->toBe([])
             ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~2m from 2026-03-01 12:00:00 UTC, not notified)']);
+    });
+
+    it('lists a key that recovered within its grace period after an unknown reading', function () {
+        config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]);
+        AlertingModule::$grace = 5;
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        monitorEveryMinute(3);
+        AlertingModule::$results = ['api' => null];
+        monitorEveryMinute(1);
+        AlertingModule::$results = ['api' => false];
+        monitor();
+
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentAlerts())->toBe([])
+            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~4m from 2026-03-01 12:00:00 UTC, not notified)'])
+            ->and(alertRow('alerting.down'))->toBeNull();
+    });
+
+    it('lists once a key that recovered many times within its grace period', function () {
+        config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]);
+        AlertingModule::$grace = 5;
+
+        foreach (range(1, 10) as $flap) {
+            AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+            monitorEveryMinute(1);
+            AlertingModule::$results = ['api' => false];
+            monitorEveryMinute(1);
+        }
+
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentDigest()->resolved)->toBe(['Deploy recovered: api (10 times, failed for ~10m in total, first from 2026-03-01 12:00:00 UTC, not notified)'])
+            ->and(alertRow('alerting.down'))->toBeNull();
     });
 
     it('is sent with a muted open alert alone, marked muted', function () {

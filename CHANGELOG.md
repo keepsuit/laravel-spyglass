@@ -33,7 +33,8 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 - **Grace period.** Minutes a key must stay failing before it alerts, per condition, overridable; a key recovering sooner sends nothing.
 - **Thresholds** for `queue.failed_jobs`, in failed jobs, and `http-calls.failing`, in distinct minutes with failed calls, overridable per job class or call group. The digest reports the minutes with failed calls of each call group.
 - **Cooldown.** `queue.failed_jobs`, `http-calls.failing` and `logs.critical` send a key at most once every `cooldown` minutes, 1440 by default, overridable per condition; the failures meanwhile are counted in the digest. `logs.critical` messages are now counted in the digest too.
-- A key of `schedule.failing`, `queue.stuck`, `health.error` or `health.advisories` that recovers within its grace period is listed in the next digest, with how long it failed; the digest shows how long each resolved alert failed.
+- A key of `schedule.failing`, `queue.stuck`, `health.error` or `health.advisories` that recovers within its grace period is listed in the next digest, with how long it failed; the digest shows how long each resolved alert failed, one line per key however many times it recovered.
+- `schedule.failing` reads a task still running by its last finished run, so a frequent task always running when the monitor does can resolve.
 - **Per-task options** for scheduled tasks: `missed_after` and `immediate`.
 - **Mute.** Mute an alert key for 24 hours, 7 days or forever from the dashboard, and unmute it. A muted key is still evaluated and listed in the digest.
 - **Alerts page** in the dashboard, with the open alerts, the keys recently alerted and cooling down, those resolved since the last digest and the muted keys, each with the mute actions, and the `spyglass_alerts`, `spyglass_mute_alert` and `spyglass_unmute_alert` WebMCP tools.

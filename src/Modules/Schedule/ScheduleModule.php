@@ -826,7 +826,7 @@ class ScheduleModule extends Module
     public static function flatten(array $task): array
     {
         $run = $task['last_run'] ?? [];
-        unset($task['last_run']);
+        unset($task['last_run'], $task['last_finished_run']);
 
         /** @var list<array{expression: string, timezone: string, repeat_seconds: ?int}> $schedules as `ScheduleQueries::tasks()` */
         $schedules = $task['schedules'] ?? [];
@@ -913,8 +913,8 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Tasks whose last run failed or was interrupted, or missed. A task no longer listed is ok; one whose
-     * last run is still running is unknown.
+     * Tasks whose last run failed or was interrupted, or missed. A task no longer listed is ok. One still running is
+     * read by its last finished run, unknown without one or once removed.
      *
      * @param  list<string>  $tasks  failing so far
      * @return array<string, Alert|false>
@@ -924,12 +924,15 @@ class ScheduleModule extends Module
         $results = array_fill_keys($tasks, false);
 
         foreach (app(ScheduleQueries::class)->tasks() as $task) {
-            $status = $task['last_run']['status'] ?? null;
+            if (! $task['missed'] && ($task['last_run']['status'] ?? null) === 'running') {
+                if ($task['removed'] || $task['last_finished_run'] === null) {
+                    unset($results[$task['key']]);
 
-            if (! $task['missed'] && $status === 'running') {
-                unset($results[$task['key']]);
+                    continue;
+                }
 
-                continue;
+                // Never unknown: a frequent task, running whenever the monitor does, would never settle.
+                $task['last_run'] = $task['last_finished_run'];
             }
 
             if ($task['removed'] || ! ScheduleQueries::failing($task)) {
@@ -939,7 +942,7 @@ class ScheduleModule extends Module
             }
 
             $name = $this->alertName($task);
-            $status = $task['missed'] ? 'missed' : (string) $status;
+            $status = $task['missed'] ? 'missed' : (string) $task['last_run']['status'];
 
             $results[$task['key']] = new Alert(
                 subject: "Scheduled task {$status}: {$name}",

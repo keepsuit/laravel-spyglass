@@ -76,9 +76,9 @@ class Digest
                 $open[] = $alert['subject'].($muted->has(Mutes::id($row->condition, $row->key_hash)) ? ' (muted)' : '');
             }
 
-            foreach ($alert['recovered'] ?? [] as $recovery) {
-                $resolved[] = self::resolved($recovery);
-                $reported[$row->id][] = $recovery['closed_at'];
+            if (($alert['recovered'] ?? []) !== []) {
+                $resolved[] = self::resolved($alert['recovered']);
+                $reported[$row->id] = array_column($alert['recovered'], 'closed_at');
             }
         }
 
@@ -140,24 +140,29 @@ class Digest
     }
 
     /**
-     * With how long it failed, and whether it was never sent: a key can recover within its grace period.
+     * One line per key, however many times it recovered: how long it failed, and whether it was never sent, as a key can
+     * recover within its grace period.
      *
-     * @param  Recovery  $recovery
+     * @param  non-empty-list<Recovery>  $recoveries  oldest first
      */
-    protected static function resolved(array $recovery): string
+    protected static function resolved(array $recoveries): string
     {
-        $details = [];
+        $times = count($recoveries);
+        $details = $times > 1 ? ["{$times} times"] : [];
+        $timed = array_values(array_filter($recoveries, fn (array $recovery) => $recovery['since'] !== null));
 
-        if ($recovery['since'] !== null) {
-            $seconds = Date::parse($recovery['since'], 'UTC')->diffInSeconds(Date::parse($recovery['ok_since'], 'UTC'));
+        if ($timed !== []) {
+            $seconds = array_sum(array_map(fn (array $recovery) => Date::parse($recovery['since'], 'UTC')->diffInSeconds(Date::parse($recovery['ok_since'], 'UTC')), $timed));
             $timezone = config('spyglass.alerts.digest.timezone') ?? config('app.timezone');
-            $details[] = 'failed for '.Text::interval($seconds).' from '.Date::parse($recovery['since'], 'UTC')->setTimezone((string) $timezone)->format('Y-m-d H:i:s T');
+            $details[] = 'failed for '.Text::interval($seconds).($times > 1 ? ' in total, first' : '').' from '.Date::parse($timed[0]['since'], 'UTC')->setTimezone((string) $timezone)->format('Y-m-d H:i:s T');
         }
 
-        if ($recovery['unsent']) {
-            $details[] = 'not notified';
+        $unsent = count(array_filter($recoveries, fn (array $recovery) => $recovery['unsent']));
+
+        if ($unsent > 0) {
+            $details[] = $unsent === $times ? 'not notified' : "{$unsent} not notified";
         }
 
-        return $recovery['resolved'].($details === [] ? '' : ' ('.implode(', ', $details).')');
+        return $recoveries[$times - 1]['resolved'].($details === [] ? '' : ' ('.implode(', ', $details).')');
     }
 }

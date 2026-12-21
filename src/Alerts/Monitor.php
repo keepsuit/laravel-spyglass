@@ -24,7 +24,7 @@ use Throwable;
  * notification: the digest reports it. A condition is stored as `{module}.{name}`.
  *
  * @phpstan-type Recovery array{resolved: string, path: ?string, since: ?string, ok_since: string, closed_at: string, unsent: bool}
- * @phpstan-type StoredAlert array{subject: string, resolved: string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity?: string, since?: ?string, ok_since?: ?string, recovered?: list<Recovery>}
+ * @phpstan-type StoredAlert array{subject: string, resolved: string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity?: string, since?: ?string, ok_since?: ?string, recovered?: list<Recovery>, unknown?: true}
  *
  * @internal
  */
@@ -232,8 +232,8 @@ class Monitor
     }
 
     /**
-     * Keys read as unknown: a pending key starts its grace period anew, and a settling key its settling. A pending key
-     * keeps the notifications its cooldown counts from.
+     * Keys read as unknown: a pending key starts its grace period anew once it fails again, and a settling key its
+     * settling. A pending key keeps the notifications its cooldown counts from.
      *
      * @param  list<string>  $conditions
      */
@@ -246,18 +246,17 @@ class Monitor
 
     protected function unknownKey(stdClass $row): void
     {
+        /** @var StoredAlert $alert */
+        $alert = json_decode($row->alert, true);
+
         if ($row->status === AlertStatus::Pending->value) {
-            if (json_decode($row->notified, true) === []) {
-                $this->drop($row);
-            } else {
-                $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Cooldown]);
-            }
+            // Kept without a cooldown: once it reads ok, the digest still reports how long it failed.
+            $this->table()->where('id', $row->id)->update(json_decode($row->notified, true) === []
+                ? ['alert' => json_encode([...$alert, 'unknown' => true])]
+                : ['status' => AlertStatus::Cooldown]);
 
             return;
         }
-
-        /** @var StoredAlert $alert */
-        $alert = json_decode($row->alert, true);
 
         if (($alert['ok_since'] ?? null) !== null) {
             $this->table()->where('id', $row->id)->update(['alert' => json_encode([...$alert, 'ok_since' => null])]);
@@ -314,7 +313,7 @@ class Monitor
                 $episode = $alert['episode'];
                 // A closed key failing again is a new alert.
                 $fresh = $row === null || ! self::open($row)
-                    || ($row->status === AlertStatus::Pending->value && $this->gap($row))
+                    || ($row->status === AlertStatus::Pending->value && (isset($stored['unknown']) || $this->gap($row)))
                     // Not to null: that is a resolution undone, with no occurrence since.
                     || ($episode !== null && $episode !== ($stored['episode'] ?? null));
 
