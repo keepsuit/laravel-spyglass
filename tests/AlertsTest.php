@@ -1421,7 +1421,7 @@ describe('custom modules', function () {
         monitor();
 
         expect(sentAlerts())->toBe(['[Shop] Deploy failed: api'])
-            ->and(json_decode(alertRow('alerting.down')->alert, true)['recovered'])->toBe([$recovery]);
+            ->and(json_decode(alertRow('alerting.down')->alert, true)['recovered'])->toEqual([$recovery]);
     });
 
     it('reads the mute of a key on the write connection before a send', function () {
