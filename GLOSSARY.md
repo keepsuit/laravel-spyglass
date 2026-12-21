@@ -233,12 +233,32 @@ _Avoid_: Vulnerability, CVE, issue
 ### Alerts
 
 **Alert condition**:
-One thing `spyglass:monitor` checks on every run, declared by a **Module** and named `{module}.{condition}`, such as a **Stuck** queue (`queue.stuck`) or a **Health check** in error (`health.error`), per key: a **Fingerprint**, a **Task**, a queue, a check, a job class. Each run reads a key as failing, ok or unknown; unknown keeps its last state. A key is kept as pending (failing, not yet confirmed by the next run, only for a condition that asks for it), failing, or resolved (recovered, with a recovery still owed to a channel).
+One thing `spyglass:monitor` checks on every run, declared by a **Module** and named `{module}.{condition}`, such as a **Stuck** queue (`queue.stuck`) or a **Health check** in error (`health.error`), per key: a **Fingerprint**, a **Task**, a queue, a check, a job class. Each run reads a key as failing, ok or unknown; unknown keeps its last state. A key is kept as pending (failing for less than its **Grace period**), failing (an open **Alert**, also while it reads ok for less than 5 minutes) or closed (resolved, kept until the next **Digest** reports it). A condition with a state, such as a **Task** or a queue, has a recovery; one counting events, such as **Failed jobs** or exceptions, has none.
 _Avoid_: Rule, trigger, monitor
 
 **Alert**:
-What an **Alert condition** reports for a failing key: a subject, a few lines of detail and a link to the dashboard. The channels receive it as a notification when the key starts failing, as a reminder every `alerts.remind_after` hours while it is still failing, if set, and once when it recovers.
+What an **Alert condition** reports for a failing key: a subject, a few lines of detail and a link to the dashboard. An immediate one is sent to the channels once the key failed for its **Grace period**, and again every `alerts.remind_after` hours, if set, unless the key is **Muted**. It resolves once the key reads ok for 5 minutes in a row, never with a notification: a recovery is listed in the next **Digest**.
 _Avoid_: Incident, page
+
+**Severity**:
+Where the **Alerts** of an **Alert condition** go: immediate, to the channels, or digest, only to the **Digest**. A **Task** can be made immediate on its own.
+_Avoid_: Priority, level
+
+**Grace period**:
+The minutes a key must stay failing on every run before its **Alert** opens. A key that recovers sooner sends nothing.
+_Avoid_: Delay, confirmation, debounce
+
+**Threshold**:
+The failures of a job class or a **Call group** within 15 minutes that open an **Alert** for it, 3 by default. Below it, the failures are only counted in the **Digest**.
+_Avoid_: Limit, rate
+
+**Digest**:
+The daily mail of what the **Alerts** did: the open ones, the events of the last 24 hours with counts, the ones resolved since the last digest and the number of **Muted** keys. Sent only when there is something to report.
+_Avoid_: Summary, report, newsletter
+
+**Muted**:
+A key of an **Alert condition** silenced from the dashboard for 24 hours, 7 days or forever: still evaluated and listed in the **Digest**, never sent to a channel.
+_Avoid_: Snoozed, ignored, acknowledged
 
 ### Monitoring endpoints
 
@@ -262,7 +282,7 @@ _Avoid_: Export, dump, summary
 
 **Status summary**:
 What a **Module** reports as needing attention since a given time, for `spyglass:status`: a count, the first items and the command that lists the rest.
-_Avoid_: Status (the outcome of a **Health check** or an **Alert condition** key), attention, digest
+_Avoid_: Status (the outcome of a **Health check** or an **Alert condition** key), attention, **Digest**
 
 **Copy prompt**:
 A dashboard button that copies an instruction and the **Report** of the page, to paste into a coding agent.

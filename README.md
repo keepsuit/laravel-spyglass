@@ -169,7 +169,7 @@ Each failed call keeps its method, host (with the port when it is not the scheme
 
 Calls made with Guzzle or another client directly are not recorded. A call made with `->throw()` whose exception the application does not handle is also recorded as an exception occurrence: the occurrence links to its failed call, and the failed call to its exception group, when both are stored. That occurrence's message is Laravel's: it includes the start of the response body (120 characters by default, all of it with `dontTruncateExceptions()`). The duration of a connection failure is known only with Guzzle 7, which reports it.
 
-The `http-calls.failing` alert condition, off by default, alerts for each group with failed calls in the last hour: set `alerts.failing` to `true` in the module options. Failed calls and their sources are kept for `retention.calls` days, 7 by default.
+The `http-calls.failing` alert condition, off by default, alerts for each group with 3 failed calls within 15 minutes, and counts the others in the daily digest: set `alerts.failing` to `true` in the module options (see [Alerts](#alerts)). Failed calls and their sources are kept for `retention.calls` days, 7 by default.
 
 ### Request traces
 
@@ -247,7 +247,7 @@ Modules\Health\HealthModule::class => [
 ],
 ```
 
-The advisories are stored in `spyglass_groups` (kind `health`), so a cache flush does not reset them, and replaced on each successful refresh: an advisory no longer reported is deleted. They show in a "Security advisories" table on the Health page, in the Health section of `spyglass:status` and in the `health.advisories` alert condition, which alerts once for each new advisory and recovers when it no longer applies, such as after an upgrade. The `advisories` health check is `ok` without advisories, and `warning` with their number, or when the last successful refresh is older than 2 days or never happened. It is never `error`: an advisory does not fail the [health endpoint](#monitoring-endpoints) nor trigger `health.error`. While the Spyglass storage does not answer, the Health page, its report and `spyglass:status` still show the other checks, and the advisories as unreadable.
+The advisories are stored in `spyglass_groups` (kind `health`), so a cache flush does not reset them, and replaced on each successful refresh: an advisory no longer reported is deleted. They show in a "Security advisories" table on the Health page, in the Health section of `spyglass:status` and in the `health.advisories` alert condition, which lists each new advisory in the daily digest and reports it as resolved once it no longer applies, such as after an upgrade. The `advisories` health check is `ok` without advisories, and `warning` with their number, or when the last successful refresh is older than 2 days or never happened. It is never `error`: an advisory does not fail the [health endpoint](#monitoring-endpoints) nor trigger `health.error`. While the Spyglass storage does not answer, the Health page, its report and `spyglass:status` still show the other checks, and the advisories as unreadable.
 
 ### Storage and cache
 
@@ -269,7 +269,7 @@ Schedule::command('spyglass:prune')->dailyAt('03:00');
 
 A stopped scheduler or a stuck queue produces no event, so Spyglass reads them as heartbeats.
 
-- **Scheduler heartbeat.** `spyglass:monitor` is scheduled every minute, in the background and also in maintenance mode, and stores the time of its last run in `spyglass_groups` (kind `heartbeat`): a cache flush does not reset it. A stopped scheduler also stops `spyglass:monitor`, so this heartbeat is meant to be checked from outside the application, with the [monitoring endpoints](#monitoring-endpoints). With `schedule_monitor` set to `false`, schedule `spyglass:monitor` yourself, every minute, or the heartbeat stays unknown.
+- **Scheduler heartbeat.** `spyglass:monitor` is scheduled every minute, in the background and also in maintenance mode, and stores the time of its last run in `spyglass_groups` (kind `heartbeat`): a cache flush does not reset it. A stopped scheduler also stops `spyglass:monitor`, so this heartbeat is meant to be checked from outside the application, with the [monitoring endpoints](#monitoring-endpoints). With `schedule_monitor` set to `false`, schedule `spyglass:monitor` yourself, every minute, or the heartbeat stays unknown, and `spyglass:digest` once a day (see [Alerts](#alerts)).
 - **Queue heartbeats.** The age of the oldest pending job of each queue, read live from the queue backend with `creationTimeOfOldestPendingJob()`. A queue is stuck when it is older than its threshold in the queue module's `stuck_after` option, in seconds, keyed by `connection:queue`, with `*` for the others (default 600, 10 minutes). Behind a `failover` connection the queue is looked up as `<backend connection>:<queue>`, then `<failover connection>:<queue>` for each failover connection that reaches the backend, then `*`. Worker presence is not checked: zero workers can be normal with an autoscaler, which reacts to a pending job. `spyglass:status` shows every queue seen in the counters retention, plus the default queue of the default connection even before its first job (of every connection it reaches when it is a `failover`, as a job pushed during an outage of the first one stays on a later one; `sync`, `null`, `deferred` and `background` connections run the job in place and are skipped), and counts the stuck ones in its queue `count`. The queue page shows the first 20 queues seen in the last 24 hours. An age is unavailable when the driver cannot report it, or when the oldest pending job has no creation time, such as a raw redis payload.
 
 | Queue driver | Oldest pending job age |
@@ -281,7 +281,7 @@ A stopped scheduler or a stuck queue produces no event, so Spyglass reads them a
 
 ### Alerts
 
-`spyglass:monitor` also evaluates the alert conditions of the enabled modules on every run and notifies the `alerts.channels` when a condition starts failing and when it recovers. Each channel is a Laravel notification channel with its route, and the notification is sent on demand, as `Notification::route()` does:
+`spyglass:monitor` also evaluates the alert conditions of the enabled modules on every run. An alert is sent right away only when someone must act soon; everything else waits for the daily digest or stays on the dashboard's Alerts page.
 
 ```php
 'alerts' => [
@@ -289,41 +289,76 @@ A stopped scheduler or a stuck queue produces no event, so Spyglass reads them a
         'mail' => ['ops@example.com'],
         'slack' => env('SPYGLASS_ALERTS_SLACK'),
     ],
+    'remind_after' => null,
+    'digest' => [
+        'at' => '08:00',
+        'timezone' => null,
+    ],
 ],
 ```
 
-`SPYGLASS_ALERTS_MAIL` takes a comma-separated list of addresses. A channel without a route is skipped, and without any channel no condition is evaluated: the heartbeat is still recorded. Mail and Slack are built in; Slack needs `laravel/slack-notification-channel` (`composer require laravel/slack-notification-channel`), with a webhook URL or, with a bot token in `services.slack.notifications`, a channel name as the route. Another installed channel works by adding its key when it builds its message from the notification's `toArray()`: `subject`, `state` (`failing`, `reminder` or `resolved`), `lines`, `url` and `prompt_url`.
+`channels` maps each Laravel notification channel to its route, and the notification is sent on demand, as `Notification::route()` does. `SPYGLASS_ALERTS_MAIL` takes a comma-separated list of addresses. A channel without a route is skipped, and without any channel no condition is evaluated: the heartbeat is still recorded. Mail and Slack are built in; Slack needs `laravel/slack-notification-channel` (`composer require laravel/slack-notification-channel`), with a webhook URL or, with a bot token in `services.slack.notifications`, a channel name as the route. Another installed channel works by adding its key when it builds its message from the notification's `toArray()`: `subject`, `state` (`failing` or `reminder`), `lines`, `url` and `prompt_url`.
 
-| Condition | Key | Failing | Recovers | Default |
-|---|---|---|---|---|
-| `exceptions.new` | Fingerprint | A group first seen in the last hour, or a resolved group first seen again in the last hour (reopened) | Resolved | On |
-| `schedule.failing` | Task | The last run failed or was interrupted, or the task is missed | The task is no longer failing, or is removed; not while a run is still running | On |
-| `queue.stuck` | `connection:queue` | Stuck on two runs in a row | Not stuck | On |
-| `health.error` | Check | A health check in error | Ok or info | On |
-| `health.advisories` | Advisory | A [security advisory](#security-advisories) affects an installed package, with the option on | No longer reported by the last refresh | On |
-| `queue.failed_jobs` | Job class | A failed job in the last hour | No failed job for an hour | Off |
-| `logs.critical` | Log level and message | An entry at `critical` or above in the last hour | No entry for an hour | Off |
-| `http-calls.failing` | Fingerprint | A failed call in the last hour | No failed call for an hour | Off |
+- **Severity.** Each condition is `immediate` or `digest`. An immediate alert is sent to every channel once its key has failed for the whole grace period of its condition. A digest alert is never sent on a channel: it is listed in the daily digest and on the Alerts page.
+- **Grace period.** Minutes a key must stay failing, on every run of `spyglass:monitor`, no more than 150 seconds apart, before it alerts. A key that recovers, or reads unknown, within its grace period sends nothing at all, and starts it again when it fails again. Minutes are counted on the runs, which start at any second of their minute.
+- **Resolution.** A failing key is resolved once it reads ok on 5 minutes of runs in a row. A failure in between continues the same alert, without a new notification; an unknown reading, a gap between runs or an outage restarts the count. No recovery is ever sent on a channel: a condition with a state (`schedule`, `queue.stuck`, `health`) reports its recovery in the next digest, and a condition counting events (exceptions, failed jobs, HTTP calls, logs) has none.
+- **Reminders.** With `alerts.remind_after` set to a number of hours, an immediate alert still failing is sent again every that many hours (off by default); an exception only when it occurred again since the last notification.
+- **Mute.** From the Alerts page, anyone with dashboard access can mute one key for 24 hours, 7 days or forever, and unmute it. A muted key is still evaluated, listed on the Alerts page and in the digest, and never sent on a channel; once its mute expires or is removed, a key still failing is sent on the next run. Mutes are kept in `spyglass_alert_mutes`.
+- **Digest.** `spyglass:digest` mails the `mail` route of `channels` once a day at `digest.at`, in `digest.timezone` (`app.timezone` by default), on one server, and only when there is something to report: the alerts still open, muted ones included, the events of the last 24 hours grouped with counts (failed jobs per job class, failed HTTP calls per call group and failed runs per task, for the conditions turned on), the alerts resolved since the last digest and the number of muted keys. Muted keys alone send no digest. It is scheduled with `spyglass:monitor`, under `schedule_monitor`: when you schedule the monitor yourself, schedule `spyglass:digest` too, as `Schedule::command('spyglass:digest')->dailyAt('08:00')->onOneServer()`. Without a `mail` route no digest is sent.
+- **Routing.** Immediate alerts go to every configured channel, digest alerts and recoveries only to the digest.
 
-A condition is named `{module}.{condition}`, and turned on or off by the `alerts` option of its module, which it needs enabled:
+| Condition | Key | Failing | Severity | Grace | Default |
+|---|---|---|---|---|---|
+| `exceptions.new` | Fingerprint | A group first seen in the last hour, or a resolved group first seen again in the last hour (reopened), until resolved | Immediate | 0 | On |
+| `schedule.failing` | Task | The last run failed or was interrupted, or the task is missed; ok once it no longer fails or is removed, not while a run is still running | Digest | 0 | On |
+| `queue.stuck` | `connection:queue` | Stuck | Immediate | 15 | On |
+| `health.error` | Check | A health check in error; ok when ok or info | Immediate | 1 | On |
+| `health.advisories` | Advisory | A [security advisory](#security-advisories) affects an installed package, with the option on | Digest | 0 | On |
+| `queue.failed_jobs` | Job class | 3 failed jobs of the class within 15 minutes, then until no job of the class failed for an hour | Immediate | 0 | Off |
+| `logs.critical` | Log level and message | An entry at `critical` or above in the last hour, until none for an hour | Immediate | 0 | Off |
+| `http-calls.failing` | Fingerprint | 3 failed calls of the call group within 15 minutes, then until none failed for an hour | Immediate | 0 | Off |
+
+A condition is named `{module}.{condition}`, and turned on or off by the `alerts` option of its module, which it needs enabled. The option is `true`, `false`, or an array that turns it on, unless its `enabled` is `false`, and overrides its `severity` and `grace`:
 
 ```php
 Modules\Logs\LogsModule::class => [
     // ...
     'alerts' => [
-        'critical' => true,
+        'critical' => ['severity' => 'digest'],
+    ],
+],
+
+Modules\Queue\QueueModule::class => [
+    // ...
+    'alerts' => [
+        'stuck' => ['grace' => 5],
+        // 3 by default; `*` matches any part of a job class.
+        'failed_jobs' => ['threshold' => ['*' => 3, App\Jobs\SyncCrm::class => 5, 'App\Jobs\Backup*' => 1]],
     ],
 ],
 ```
 
-`'alerts' => false` turns off every condition of the module. A custom module can declare conditions of its own (see [Alert conditions](#alert-conditions)). Notifications are sent when a condition key starts failing and when it recovers, once per channel. With `alerts.remind_after` set to a number of hours, a key still failing is notified again every that many hours (off by default); an exception only when it occurred again since the last notification. A failure that comes back while a recovery is still owed to a channel is a new one: every channel is told of it, and the owed recovery is dropped. The state is kept in `spyglass_alerts`, not in the cache, so a cache flush does not send everything again.
+`'alerts' => false` turns off every condition of the module. A custom module can declare conditions of its own (see [Alert conditions](#alert-conditions)).
 
-- **Unknown is not ok.** A queue whose age is unavailable and a health check with a warning, such as one skipped for the time budget, neither start nor end an alert. A key its condition no longer reports for 24 hours, such as a removed connection, and every key of a condition turned off or of a disabled module, is forgotten without a recovery: if it fails again, it is a new failure. The 24 hours count from the last evaluation of the alerts, not from the last run of `spyglass:monitor`: after a longer gap, such as an outage or a day without a channel route, the first run back evaluates every key, restarts its 24 hours and sends the recoveries it owes.
-- **Queues.** On redis the age counts from when the job was queued, so a delayed job reaching the head of the queue reads as stuck for a moment: a queue must be stuck on two runs of `spyglass:monitor` in a row, no more than 150 seconds apart and with no failed read in between. While the cache is down, queue sizes are read live.
+- **Thresholds.** `queue.failed_jobs` and `http-calls.failing` alert for a job class or a call group once it has `threshold` failures within 15 minutes, 3 by default; below it, the failures are only counted in the digest. `threshold` is one number for every key, or a map of patterns, where `*` matches any part, to their threshold: the first matching pattern other than `*` wins, then `*`. A job class is matched by its name, a call group by `{method} {host} {status}`, such as `POST api.example.com 503` (`connection` for a connection failure). Failed calls are counted as recorded, at most one a minute per call group, scope and source.
+- **Tasks.** The schedule module option `tasks` sets options per task, by its label as the dashboard shows it: `missed_after`, in seconds, in place of the global one, and `immediate`, which sends its `schedule.failing` alerts right away, for a task such as a backup:
+
+```php
+Modules\Schedule\ScheduleModule::class => [
+    // ...
+    'tasks' => [
+        'backup:run' => ['missed_after' => 600, 'immediate' => true],
+    ],
+],
+```
+
+- **Alerts page.** Lists the open alerts with their severity, since when they fail and since when they read ok, the alerts resolved since the last digest, and the muted keys, with the mute and unmute actions. The digest links to it.
+- **Unknown is not ok.** A queue whose age is unavailable and a health check with a warning, such as one skipped for the time budget, neither start nor end an alert. A key its condition no longer reports for 24 hours, such as a removed connection, and every key of a condition turned off or of a disabled module, is forgotten: if it fails again, it is a new failure. The 24 hours count from the last evaluation of the alerts, not from the last run of `spyglass:monitor`: after a longer gap, such as an outage or a day without a channel route, the first run back evaluates every key and restarts its 24 hours. A resolved key is kept until the digest reports it, for 48 hours at most. The state is kept in `spyglass_alerts`, not in the cache, so a cache flush does not send everything again.
+- **Queues.** On redis the age counts from when the job was queued, so a delayed job reaching the head of the queue reads as stuck for a moment, and a worker restart leaves jobs waiting for a few minutes: a queue alerts once it has been stuck for its grace period, 15 minutes by default. While the cache is down, queue sizes are read live.
 - **The first run.** Exceptions, failed jobs and logs only start an alert from what happened in the last hour, at most 100 per condition and run, latest first, so enabling alerts does not alert every past failure. An unresolved exception group first seen before that and never resolved does not alert, even when it occurs again. The same hour bounds every run: exception groups first seen more than an hour before `spyglass:monitor` runs again are never alerted. The late [scheduler heartbeat](#heartbeats) on the [health endpoint](#monitoring-endpoints) covers that outage.
-- **Failures.** A channel that throws is logged at most once a minute and retried on the next run; the channels already told are not sent the same alert again. A condition that throws, a key whose state cannot be saved or deleted, or a failure to forget the keys past their retention, does not stop the others; a recovery already sent is not sent again. Alerts are sent right away, never queued: an alert for a stuck queue must not wait in it. A run stops sending after 4 minutes, and the next run sends the rest.
+- **Failures.** A channel that throws is logged at most once a minute and retried on the next run; the channels already told are not sent the same alert again. A condition that throws, a key whose state cannot be saved or deleted, or a failure to forget the keys past their retention, does not stop the others. When the mutes cannot be read, muted keys are sent: an alert sent beats an alert lost. Alerts and the digest are sent right away, never queued: an alert for a stuck queue must not wait in it. A run stops sending after 4 minutes, and the next run sends the rest.
 - **Overlapping runs.** A cache lock of 10 minutes keeps two runs from sending the same alerts. With several scheduler hosts, use a cache store they share, as Laravel's `onOneServer()` requires. When the cache cannot lock, the run goes on without the lock: a duplicate during a cache outage beats no alert.
-- **Content.** The application name, the condition and a few lines of detail, a link to the dashboard page and, for exceptions, failed or interrupted tasks and failed jobs, to the Markdown report that the page's "Copy prompt" button copies. Of every text, only its first line, clipped to 200 characters, whatever module the alert comes from. A task is named by its description, else by its Artisan command name alone, without arguments or any redirection; a shell command is never sent, only "shell command". Never a trace, a log context or the Context keys: alerts end up in mailboxes and chats.
+- **Content.** The application name, the condition and a few lines of detail, a link to the dashboard page and, for exceptions, stuck queues, failed or interrupted tasks and failed jobs, to the Markdown report that the page's "Copy prompt" button copies: for a stuck queue, the status report, which lists every queue heartbeat. Of every text, only its first line, clipped to 200 characters, whatever module the alert comes from. A task is named by its description, else by its Artisan command name alone, without arguments or any redirection; a shell command is never sent, only "shell command". Never a trace, a log context or the Context keys: alerts and the digest end up in mailboxes and chats.
 
 ### Monitoring endpoints
 
@@ -351,7 +386,7 @@ The URLs follow `path` (`SPYGLASS_PATH`) but not `domain`, and answer on any hos
 
 - `scheduler` is `late` when the [scheduler heartbeat](#heartbeats) is older than `monitoring.health.scheduler_late_after` seconds (default 300), `unknown` when `spyglass:monitor` never ran, and `unavailable` when it cannot be read. Unknown fails: a scheduler that never started is not fine.
 - Each health check in `error` fails, with the health module enabled. A warning, such as a check skipped for the time budget, does not. The keys name the application's connections, stores and queues, such as `database:mysql` or `queue:redis:emails`, as the configuration does. The queue checks come from the Queue module: with it disabled there are none. A [custom module](#health-checks)'s checks are keyed `{module}:{key}`.
-- Stuck queues do not fail it: on redis a delayed job reaching the head of the queue reads stuck for a moment, and the endpoint has no state to confirm it over two reads as the alerts do. Watch the queue age with the metrics endpoint or the `queue.stuck` alert.
+- Stuck queues do not fail it: on redis a delayed job reaching the head of the queue reads stuck for a moment, and the endpoint has no state to confirm it over a grace period as the alerts do. Watch the queue age with the metrics endpoint or the `queue.stuck` alert.
 
 The query form suits uptime monitors that cannot set headers, but the token then ends up in access logs, proxies' included: prefer the header where you can, and keep this token apart from the metrics one.
 
@@ -507,7 +542,7 @@ if (class_exists(\Keepsuit\Spyglass\Spyglass::class)) {
 
 The defaults go under the module's entry in `spyglass.modules`, and `enabled` defaults to `true`. Whatever the application sets in its own `spyglass.modules` entry for the class wins, `'enabled' => false` included, merged key by key: a list or a scalar the application sets replaces the default whole, so `[]` empties a list. A module the application does not list comes after the others in the dashboard. The registration also holds with `config:cache`. Call it from `register()`, in any order with Spyglass's own provider: the defaults are in the config as soon as it returns. A deferred provider is not supported: loaded once Spyglass has booted, its module has no routes or listeners, and Spyglass, when enabled, logs a warning. A module can also be listed in `config/spyglass.php` directly, like the shipped ones, but its name is then not checked as below.
 
-The module's static `name()` is its key in URLs and in the API, and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview` or `modules`, taken by the dashboard API, `monitoring`, taken by the [monitoring endpoints](#monitoring-endpoints), `heartbeat`, the kind of the heartbeats, or `database`, `cache` or `package`, the prefixes of the Health module's own check keys.
+The module's static `name()` is its key in URLs and in the API, and the kind of its entries in the shared tables. Use a plural, as the shipped modules do, of at most 16 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. `Spyglass::module()` throws when the name breaks these rules, when another module has it, or when it is `overview`, `alerts` or `modules`, taken by the dashboard API, `monitoring`, taken by the [monitoring endpoints](#monitoring-endpoints), `heartbeat`, the kind of the heartbeats, or `database`, `cache` or `package`, the prefixes of the Health module's own check keys.
 
 ### Hooks
 
@@ -609,7 +644,7 @@ public function status(CarbonInterface $since): ?Summary
 
 ### Alert conditions
 
-`alerts()` returns the module's alert conditions. `spyglass:monitor` evaluates them on every run while the module is enabled, with the same state, channels, reminders and failure handling as the shipped ones (see [Alerts](#alerts)):
+`alerts()` returns the module's alert conditions. `spyglass:monitor` evaluates them on every run while the module is enabled, with the same state, severity, grace period, resolution, mutes, digest, channels, reminders and failure handling as the shipped ones (see [Alerts](#alerts)):
 
 ```php
 use Carbon\CarbonInterface;
@@ -637,11 +672,11 @@ protected function failedDeploys(array $failing, CarbonInterface $since, int $li
 }
 ```
 
-- **`new Condition(string $name, Closure $evaluate, bool $enabledByDefault = true, bool $confirm = false)`.** The name is unique in the module, up to 32 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. Declaring it twice is an error, reported as a throwing `alerts()`. The condition is stored as `{module}.{name}` and turned on or off by the module option `alerts.{name}`, which defaults to `$enabledByDefault`; the module option `alerts` set to `false` turns off all of them. With `$confirm`, a key alerts only when it fails on two runs in a row, as a stuck queue does.
-- **`$evaluate(list<string> $failing, CarbonInterface $since, int $limit): array<string, Alert|false|null>`.** It gets the keys failing so far, the start of the last hour and the number of keys it should start failing at most (100). It returns each key it read: an `Alert` while it fails, `false` once it is ok. A key it leaves out or returns as `null` is unknown and keeps its state: return `false` for the keys of `$failing` that recovered, or their recovery is never sent and they are forgotten after 24 hours. Past 100 new failing keys in a run, the others stay unknown and start on the next runs. A closure that throws is reported and skips only its condition. A text that names the window derives it from `$since`, as `(int) round($since->diffInMinutes(now()))`, like the shipped conditions.
-- **`new Alert(string $subject, string $resolved, array $lines = [], ?string $path = null, ?string $prompt = null, ?string $episode = null, ?DateTimeInterface $activeAt = null)`.** `$subject` while it fails and `$resolved` for the recovery. `$lines` are the details of the failure, left out of the recovery. `$path` is the dashboard page, relative to the dashboard (null links to the dashboard), and `$prompt` its Markdown report, relative to the dashboard's `api/`; a leading `/` is ignored, and one with whitespace or over 2,048 characters is dropped. `$episode`, when it changes, makes a key that never read ok a new failure, as an exception group resolved and reopened between two runs. `$activeAt` is the last time the failure showed: a reminder is sent only when it changed since the last one.
+- **`new Condition(string $name, Closure $evaluate, bool $enabledByDefault = true, int $grace = 0, Severity $severity = Severity::Immediate, bool $recovery = true, ?Closure $events = null)`.** The name is unique in the module, up to 32 lowercase ASCII letters, digits, `-` and `_`, starting with a letter. Declaring it twice is an error, reported as a throwing `alerts()`. The condition is stored as `{module}.{name}` and turned on or off by the module option `alerts.{name}`, which defaults to `$enabledByDefault` and, as an array, overrides `$grace` and `$severity`; the module option `alerts` set to `false` turns off all of them. `$grace` is the minutes a key must stay failing before it alerts, as a stuck queue does. `$severity` (`Keepsuit\Spyglass\Alerts\Severity`) is `Immediate` or `Digest`. `$recovery` false, for a condition counting events, forgets a resolved key instead of listing it in the digest. `$events(CarbonInterface $since): list<string>` returns the digest lines of the condition's events since `$since`, the last 24 hours, grouped with counts, such as `App\Jobs\SyncCrm: 4 failed jobs`; a closure that throws is reported and leaves its lines out.
+- **`$evaluate(list<string> $failing, CarbonInterface $since, int $limit): array<string, Alert|false|null>`.** It gets the keys failing so far, the start of the last hour and the number of keys it should start failing at most (100). It returns each key it read: an `Alert` while it fails, `false` once it is ok. A key it leaves out or returns as `null` is unknown and keeps its state: return `false` for the keys of `$failing` that recovered, or they are never resolved and are forgotten after 24 hours. Past 100 new failing keys in a run, the others stay unknown and start on the next runs. A closure that throws is reported and skips only its condition. A text that names the window derives it from `$since`, as `(int) round($since->diffInMinutes(now()))`, like the shipped conditions.
+- **`new Alert(string $subject, string $resolved, array $lines = [], ?string $path = null, ?string $prompt = null, ?string $episode = null, ?DateTimeInterface $activeAt = null, ?Severity $severity = null)`.** `$subject` while it fails and `$resolved` for the recovery in the digest. `$lines` are the details of the failure. `$severity`, when set, replaces the condition's for this key, as `schedule.failing` does for a task marked `immediate`. `$path` is the dashboard page, relative to the dashboard (null links to the dashboard), and `$prompt` its Markdown report, relative to the dashboard's `api/`; a leading `/` is ignored, and one with whitespace or over 2,048 characters is dropped. `$episode`, when it changes, makes a key that never read ok a new failure, as an exception group resolved and reopened between two runs. `$activeAt` is the last time the failure showed: a reminder is sent only when it changed since the last one.
 - **Content.** Spyglass keeps only the first line of `$subject`, `$resolved` and each of the first 10 non-blank `$lines`, clipped to 200 characters, with invalid UTF-8 replaced, so a message with a stack trace never reaches a channel. A blank subject or recovery becomes `{module}.{name}: {key}`. A context, a secret or personal data is still up to the module to leave out.
-- **Turned off.** The alerts of a condition turned off or no longer declared, or of a disabled module, are forgotten without a recovery. When `alerts()` throws, it is reported, the other modules are still evaluated, and the module's alerts are kept as unknown on that run.
+- **Turned off.** The alerts of a condition turned off or no longer declared, or of a disabled module, are forgotten. When `alerts()` throws, it is reported, the other modules are still evaluated, and the module's alerts are kept as unknown on that run.
 
 ### Metric families
 
@@ -734,9 +769,9 @@ The commands read the database of the environment they run in. Document in the a
 
 The same reports are available from the browser, behind the same authorization:
 
-- **JSON API.** The read endpoints under `/spyglass/api` (`overview`, `exceptions`, `exceptions/{fingerprint}`, `queue`, `queue/failed-jobs/{uuid}`, `schedule`, `schedule/{task}`, `logs`, `http-calls`, `http-calls/{id}`, `request-traces`, `request-traces/{uuid}`, `health`) answer `?format=agent` with the report of the matching command, and `?format=agent-markdown` with its Markdown. They take the command options as query values: `since`, `scope`, `limit`, `unresolved`, `failed`, `level`, `status`, `host`. `health` reports the same as `spyglass:health`: its checks, run on the request, and its [security advisories](#security-advisories) once enabled.
+- **JSON API.** The read endpoints under `/spyglass/api` (`overview`, `alerts`, `exceptions`, `exceptions/{fingerprint}`, `queue`, `queue/failed-jobs/{uuid}`, `schedule`, `schedule/{task}`, `logs`, `http-calls`, `http-calls/{id}`, `request-traces`, `request-traces/{uuid}`, `health`) answer `?format=agent` with the report of the matching command, and `?format=agent-markdown` with its Markdown. They take the command options as query values: `since`, `scope`, `limit`, `unresolved`, `failed`, `level`, `status`, `host`. `health` reports the same as `spyglass:health`: its checks, run on the request, and its [security advisories](#security-advisories) once enabled. `alerts` reports the open alerts, those resolved since the last digest and the muted keys, with the `condition` and `key_hash` the mute and unmute actions take.
 - **Copy prompt.** The pages of an exception, of a failed job, of a failed HTTP call, of a request trace and of a scheduled task whose last run failed or was interrupted have a "Copy prompt" button. It copies an instruction and the Markdown report of the page, within the page's scope filter, to paste into a coding agent. A failed job missing from the Spyglass index, because it failed before the queue module was enabled, has no report and no "Copy prompt".
-- **WebMCP tools.** When the browser exposes [WebMCP](https://github.com/webmachinelearning/webmcp) (`document.modelContext`), the dashboard registers tools for the enabled modules: `spyglass_status`, `spyglass_list_exceptions`, `spyglass_get_exception`, `spyglass_failed_jobs`, `spyglass_schedule`, `spyglass_search_logs`, `spyglass_http_calls`, `spyglass_request_traces`, `spyglass_notifications` and `spyglass_health` to read, and `spyglass_resolve_exception`, `spyglass_reopen_exception`, `spyglass_retry_job`, `spyglass_forget_job`, `spyglass_add_trace_rule`, `spyglass_update_trace_rule` and `spyglass_delete_trace_rule` to write. Each write asks the user to confirm in the page first. Without WebMCP the dashboard is unchanged.
+- **WebMCP tools.** When the browser exposes [WebMCP](https://github.com/webmachinelearning/webmcp) (`document.modelContext`), the dashboard registers tools for the enabled modules: `spyglass_status`, `spyglass_alerts`, `spyglass_list_exceptions`, `spyglass_get_exception`, `spyglass_failed_jobs`, `spyglass_schedule`, `spyglass_search_logs`, `spyglass_http_calls`, `spyglass_request_traces`, `spyglass_notifications` and `spyglass_health` to read, and `spyglass_mute_alert`, `spyglass_unmute_alert`, `spyglass_resolve_exception`, `spyglass_reopen_exception`, `spyglass_retry_job`, `spyglass_forget_job`, `spyglass_add_trace_rule`, `spyglass_update_trace_rule` and `spyglass_delete_trace_rule` to write. Each write asks the user to confirm in the page first. Without WebMCP the dashboard is unchanged.
 
 ## Known limitations
 

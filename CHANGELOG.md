@@ -4,6 +4,37 @@ All notable changes to `laravel-spyglass` will be documented in this file.
 
 ## [Unreleased](https://github.com/keepsuit/laravel-spyglass/compare/v1.0.0...HEAD)
 
+### Upgrade
+
+Publish and run the new migration (`php artisan vendor:publish --tag=spyglass-migrations`, then `php artisan migrate`): `create_spyglass_alert_mutes_table` adds `spyglass_alert_mutes`. The existing tables are unchanged.
+
+Alerts are quieter by default (#86):
+
+- **No recovery is sent on a channel any more.** A recovery is listed in the next daily digest, only for the conditions with a state (`schedule.failing`, `queue.stuck`, `health.error`, `health.advisories`); the conditions counting events have none.
+- **Scheduled tasks and security advisories go to the daily digest**, not to the channels. Set `'failing' => ['severity' => 'immediate']` in the schedule module's `alerts`, or `immediate` for one task under the new `tasks` option, to keep them immediate.
+- **`queue.stuck` alerts after 15 minutes stuck** instead of two runs in a row, and `health.error` after a minute.
+- **`queue.failed_jobs` and `http-calls.failing` alert at 3 failures** of a job class or call group within 15 minutes; below that, the failures are counted in the digest.
+- **A key resolves after 5 minutes reading ok**: a key flapping meanwhile stays one alert.
+- **The daily digest** is mailed to the `mail` route of `alerts.channels` at 08:00 in `app.timezone`, when there is something to report. `spyglass:digest` is scheduled with `spyglass:monitor` under `schedule_monitor`: an application that schedules the monitor itself must schedule `spyglass:digest` too.
+
+A custom module that declares an alert condition replaces `confirm: true` with `grace: 1`, its closest equivalent. A custom module can no longer be named `alerts`. A published config file keeps working; add `alerts.digest` to change the time of the digest, and the schedule module's `tasks` for per-task options.
+
+### Added
+
+- **Severity.** Each alert condition is `immediate` or `digest`, overridable in its module's `alerts` option, which also accepts an array of options.
+- **Grace period.** Minutes a key must stay failing before it alerts, per condition, overridable; a key recovering sooner sends nothing.
+- **Thresholds** for `queue.failed_jobs` and `http-calls.failing`, overridable per job class or call group.
+- **Per-task options** for scheduled tasks: `missed_after` and `immediate`.
+- **Mute.** Mute an alert key for 24 hours, 7 days or forever from the dashboard, and unmute it. A muted key is still evaluated and listed in the digest.
+- **Alerts page** in the dashboard, with the open alerts, those resolved since the last digest and the muted keys, and the `spyglass_alerts`, `spyglass_mute_alert` and `spyglass_unmute_alert` WebMCP tools.
+- **Daily digest**, `spyglass:digest`, at `alerts.digest.at` in `alerts.digest.timezone`.
+- `queue.stuck` alerts link to the status report for a coding agent.
+
+### Changed
+
+- `Condition::$confirm` is replaced by `Condition::$grace`, `$severity`, `$recovery` and `$events`, and `Alert` takes an optional `$severity` (experimental API).
+- The `state` of an alert notification's `toArray()` is `failing` or `reminder`: `resolved` is no longer sent.
+
 ## [v1.0.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.6.0...v1.0.0) - 2026-12-17
 
 ### Upgrade
