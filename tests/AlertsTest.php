@@ -4,6 +4,7 @@ use Composer\InstalledVersions;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Collection;
@@ -1408,6 +1409,27 @@ describe('custom modules', function () {
 
         expect(sentDigest()->resolved)->toBe(['Deploy recovered: api'])
             ->and(alertRow('alerting.down'))->toBeNull();
+    });
+
+    it('reads the alerts of the digest on the primary', function () {
+        DB::table('spyglass_alerts')->insert(['condition' => 'alerting.down', 'key_hash' => sha1('api'), 'key' => 'api', 'status' => 'resolved', 'alert' => json_encode(['subject' => 'Deploy failed: api', 'resolved' => 'Deploy recovered: api', 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null]), 'notified' => '{}', 'evaluated_at' => '2026-02-27 10:00:00.000']);
+        $connection = app(Spyglass::class)->connection();
+        $connection->setReadPdo($connection->getPdo());
+        $reads = [];
+        $connection->listen(function (QueryExecuted $query) use (&$reads) {
+            if ($query->readWriteType === 'read' && str_contains($query->sql, 'spyglass_alerts')) {
+                $reads[] = $query->sql;
+            }
+        });
+
+        try {
+            $this->artisan('spyglass:digest')->assertSuccessful();
+        } finally {
+            $connection->setReadPdo(null);
+        }
+
+        expect($reads)->toBe([])
+            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api']);
     });
 
     it('reports in the digest a recovery 1.0 still owed to a channel', function () {

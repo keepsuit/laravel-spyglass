@@ -48,7 +48,9 @@ class Digest
             $this->spyglass->report('Spyglass could not close the alerts resolved by 1.0', $e);
         }
 
+        // On the primary: a replica can still miss the keys `closeLegacy()` just closed.
         $rows = $this->spyglass->connection()->table(Monitor::TABLE)
+            ->useWritePdo()
             ->whereIn('condition', array_keys($conditions))
             ->orderBy('condition')
             ->orderBy('id')

@@ -223,7 +223,7 @@ class Monitor
      */
     public function closeLegacy(): void
     {
-        foreach ($this->table()->where('status', 'resolved')->get() as $row) {
+        foreach ($this->table()->useWritePdo()->where('status', 'resolved')->get() as $row) {
             $alert = (array) json_decode($row->alert, true);
             $at = Spyglass::stamp(Date::parse($row->evaluated_at, 'UTC'));
             $recovery = ['resolved' => (string) ($alert['resolved'] ?? "{$row->condition}: {$row->key}"), 'path' => $alert['path'] ?? null, 'since' => null, 'ok_since' => $at, 'closed_at' => $at, 'unsent' => false];
