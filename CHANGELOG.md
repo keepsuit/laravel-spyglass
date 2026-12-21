@@ -13,7 +13,7 @@ Alerts are quieter by default (#86):
 - **No recovery is sent on a channel any more.** A recovery is listed in the next daily digest, only for the conditions with a state (`schedule.failing`, `queue.stuck`, `health.error`, `health.advisories`); the conditions counting events have none.
 - **Scheduled tasks and security advisories go to the daily digest**, not to the channels. Set `'failing' => ['severity' => 'immediate']` in the schedule module's `alerts`, or `immediate` for one task under the new `tasks` option, to keep them immediate.
 - **`queue.stuck` alerts after 15 minutes stuck** instead of two runs in a row, and `health.error` after a minute.
-- **`queue.failed_jobs` and `http-calls.failing` alert at 3 failures** of a job class or call group within 15 minutes; below that, the failures are counted in the digest.
+- **`queue.failed_jobs` and `http-calls.failing` are on by default.** `queue.failed_jobs` alerts at the first failed job of a job class, recorded after its last attempt, and `http-calls.failing` at 3 failed calls of a call group within 15 minutes; below that, the failures are counted in the digest. Each sends a key at most once a day (see Cooldown below). **An application with jobs or HTTP calls that fail all the time starts getting these alerts after upgrading.** Turn a condition off with `'failed_jobs' => false` in the queue module's `alerts`, or `'failing' => false` in the http-calls module's; or raise its threshold for every key or for the noisy ones only, as `'failed_jobs' => ['threshold' => ['*' => 1, App\Jobs\SyncCrm::class => 10]]`, or `'failing' => ['threshold' => ['*' => 3, 'GET api.example.com *' => 20]]`.
 - **A key resolves after 5 minutes reading ok**: a key flapping meanwhile stays one alert.
 - **The daily digest** is mailed to the `mail` route of `alerts.channels` at 08:00 in `app.timezone`, when there is something to report. `spyglass:digest` is scheduled with `spyglass:monitor` under `schedule_monitor`: an application that schedules the monitor itself must schedule `spyglass:digest` too.
 
@@ -24,6 +24,8 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 - **Severity.** Each alert condition is `immediate` or `digest`, overridable in its module's `alerts` option, which also accepts an array of options.
 - **Grace period.** Minutes a key must stay failing before it alerts, per condition, overridable; a key recovering sooner sends nothing.
 - **Thresholds** for `queue.failed_jobs` and `http-calls.failing`, overridable per job class or call group.
+- **Cooldown.** `queue.failed_jobs`, `http-calls.failing` and `logs.critical` send a key at most once every `cooldown` minutes, 1440 by default, overridable per condition; the failures meanwhile are counted in the digest. `logs.critical` messages are now counted in the digest too.
+- A key of `schedule.failing`, `queue.stuck`, `health.error` or `health.advisories` that recovers within its grace period is listed in the next digest, with how long it failed; the digest shows how long each resolved alert failed.
 - **Per-task options** for scheduled tasks: `missed_after` and `immediate`.
 - **Mute.** Mute an alert key for 24 hours, 7 days or forever from the dashboard, and unmute it. A muted key is still evaluated and listed in the digest.
 - **Alerts page** in the dashboard, with the open alerts, those resolved since the last digest and the muted keys, and the `spyglass_alerts`, `spyglass_mute_alert` and `spyglass_unmute_alert` WebMCP tools.
@@ -32,7 +34,7 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 
 ### Changed
 
-- `Condition::$confirm` is replaced by `Condition::$grace`, `$severity`, `$recovery` and `$events`, and `Alert` takes an optional `$severity` (experimental API).
+- `Condition::$confirm` is replaced by `Condition::$grace`, `$severity`, `$recovery`, `$events` and `$cooldown`, and `Alert` takes an optional `$severity` (experimental API).
 - The `state` of an alert notification's `toArray()` is `failing` or `reminder`: `resolved` is no longer sent.
 
 ## [v1.0.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.6.0...v1.0.0) - 2026-12-17

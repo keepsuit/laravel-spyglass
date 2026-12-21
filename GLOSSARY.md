@@ -233,7 +233,7 @@ _Avoid_: Vulnerability, CVE, issue
 ### Alerts
 
 **Alert condition**:
-One thing `spyglass:monitor` checks on every run, declared by a **Module** and named `{module}.{condition}`, such as a **Stuck** queue (`queue.stuck`) or a **Health check** in error (`health.error`), per key: a **Fingerprint**, a **Task**, a queue, a check, a job class. Each run reads a key as failing, ok or unknown; unknown keeps its last state. A key is kept as pending (failing for less than its **Grace period**), failing (an open **Alert**, also while it reads ok for less than 5 minutes) or closed (resolved, kept until the next **Digest** reports it). A condition with a state, such as a **Task** or a queue, has a recovery; one counting events, such as **Failed jobs** or exceptions, has none.
+One thing `spyglass:monitor` checks on every run, declared by a **Module** and named `{module}.{condition}`, such as a **Stuck** queue (`queue.stuck`) or a **Health check** in error (`health.error`), per key: a **Fingerprint**, a **Task**, a queue, a check, a job class. Each run reads a key as failing, ok or unknown; unknown keeps its last state. A key is kept as pending (failing for less than its **Grace period**), failing (an open **Alert**, also while it reads ok for less than 5 minutes), closed (resolved, kept until the next **Digest** reports it, also when it recovered within its **Grace period**) or in **Cooldown**. A condition with a state, such as a **Task** or a queue, has a recovery; one counting events, such as **Failed jobs** or exceptions, has none.
 _Avoid_: Rule, trigger, monitor
 
 **Alert**:
@@ -249,11 +249,15 @@ The minutes a key must stay failing on every run before its **Alert** opens. A k
 _Avoid_: Delay, confirmation, debounce
 
 **Threshold**:
-The failures of a job class or a **Call group** within 15 minutes that open an **Alert** for it, 3 by default. Below it, the failures are only counted in the **Digest**.
+The failures of a job class or a **Call group** within 15 minutes that open an **Alert** for it: 1 for a job class, 3 for a **Call group** by default. Below it, the failures are only counted in the **Digest**.
 _Avoid_: Limit, rate
 
+**Cooldown**:
+The minutes after a notification during which an **Alert condition** counting events, such as one for a **Failed job**, does not send the same key again, a day by default. Its failures meanwhile are only counted in the **Digest**. The key is kept until the cooldown expires.
+_Avoid_: Throttle, snooze, rate limit
+
 **Digest**:
-The daily mail of what the **Alerts** did: the open ones, the events of the last 24 hours with counts, the ones resolved since the last digest and the number of **Muted** keys. Sent only when there is something to report.
+The daily mail of what the **Alerts** did: the open ones, the events of the last 24 hours with counts, the ones resolved since the last digest, with how long each failed, and the number of **Muted** keys. Sent only when there is something to report.
 _Avoid_: Summary, report, newsletter
 
 **Muted**:
