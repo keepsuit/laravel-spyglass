@@ -197,13 +197,7 @@ class Monitor
      */
     protected function prune(array $conditions, bool $outage): void
     {
-        // 1.0 kept a recovery still owed to a channel as `resolved`: the digest reports it instead.
-        foreach ($this->table()->where('status', 'resolved')->get() as $row) {
-            $alert = (array) json_decode($row->alert, true);
-            $at = Spyglass::stamp(Date::parse($row->evaluated_at, 'UTC'));
-            $recovery = ['resolved' => (string) ($alert['resolved'] ?? "{$row->condition}: {$row->key}"), 'path' => $alert['path'] ?? null, 'since' => null, 'ok_since' => $at, 'closed_at' => $at, 'unsent' => false];
-            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed, 'alert' => json_encode([...$alert, 'recovered' => [$recovery]]), 'evaluated_at' => Spyglass::stamp(Date::now())]);
-        }
+        $this->closeLegacy();
 
         if ($outage) {
             // Neither a grace period nor a settling spans a gap.
@@ -221,6 +215,20 @@ class Monitor
                     ->where('status', AlertStatus::Closed)
                     ->where('evaluated_at', '<', Spyglass::stamp(Date::now()->subHours(self::FORGET_AFTER * 2)))))
             ->delete();
+    }
+
+    /**
+     * Closes the keys 1.0 kept as `resolved`, with a recovery still owed to a channel: the digest reports it instead.
+     * Called by the monitor and the digest, whichever runs first after the upgrade.
+     */
+    public function closeLegacy(): void
+    {
+        foreach ($this->table()->where('status', 'resolved')->get() as $row) {
+            $alert = (array) json_decode($row->alert, true);
+            $at = Spyglass::stamp(Date::parse($row->evaluated_at, 'UTC'));
+            $recovery = ['resolved' => (string) ($alert['resolved'] ?? "{$row->condition}: {$row->key}"), 'path' => $alert['path'] ?? null, 'since' => null, 'ok_since' => $at, 'closed_at' => $at, 'unsent' => false];
+            $this->table()->where('id', $row->id)->where('status', 'resolved')->update(['status' => AlertStatus::Closed, 'alert' => json_encode([...$alert, 'recovered' => [$recovery]]), 'evaluated_at' => Spyglass::stamp(Date::now())]);
+        }
     }
 
     /**
@@ -266,8 +274,12 @@ class Monitor
 
         foreach ($rows as $key => $row) {
             if ($row->status === AlertStatus::Cooldown->value && ! $this->cooling($row, $condition)) {
-                $this->drop($row);
-                $rows->forget($key);
+                if ($this->drop($row)) {
+                    $rows->forget($key);
+                } else {
+                    // Kept for its recoveries, which the next save of the key must carry.
+                    $row->status = AlertStatus::Closed->value;
+                }
             }
         }
 
@@ -424,18 +436,23 @@ class Monitor
     }
 
     /**
-     * Forgets a key, unless it holds recoveries the digest has yet to report: it is then kept closed.
+     * Forgets a key, unless it holds recoveries the digest has yet to report: it is then kept closed. Whether it was
+     * forgotten.
      */
-    protected function drop(stdClass $row): void
+    protected function drop(stdClass $row): bool
     {
         /** @var StoredAlert $alert */
         $alert = json_decode($row->alert, true);
 
         if (($alert['recovered'] ?? []) === []) {
             $this->table()->where('id', $row->id)->delete();
-        } else {
-            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed]);
+
+            return true;
         }
+
+        $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed]);
+
+        return false;
     }
 
     /**

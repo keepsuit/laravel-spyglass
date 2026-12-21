@@ -78,7 +78,8 @@ return [
      * maps each Laravel notification channel to its route, as `Notification::route()`; a channel without a route is
      * skipped, and without any no alert is evaluated. Slack needs `laravel/slack-notification-channel`. Each module
      * turns its own conditions on or off under its `alerts` option: `true`, `false`, or an array that turns it on
-     * unless its `enabled` is false and overrides its `severity` (`immediate` or `digest`) and `grace` (minutes).
+     * unless its `enabled` is false and overrides its `severity` (`immediate` or `digest`), `grace` (minutes) and, for
+     * a condition counting events, `cooldown` (minutes): a condition with a state, such as `queue.stuck`, ignores it.
      */
     'alerts' => [
         'channels' => [

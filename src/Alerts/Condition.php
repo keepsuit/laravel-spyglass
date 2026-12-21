@@ -20,12 +20,15 @@ use InvalidArgumentException;
  */
 final readonly class Condition
 {
+    public ?int $cooldown;
+
     /**
      * @param  Closure(list<string> $failing, CarbonInterface $since, int $limit): array<string, Alert|false|null>  $evaluate
      * @param  int  $grace  minutes a key must stay failing before it alerts
      * @param  bool  $recovery  whether a recovered key is reported in the digest: false for a condition counting events
      * @param  (Closure(CarbonInterface $since): list<string>)|null  $events  the digest lines of its events since `$since`, grouped with counts
-     * @param  ?int  $cooldown  minutes after a notification before the same key is sent again, for a condition counting events
+     * @param  ?int  $cooldown  minutes after a notification before the same key is sent again, ignored with `$recovery`:
+     *                          a condition with a state has none
      */
     public function __construct(
         public string $name,
@@ -35,8 +38,10 @@ final readonly class Condition
         public Severity $severity = Severity::Immediate,
         public bool $recovery = true,
         public ?Closure $events = null,
-        public ?int $cooldown = null,
+        ?int $cooldown = null,
     ) {
+        $this->cooldown = $recovery ? null : $cooldown;
+
         // Part of a config key and of the stored `{module}.{name}`.
         if (preg_match('/^[a-z][a-z0-9_-]{0,31}\z/', $name) !== 1) {
             throw new InvalidArgumentException("Spyglass alert condition [{$name}] must be up to 32 lowercase letters, digits, `-` and `_`, starting with a letter.");

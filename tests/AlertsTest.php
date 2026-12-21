@@ -1322,6 +1322,94 @@ describe('custom modules', function () {
             ->and(alertRow('alerting.down'))->toBeNull();
     });
 
+    it('ignores a cooldown on a condition with a state, keeping its recoveries across an unknown relapse', function () {
+        config()->set('spyglass.modules.'.AlertingModule::class.'.alerts.down', ['grace' => 2, 'cooldown' => 1440]);
+        $fail = fn () => AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+
+        $fail();
+        monitorEveryMinute(3);
+        AlertingModule::$results = ['api' => false];
+        monitorEveryMinute(6);
+        $fail();
+        monitorEveryMinute(1);
+        AlertingModule::$results = [];
+        monitor();
+
+        expect(alertRow('alerting.down')->status)->toBe('closed');
+
+        $this->travel(1441)->minutes();
+        $fail();
+        monitorEveryMinute(3);
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentAlerts())->toBe(['[Shop] Deploy failed: api', '[Shop] Deploy failed: api'])
+            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~3m from 2026-03-01 12:00:00 UTC)'])
+            ->and((new Condition('down', fn () => [], cooldown: 60))->cooldown)->toBeNull();
+    });
+
+    it('carries the recoveries of a key kept closed when its cooldown expires', function () {
+        AlertingModule::$conditions = [new Condition('down', fn () => AlertingModule::$results, recovery: false, cooldown: 60)];
+        $recovery = ['resolved' => 'Deploy recovered: api', 'path' => null, 'since' => null, 'ok_since' => '2026-03-01 10:00:00.000', 'closed_at' => '2026-03-01 10:00:00.000', 'unsent' => false];
+        $alert = ['subject' => 'Deploy failed: api', 'resolved' => 'Deploy recovered: api', 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null, 'recovered' => [$recovery]];
+        DB::table('spyglass_alerts')->insert(['condition' => 'alerting.down', 'key_hash' => sha1('api'), 'key' => 'api', 'status' => 'cooldown', 'alert' => json_encode($alert), 'notified' => json_encode(['mail' => '2026-03-01 10:00:00.000']), 'evaluated_at' => '2026-03-01 11:59:00.000']);
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+
+        monitor();
+
+        expect(sentAlerts())->toBe(['[Shop] Deploy failed: api'])
+            ->and(json_decode(alertRow('alerting.down')->alert, true)['recovered'])->toBe([$recovery]);
+    });
+
+    it('reads the mute of a key on the write connection before a send', function () {
+        app(Mutes::class)->mute('alerting.down', 'api', null);
+        $connection = app(Spyglass::class)->connection();
+        // A replica without the mute, nor the table.
+        $connection->setReadPdo(new PDO('sqlite::memory:'));
+
+        try {
+            expect(app(Mutes::class)->muted('alerting.down', sha1('api')))->toBeTrue();
+        } finally {
+            $connection->setReadPdo(null);
+        }
+    });
+
+    it('retries the cleanup of the digest on a locked database, and cleans the other keys when one fails', function () {
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api'), 'web' => new Alert('Deploy failed: web', 'Deploy recovered: web')];
+        monitor();
+        AlertingModule::$results = ['api' => false, 'web' => false];
+        monitorEveryMinute(6);
+        $api = alertRow('alerting.down')->id;
+        $locked = 0;
+        app(Spyglass::class)->connection()->beforeExecuting(function (string $query, array $bindings) use ($api, &$locked) {
+            if (str_starts_with($query, 'delete') && str_contains($query, 'spyglass_alerts')) {
+                if ($locked++ === 0) {
+                    throw new RuntimeException('database is locked');
+                }
+
+                if ($bindings === [$api]) {
+                    throw new RuntimeException('Disk full');
+                }
+            }
+        });
+
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentDigest()->resolved)->toHaveCount(2)
+            ->and(DB::table('spyglass_alerts')->pluck('key')->all())->toBe(['api'])
+            ->and(array_column($this->spyglassErrors, 'message'))->toHaveCount(1)
+            ->and($this->spyglassErrors[0]->message)->toContain('Spyglass could not forget a recovery the digest reported: Disk full');
+        $this->spyglassErrors = [];
+    });
+
+    it('reports a recovery 1.0 still owed to a channel when the digest runs before the monitor', function () {
+        DB::table('spyglass_alerts')->insert(['condition' => 'alerting.down', 'key_hash' => sha1('api'), 'key' => 'api', 'status' => 'resolved', 'alert' => json_encode(['subject' => 'Deploy failed: api', 'resolved' => 'Deploy recovered: api', 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null]), 'notified' => '{}', 'evaluated_at' => '2026-02-27 10:00:00.000']);
+
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentDigest()->resolved)->toBe(['Deploy recovered: api'])
+            ->and(alertRow('alerting.down'))->toBeNull();
+    });
+
     it('reports in the digest a recovery 1.0 still owed to a channel', function () {
         DB::table('spyglass_alerts')->insert(['condition' => 'alerting.down', 'key_hash' => sha1('api'), 'key' => 'api', 'status' => 'resolved', 'alert' => json_encode(['subject' => 'Deploy failed: api', 'resolved' => 'Deploy recovered: api', 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null]), 'notified' => '{}', 'evaluated_at' => '2026-02-27 10:00:00.000']);
 
@@ -1848,7 +1936,9 @@ describe('digest', function () {
             ->and($events[0]->expression)->toBe('0 8 * * *')
             // `app.timezone`.
             ->and($events[0]->timezone)->toBe('UTC')
-            ->and($events[0]->onOneServer)->toBeTrue();
+            ->and($events[0]->onOneServer)->toBeTrue()
+            ->and($events[0]->evenInMaintenanceMode)->toBeTrue()
+            ->and($events[0]->runInBackground)->toBeTrue();
 
         $events = $digest(['spyglass.schedule_monitor' => true, 'spyglass.alerts.digest' => ['at' => '07:30', 'timezone' => 'America/New_York']]);
 

@@ -42,6 +42,12 @@ class Digest
             $this->spyglass->report("Spyglass could not read the alert conditions of the {$module} module", $e);
         }
 
+        try {
+            app(Monitor::class)->closeLegacy();
+        } catch (Throwable $e) {
+            $this->spyglass->report('Spyglass could not close the alerts resolved by 1.0', $e);
+        }
+
         $rows = $this->spyglass->connection()->table(Monitor::TABLE)
             ->whereIn('condition', array_keys($conditions))
             ->orderBy('condition')
@@ -90,8 +96,13 @@ class Digest
 
         (new AnonymousNotifiable)->route('mail', $route)->notifyNow(new DigestNotification($open, $events, $resolved, $muted->count()));
 
+        // Sent: a key left over is reported again by the next digest, never a reason to fail.
         foreach ($reported as $id => $closedAt) {
-            $this->forget($id, $closedAt);
+            try {
+                $this->forget($id, $closedAt);
+            } catch (Throwable $e) {
+                $this->spyglass->report('Spyglass could not forget a recovery the digest reported', $e);
+            }
         }
 
         return true;
@@ -106,6 +117,7 @@ class Digest
     {
         $connection = $this->spyglass->connection();
 
+        // Retried when the database is locked, as SQLite is by a concurrent writer.
         $connection->transaction(function () use ($connection, $id, $closedAt) {
             $row = $connection->table(Monitor::TABLE)->where('id', $id)->lockForUpdate()->first();
 
@@ -122,7 +134,7 @@ class Digest
             } else {
                 $connection->table(Monitor::TABLE)->where('id', $id)->update(['alert' => json_encode([...$alert, 'recovered' => $left])]);
             }
-        });
+        }, 3);
     }
 
     /**

@@ -38,7 +38,8 @@ class Mutes
 
     public function muted(string $condition, string $keyHash): bool
     {
-        return $this->unexpired()->where('condition', $condition)->where('key_hash', $keyHash)->exists();
+        // A replica can lag behind a mute just saved.
+        return $this->unexpired()->useWritePdo()->where('condition', $condition)->where('key_hash', $keyHash)->exists();
     }
 
     public static function id(string $condition, string $keyHash): string
