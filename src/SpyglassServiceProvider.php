@@ -173,7 +173,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) use ($digestAt, $digestTimezone) {
                 // The scheduler still runs in maintenance mode; in the background, not to delay the minute's other tasks.
                 $schedule->command(MonitorCommand::class)->everyMinute()->evenInMaintenanceMode()->runInBackground();
-                $schedule->command(DigestCommand::class)->dailyAt($digestAt)->timezone($digestTimezone)->onOneServer();
+                $schedule->command(DigestCommand::class)->dailyAt($digestAt)->timezone($digestTimezone)->onOneServer()->evenInMaintenanceMode()->runInBackground();
             });
         }
 

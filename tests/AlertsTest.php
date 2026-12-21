@@ -713,6 +713,21 @@ describe('failed jobs', function () {
             ->and(json_decode(alertRow('queue.failed_jobs')->alert, true)['since'])->toBe('2026-02-27 13:00:00.000');
     });
 
+    it('alerts for a job class at its threshold behind more than 100 newer classes below theirs', function () {
+        config()->set(moduleKey('queue').'.alerts.failed_jobs', ['threshold' => ['*' => 3, 'App\Jobs\Critical' => 1]]);
+        alertFailedJob('critical', 'App\Jobs\Critical', '2026-03-01 11:58:00');
+        foreach (range(1, 101) as $i) {
+            alertFailedJob("busy{$i}", "App\Jobs\Busy{$i}", '2026-03-01 11:59:00');
+        }
+
+        monitor();
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentAlerts())->toBe(['[Shop] Failed jobs: App\Jobs\Critical'])
+            ->and(sentDigest()->events)->toHaveCount(102)
+            ->and(sentDigest()->events)->toContain('App\Jobs\Critical: 1 failed jobs');
+    });
+
     it('does not count failed jobs older than 15 minutes toward the threshold', function () {
         config()->set(moduleKey('queue').'.alerts.failed_jobs', ['threshold' => 3]);
         alertFailedJob('1', 'App\Jobs\SendInvoice', '2026-03-01 11:40:00');
@@ -1251,6 +1266,119 @@ describe('content', function () {
 
 describe('custom modules', function () {
     beforeEach(fn () => config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]));
+
+    it('keeps every recovery for the digest when a key fails again before it, sent or not', function () {
+        AlertingModule::$grace = 2;
+        $fail = fn () => AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        $ok = fn () => AlertingModule::$results = ['api' => false];
+
+        $fail();
+        monitorEveryMinute(3);
+        $ok();
+        monitorEveryMinute(6);
+        $fail();
+        monitorEveryMinute(1);
+        $ok();
+        monitorEveryMinute(1);
+        $fail();
+        monitorEveryMinute(3);
+
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentAlerts())->toBe(['[Shop] Deploy failed: api', '[Shop] Deploy failed: api'])
+            ->and(sentDigest()->open)->toBe(['Deploy failed: api'])
+            ->and(sentDigest()->resolved)->toBe([
+                'Deploy recovered: api (failed for ~3m from 2026-03-01 12:00:00 UTC)',
+                'Deploy recovered: api (failed for ~1m from 2026-03-01 12:09:00 UTC, not notified)',
+            ])
+            ->and(alertRow('alerting.down')->status)->toBe('failing')
+            ->and(json_decode(alertRow('alerting.down')->alert, true)['recovered'])->toBe([]);
+    });
+
+    it('keeps a recovery closed while the digest is sent, for the next digest', function () {
+        $alert = new Alert('Deploy failed: api', 'Deploy recovered: api');
+        AlertingModule::$grace = 2;
+        AlertingModule::$results = ['api' => $alert];
+        monitorEveryMinute(3);
+        AlertingModule::$results = ['api' => false];
+        monitorEveryMinute(6);
+        // Between the digest's read and its cleanup, the key fails again and recovers within its grace period.
+        AlertingModule::$conditions = [new Condition('down', fn () => AlertingModule::$results, grace: 2, events: function () use ($alert) {
+            AlertingModule::$results = ['api' => $alert];
+            app(Monitor::class)->run();
+            $this->travel(1)->minutes();
+            AlertingModule::$results = ['api' => false];
+            app(Monitor::class)->run();
+
+            return [];
+        })];
+
+        $this->artisan('spyglass:digest')->assertSuccessful();
+        AlertingModule::$conditions = null;
+        Notification::fake();
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~1m from 2026-03-01 12:09:00 UTC, not notified)'])
+            ->and(alertRow('alerting.down'))->toBeNull();
+    });
+
+    it('reports in the digest a recovery 1.0 still owed to a channel', function () {
+        DB::table('spyglass_alerts')->insert(['condition' => 'alerting.down', 'key_hash' => sha1('api'), 'key' => 'api', 'status' => 'resolved', 'alert' => json_encode(['subject' => 'Deploy failed: api', 'resolved' => 'Deploy recovered: api', 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null]), 'notified' => '{}', 'evaluated_at' => '2026-02-27 10:00:00.000']);
+
+        monitor();
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentDigest()->resolved)->toBe(['Deploy recovered: api'])
+            ->and(alertRow('alerting.down'))->toBeNull();
+    });
+
+    it('keeps alerting and sends the digest without the mutes table', function () {
+        $this->dropTable(Mutes::TABLE);
+        AlertingModule::$grace = 1;
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+
+        monitorEveryMinute(3);
+        $this->artisan('spyglass:digest')->assertSuccessful();
+
+        expect(sentAlerts())->toBe(['[Shop] Deploy failed: api'])
+            ->and(sentDigest()->open)->toBe(['Deploy failed: api'])
+            ->and(collect($this->spyglassErrors)->pluck('message')->unique()->values()->all())->each->toStartWith('Spyglass could not');
+        $this->spyglassErrors = [];
+    });
+
+    it('does not send a key muted while the run evaluates', function () {
+        AlertingModule::$results = function () {
+            app(Mutes::class)->mute('alerting.down', 'api', null);
+
+            return ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        };
+
+        monitor();
+
+        expect(sentAlerts())->toBe([]);
+    });
+
+    it('keeps the cooldown of a pending key read as unknown', function () {
+        $results = fn () => AlertingModule::$results;
+        AlertingModule::$conditions = [new Condition('down', $results, grace: 2, recovery: false, cooldown: 1440)];
+        $fail = fn () => AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+
+        $fail();
+        monitorEveryMinute(3);
+        AlertingModule::$results = ['api' => false];
+        monitorEveryMinute(6);
+        $fail();
+        monitorEveryMinute(1);
+        AlertingModule::$results = [];
+        monitor();
+
+        expect(alertRow('alerting.down')->status)->toBe('cooldown');
+
+        $fail();
+        monitorEveryMinute(3);
+
+        expect(sentAlerts())->toBe(['[Shop] Deploy failed: api']);
+    });
 
     it('alerts for a condition a custom module declares, and closes it once it recovers', function () {
         AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api', ['Release: 42'], 'deploys/api')];

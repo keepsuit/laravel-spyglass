@@ -697,7 +697,8 @@ class QueueModule extends Module
     protected function failedJobs(array $jobs, CarbonInterface $since, int $limit): array
     {
         $minutes = Text::minutesSince($since);
-        $rows = Candidates::atThreshold(app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit), $jobs, 'job', static::config('alerts.failed_jobs.threshold'), 1);
+        $threshold = Candidates::threshold(static::config('alerts.failed_jobs.threshold'), 1);
+        $rows = app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit, fn (object $row) => (int) data_get($row, 'recent') >= $threshold((string) data_get($row, 'job')));
 
         return Alert::forKeys($jobs, $rows, 'job', fn (object $row, string $job) => new Alert(
             subject: "Failed jobs: {$job}",
@@ -716,6 +717,6 @@ class QueueModule extends Module
      */
     protected function failedJobCounts(CarbonInterface $since): array
     {
-        return array_map(fn (object $row) => data_get($row, 'job').': '.data_get($row, 'count').' failed jobs', app(QueueQueries::class)->failedJobClasses($since));
+        return array_map(fn (object $row) => data_get($row, 'job').': '.data_get($row, 'count').' failed jobs', app(QueueQueries::class)->failedJobCounts($since));
     }
 }

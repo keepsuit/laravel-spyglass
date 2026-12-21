@@ -3,11 +3,11 @@
 namespace Keepsuit\Spyglass\Alerts;
 
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Text;
-use stdClass;
 use Throwable;
 
 /**
@@ -17,6 +17,7 @@ use Throwable;
  * @internal
  *
  * @phpstan-import-type StoredAlert from Monitor
+ * @phpstan-import-type Recovery from Monitor
  */
 class Digest
 {
@@ -43,21 +44,35 @@ class Digest
 
         $rows = $this->spyglass->connection()->table(Monitor::TABLE)
             ->whereIn('condition', array_keys($conditions))
-            ->whereIn('status', [AlertStatus::Failing, AlertStatus::Closed])
             ->orderBy('condition')
             ->orderBy('id')
             ->get();
-        $muted = app(Mutes::class)->active();
 
-        $open = array_values($rows->where('status', AlertStatus::Failing->value)->map(function (stdClass $row) use ($muted) {
+        try {
+            $muted = app(Mutes::class)->active();
+        } catch (Throwable $e) {
+            $this->spyglass->report('Spyglass could not read the muted alerts', $e);
+            $muted = new Collection;
+        }
+
+        $open = [];
+        $resolved = [];
+        /** @var array<int, list<string>> $reported closed_at of the recoveries, by row */
+        $reported = [];
+
+        foreach ($rows as $row) {
             /** @var StoredAlert $alert */
             $alert = json_decode($row->alert, true);
 
-            return $alert['subject'].($muted->has(Mutes::id($row->condition, $row->key_hash)) ? ' (muted)' : '');
-        })->all());
+            if ($row->status === AlertStatus::Failing->value) {
+                $open[] = $alert['subject'].($muted->has(Mutes::id($row->condition, $row->key_hash)) ? ' (muted)' : '');
+            }
 
-        $closed = $rows->where('status', AlertStatus::Closed->value);
-        $resolved = array_values($closed->map(self::resolved(...))->all());
+            foreach ($alert['recovered'] ?? [] as $recovery) {
+                $resolved[] = self::resolved($recovery);
+                $reported[$row->id][] = $recovery['closed_at'];
+            }
+        }
 
         $events = [];
 
@@ -75,30 +90,59 @@ class Digest
 
         (new AnonymousNotifiable)->route('mail', $route)->notifyNow(new DigestNotification($open, $events, $resolved, $muted->count()));
 
-        // Reported: the next digest lists only what resolves after this one.
-        $this->spyglass->connection()->table(Monitor::TABLE)->whereIn('id', $closed->pluck('id')->all())->where('status', AlertStatus::Closed)->delete();
+        foreach ($reported as $id => $closedAt) {
+            $this->forget($id, $closedAt);
+        }
 
         return true;
     }
 
     /**
-     * With how long it failed, and whether it was never sent: a key can recover within its grace period.
+     * Removes the recoveries reported, not one closed since the digest read them, and then a closed key left with none.
+     *
+     * @param  list<string>  $closedAt
      */
-    protected static function resolved(stdClass $row): string
+    protected function forget(int $id, array $closedAt): void
     {
-        /** @var StoredAlert $alert */
-        $alert = json_decode($row->alert, true);
+        $connection = $this->spyglass->connection();
+
+        $connection->transaction(function () use ($connection, $id, $closedAt) {
+            $row = $connection->table(Monitor::TABLE)->where('id', $id)->lockForUpdate()->first();
+
+            if ($row === null) {
+                return;
+            }
+
+            /** @var StoredAlert $alert */
+            $alert = json_decode($row->alert, true);
+            $left = array_values(array_filter($alert['recovered'] ?? [], fn (array $recovery) => ! in_array($recovery['closed_at'], $closedAt, true)));
+
+            if ($row->status === AlertStatus::Closed->value && $left === []) {
+                $connection->table(Monitor::TABLE)->where('id', $id)->delete();
+            } else {
+                $connection->table(Monitor::TABLE)->where('id', $id)->update(['alert' => json_encode([...$alert, 'recovered' => $left])]);
+            }
+        });
+    }
+
+    /**
+     * With how long it failed, and whether it was never sent: a key can recover within its grace period.
+     *
+     * @param  Recovery  $recovery
+     */
+    protected static function resolved(array $recovery): string
+    {
         $details = [];
 
-        if (($alert['since'] ?? null) !== null && ($alert['ok_since'] ?? null) !== null) {
-            $seconds = Date::parse($alert['since'], 'UTC')->diffInSeconds(Date::parse($alert['ok_since'], 'UTC'));
-            $details[] = 'failed for '.Text::interval($seconds).' from '.Text::datetime($alert['since']);
+        if ($recovery['since'] !== null) {
+            $seconds = Date::parse($recovery['since'], 'UTC')->diffInSeconds(Date::parse($recovery['ok_since'], 'UTC'));
+            $details[] = 'failed for '.Text::interval($seconds).' from '.Text::datetime($recovery['since']);
         }
 
-        if (($alert['severity'] ?? Severity::Immediate->value) === Severity::Immediate->value && json_decode($row->notified, true) === []) {
+        if ($recovery['unsent']) {
             $details[] = 'not notified';
         }
 
-        return $alert['resolved'].($details === [] ? '' : ' ('.implode(', ', $details).')');
+        return $recovery['resolved'].($details === [] ? '' : ' ('.implode(', ', $details).')');
     }
 }

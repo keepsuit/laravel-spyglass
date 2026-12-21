@@ -206,12 +206,11 @@ class HttpCallsModule extends Module
     protected function failingGroups(array $fingerprints, CarbonInterface $since, int $limit): array
     {
         $minutes = Text::minutesSince($since);
-        $groups = array_map(fn (object $group) => (object) [...(array) $group, 'label' => self::groupLabel($group)], app(HttpCallQueries::class)->groups($since, $fingerprints, $limit));
-        $thresholds = static::config('alerts.failing.threshold');
-        $failing = array_values(array_map(fn (object $group) => (string) data_get($group, 'label'), array_filter($groups, fn (object $group) => in_array(data_get($group, 'fingerprint'), $fingerprints, true))));
+        $threshold = Candidates::threshold(static::config('alerts.failing.threshold'), 3);
+        $groups = app(HttpCallQueries::class)->groups($since, $fingerprints, $limit, fn (object $group) => (int) data_get($group, 'recent') >= $threshold(self::groupLabel($group)));
 
-        return Alert::forKeys($fingerprints, Candidates::atThreshold($groups, $failing, 'label', $thresholds), 'fingerprint', function (object $group) use ($minutes) {
-            $label = (string) data_get($group, 'label');
+        return Alert::forKeys($fingerprints, $groups, 'fingerprint', function (object $group) use ($minutes) {
+            $label = self::groupLabel($group);
             $id = data_get($group, 'id');
 
             return new Alert(
@@ -239,6 +238,6 @@ class HttpCallsModule extends Module
     protected function failedCallCounts(CarbonInterface $since): array
     {
         // Entries are throttled to one a minute per call group, scope and source.
-        return array_map(fn (object $group) => self::groupLabel($group).': at least '.data_get($group, 'count').' failed calls', app(HttpCallQueries::class)->groups($since));
+        return array_map(fn (object $group) => self::groupLabel($group).': at least '.data_get($group, 'count').' failed calls', app(HttpCallQueries::class)->counts($since));
     }
 }

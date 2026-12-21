@@ -23,7 +23,8 @@ use Throwable;
  * condition counting events, cooling down. A key is resolved after reading ok for `SETTLE` minutes, without a
  * notification: the digest reports it. A condition is stored as `{module}.{name}`.
  *
- * @phpstan-type StoredAlert array{subject: string, resolved: string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity?: string, since?: ?string, ok_since?: ?string}
+ * @phpstan-type Recovery array{resolved: string, path: ?string, since: ?string, ok_since: string, closed_at: string, unsent: bool}
+ * @phpstan-type StoredAlert array{subject: string, resolved: string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity?: string, since?: ?string, ok_since?: ?string, recovered?: list<Recovery>}
  *
  * @internal
  */
@@ -155,6 +156,12 @@ class Monitor
         }
 
         try {
+            app(Mutes::class)->prune();
+        } catch (Throwable $e) {
+            $this->spyglass->report('Spyglass could not forget the expired mutes', $e);
+        }
+
+        try {
             $this->muted = app(Mutes::class)->active();
         } catch (Throwable $e) {
             // A muted alert sent beats an alert lost.
@@ -190,6 +197,14 @@ class Monitor
      */
     protected function prune(array $conditions, bool $outage): void
     {
+        // 1.0 kept a recovery still owed to a channel as `resolved`: the digest reports it instead.
+        foreach ($this->table()->where('status', 'resolved')->get() as $row) {
+            $alert = (array) json_decode($row->alert, true);
+            $at = Spyglass::stamp(Date::parse($row->evaluated_at, 'UTC'));
+            $recovery = ['resolved' => (string) ($alert['resolved'] ?? "{$row->condition}: {$row->key}"), 'path' => $alert['path'] ?? null, 'since' => null, 'ok_since' => $at, 'closed_at' => $at, 'unsent' => false];
+            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed, 'alert' => json_encode([...$alert, 'recovered' => [$recovery]]), 'evaluated_at' => Spyglass::stamp(Date::now())]);
+        }
+
         if ($outage) {
             // Neither a grace period nor a settling spans a gap.
             $this->unknown($conditions);
@@ -206,8 +221,6 @@ class Monitor
                     ->where('status', AlertStatus::Closed)
                     ->where('evaluated_at', '<', Spyglass::stamp(Date::now()->subHours(self::FORGET_AFTER * 2)))))
             ->delete();
-
-        app(Mutes::class)->prune();
     }
 
     /**
@@ -227,7 +240,7 @@ class Monitor
     {
         if ($row->status === AlertStatus::Pending->value) {
             if (json_decode($row->notified, true) === []) {
-                $this->table()->where('id', $row->id)->delete();
+                $this->drop($row);
             } else {
                 $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Cooldown]);
             }
@@ -253,7 +266,7 @@ class Monitor
 
         foreach ($rows as $key => $row) {
             if ($row->status === AlertStatus::Cooldown->value && ! $this->cooling($row, $condition)) {
-                $this->table()->where('id', $row->id)->delete();
+                $this->drop($row);
                 $rows->forget($key);
             }
         }
@@ -299,6 +312,8 @@ class Monitor
                 }
 
                 $rows->forget($key);
+                // A key failing again keeps the recoveries the digest has yet to report.
+                $alert['recovered'] = $stored['recovered'] ?? [];
                 /** @var array<string, string> $notified */
                 $notified = $row === null || ($fresh && $condition->cooldown === null) ? [] : (array) json_decode($row->notified, true);
                 // An alert stored before `since` existed started by its first notification at the latest.
@@ -323,7 +338,7 @@ class Monitor
                             ? NotificationKind::Failing
                             : ($this->remind($last, $alert) ? NotificationKind::Reminder : null);
 
-                        if ($kind !== null && $this->send($channel, $route, $alert, $kind)) {
+                        if ($kind !== null && ! $this->mutedNow($id, $key) && $this->send($channel, $route, $alert, $kind)) {
                             // At the send: an occurrence during a slow run is not news to it.
                             $notified[$channel] = Spyglass::stamp(Date::now());
                         }
@@ -391,11 +406,48 @@ class Monitor
         }
 
         if ($condition->recovery) {
-            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed, 'alert' => json_encode([...$alert, 'ok_since' => $alert['ok_since'] ?? $now]), 'evaluated_at' => $now]);
+            $recovery = [
+                'resolved' => $alert['resolved'],
+                'path' => $alert['path'],
+                'since' => $alert['since'] ?? null,
+                'ok_since' => $alert['ok_since'] ?? $now,
+                'closed_at' => $now,
+                'unsent' => ($alert['severity'] ?? Severity::Immediate->value) === Severity::Immediate->value && json_decode($row->notified, true) === [],
+            ];
+            $alert = [...$alert, 'ok_since' => $recovery['ok_since'], 'recovered' => [...($alert['recovered'] ?? []), $recovery]];
+            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed, 'alert' => json_encode($alert), 'evaluated_at' => $now]);
         } elseif ($this->cooling($row, $condition)) {
             $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Cooldown, 'evaluated_at' => $now]);
         } else {
+            $this->drop($row);
+        }
+    }
+
+    /**
+     * Forgets a key, unless it holds recoveries the digest has yet to report: it is then kept closed.
+     */
+    protected function drop(stdClass $row): void
+    {
+        /** @var StoredAlert $alert */
+        $alert = json_decode($row->alert, true);
+
+        if (($alert['recovered'] ?? []) === []) {
             $this->table()->where('id', $row->id)->delete();
+        } else {
+            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed]);
+        }
+    }
+
+    /**
+     * Read again before a send: a key can be muted while a run evaluates.
+     */
+    protected function mutedNow(string $id, string $key): bool
+    {
+        try {
+            return app(Mutes::class)->muted($id, sha1($key));
+        } catch (Throwable) {
+            // As read at the start of the run, which reported the failure.
+            return $this->muted->has(Mutes::id($id, sha1($key)));
         }
     }
 

@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Modules\HttpCalls;
 
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Date;
@@ -72,29 +73,54 @@ class HttpCallQueries
     }
 
     /**
-     * Call groups with failed calls since `$since`: those among `$fingerprints`, and up to `$limit` others, latest first.
-     * Each with `fingerprint`, `status`, `message` (one of its calls), `count`, `recent` (those of the last
-     * `Candidates::RECENT` minutes) and the `id` of its latest failed call.
+     * Call groups with failed calls since `$since`: those among `$fingerprints`, and up to `$limit` others, latest first,
+     * with a failed call in the last `Candidates::RECENT` minutes and kept by `$candidate`. Each with `fingerprint`,
+     * `status`, `message` (one of its calls), `count`, `recent` (those of the last `Candidates::RECENT` minutes) and the
+     * `id` of its latest failed call.
      *
      * @param  list<string>  $fingerprints
+     * @param  Closure(object): bool  $candidate
      * @return list<object>
      */
-    public function groups(CarbonInterface $since, array $fingerprints = [], int $limit = 100): array
+    public function groups(CarbonInterface $since, array $fingerprints, int $limit, Closure $candidate): array
     {
+        $recent = Spyglass::stamp(Date::now()->subMinutes(Candidates::RECENT));
+
         return Candidates::of(
             fn (?array $keys) => $this->spyglass->connection()->table(HttpCallsModule::ENTRIES)
                 ->select('fingerprint', 'tag as status')
                 ->selectRaw('count(*) as count, max(id) as id, max(message) as message, max(recorded_at) as last_seen_at')
-                ->selectRaw('sum(case when recorded_at >= ? then 1 else 0 end) as recent', [Spyglass::stamp(Date::now()->subMinutes(Candidates::RECENT))])
+                ->selectRaw('sum(case when recorded_at >= ? then 1 else 0 end) as recent', [$recent])
                 ->where('kind', 'http-calls')
                 ->where('recorded_at', '>=', Spyglass::stamp($since))
-                ->when($keys !== null, fn (Builder $query) => $query->whereIn('fingerprint', $keys))
+                ->when($keys !== null, fn (Builder $query) => $query->whereIn('fingerprint', $keys), fn (Builder $query) => $query->havingRaw('max(recorded_at) >= ?', [$recent]))
                 ->groupBy('fingerprint', 'tag'),
             $fingerprints,
             'fingerprint',
             'last_seen_at',
             max(1, min($limit, 100)),
+            $candidate,
         );
+    }
+
+    /**
+     * Failed calls since `$since` per call group, most first, with `fingerprint`, `status`, `message` (one of its calls)
+     * and `count`.
+     *
+     * @return list<object>
+     */
+    public function counts(CarbonInterface $since): array
+    {
+        return array_values($this->spyglass->connection()->table(HttpCallsModule::ENTRIES)
+            ->select('fingerprint', 'tag as status')
+            ->selectRaw('count(*) as count, max(message) as message')
+            ->where('kind', 'http-calls')
+            ->where('recorded_at', '>=', Spyglass::stamp($since))
+            ->groupBy('fingerprint', 'tag')
+            ->orderByDesc('count')
+            ->orderBy('fingerprint')
+            ->get()
+            ->all());
     }
 
     /**

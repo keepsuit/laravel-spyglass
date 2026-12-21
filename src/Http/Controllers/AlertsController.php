@@ -31,19 +31,18 @@ class AlertsController extends Controller
     public function index(Request $request): array|Response
     {
         $rows = $this->spyglass->connection()->table(Monitor::TABLE)
-            ->whereIn('status', [AlertStatus::Failing, AlertStatus::Closed])
             ->orderBy('condition')
             ->orderBy('id')
             ->get();
         $mutes = $this->mutes->active();
         $alert = fn (stdClass $row) => $this->alert($row, $mutes->has(Mutes::id($row->condition, $row->key_hash)));
         $open = $rows->where('status', AlertStatus::Failing->value)->map($alert)->values()->all();
-        $resolved = $rows->where('status', AlertStatus::Closed->value)->map($alert)->values()->all();
+        $resolved = $rows->flatMap($this->recoveries(...))->values()->all();
         $muted = $mutes->map(fn (stdClass $mute) => (array) $mute)->values()->all();
 
         if (($report = $this->agent($request, 'Alerts', fn () => [
             'open' => array_map(fn (array $row) => array_intersect_key($row, array_flip(['condition', 'key', 'key_hash', 'subject', 'severity', 'since', 'ok_since', 'muted'])), $open),
-            'resolved' => array_map(fn (array $row) => array_intersect_key($row, array_flip(['condition', 'key', 'resolved', 'since', 'ok_since'])), $resolved),
+            'resolved' => array_map(fn (array $row) => array_intersect_key($row, array_flip(['condition', 'key', 'key_hash', 'resolved', 'since', 'ok_since'])), $resolved),
             'muted' => array_map(fn (array $mute) => array_intersect_key($mute, array_flip(['condition', 'key', 'key_hash', 'until', 'created_at'])), $muted),
         ])) !== null) {
             return $report;
@@ -100,6 +99,27 @@ class AlertsController extends Controller
     }
 
     /**
+     * The recoveries of a key the digest has yet to report, even while it fails again.
+     *
+     * @return list<array<string, mixed>>
+     */
+    protected function recoveries(stdClass $row): array
+    {
+        /** @var StoredAlert $alert */
+        $alert = json_decode($row->alert, true);
+
+        return array_map(fn (array $recovery) => [
+            'condition' => $row->condition,
+            'key' => $row->key,
+            'key_hash' => $row->key_hash,
+            'resolved' => $recovery['resolved'],
+            'resolved_link' => Widget::link($recovery['resolved'], $recovery['path'] ?? ''),
+            'since' => $recovery['since'],
+            'ok_since' => $recovery['ok_since'],
+        ], $alert['recovered'] ?? []);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     protected function alert(stdClass $row, bool $muted): array
@@ -112,9 +132,7 @@ class AlertsController extends Controller
             'key' => $row->key,
             'key_hash' => $row->key_hash,
             'subject' => $alert['subject'],
-            'resolved' => $alert['resolved'],
             'link' => Widget::link($alert['subject'], $alert['path'] ?? ''),
-            'resolved_link' => Widget::link($alert['resolved'], $alert['path'] ?? ''),
             'severity' => $alert['severity'] ?? 'immediate',
             'since' => $alert['since'] ?? null,
             'ok_since' => $alert['ok_since'] ?? null,

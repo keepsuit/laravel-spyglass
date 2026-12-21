@@ -29,12 +29,16 @@ class Mutes
      */
     public function active(): Collection
     {
-        return $this->table()
-            ->where(fn (Builder $query) => $query->whereNull('until')->orWhere('until', '>', Spyglass::stamp(Date::now())))
+        return $this->unexpired()
             ->orderBy('condition')
             ->orderBy('id')
             ->get()
             ->keyBy(fn (stdClass $mute) => self::id($mute->condition, $mute->key_hash));
+    }
+
+    public function muted(string $condition, string $keyHash): bool
+    {
+        return $this->unexpired()->where('condition', $condition)->where('key_hash', $keyHash)->exists();
     }
 
     public static function id(string $condition, string $keyHash): string
@@ -64,6 +68,11 @@ class Mutes
     public function prune(): void
     {
         $this->table()->where('until', '<=', Spyglass::stamp(Date::now()))->delete();
+    }
+
+    protected function unexpired(): Builder
+    {
+        return $this->table()->where(fn (Builder $query) => $query->whereNull('until')->orWhere('until', '>', Spyglass::stamp(Date::now())));
     }
 
     protected function table(): Builder
