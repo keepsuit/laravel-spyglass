@@ -191,9 +191,9 @@ return [
             // Query string keys stored with their value. Every other value is stored as `***`.
             'query_allowlist' => [],
             'alerts' => [
-                // 3 failed calls of a call group within 15 minutes, sent at most once a day per call group (`cooldown`,
-                // in minutes); each failed call is counted in the digest. Per call group:
-                // ['threshold' => ['*' => 3, 'POST api.example.com *' => 1]], matching `{method} {host} {status}`.
+                // Failed calls of a call group in 3 distinct minutes within 15 minutes, sent at most once a day per call
+                // group (`cooldown`, in minutes); the minutes with failed calls are counted in the digest. Minutes per
+                // call group: ['threshold' => ['*' => 3, 'POST api.example.com *' => 1]], matching `{method} {host} {status}`.
                 'failing' => true,
             ],
         ],

@@ -249,7 +249,7 @@ The minutes a key must stay failing on every run before its **Alert** opens. A k
 _Avoid_: Delay, confirmation, debounce
 
 **Threshold**:
-The failures of a job class or a **Call group** within 15 minutes that open an **Alert** for it: 1 for a job class, 3 for a **Call group** by default. Below it, the failures are only counted in the **Digest**.
+What opens an **Alert** for a job class or a **Call group** within 15 minutes: failed jobs for a job class, 1 by default, and distinct minutes with a **Failed call** for a **Call group**, 3 by default. Below it, the failures are only counted in the **Digest**.
 _Avoid_: Limit, rate
 
 **Cooldown**:

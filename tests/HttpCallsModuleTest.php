@@ -19,7 +19,9 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Alerts\AlertNotification;
+use Keepsuit\Spyglass\Alerts\DigestNotification;
 use Keepsuit\Spyglass\Facades\Spyglass;
+use Keepsuit\Spyglass\Modules\HttpCalls\HttpCallsModule;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Tests\Fixtures\WithHttpCallsModule;
 
@@ -353,7 +355,7 @@ describe('dashboard and agents', function () {
     });
 });
 
-it('alerts per call group at 3 failed calls within 15 minutes, and sends no recovery', function () {
+it('alerts per call group with failed calls in 3 distinct minutes within 15 minutes, and sends no recovery', function () {
     Notification::fake();
     Date::setTestNow('2026-03-01 12:00:00');
     config()->set('spyglass.alerts.channels', ['mail' => 'ops@example.com']);
@@ -387,6 +389,45 @@ it('alerts per call group at 3 failed calls within 15 minutes, and sends no reco
 
     expect($subjects())->toBe(['[Laravel] Failing HTTP calls: GET api.stripe.com 503'])
         ->and(DB::table('spyglass_alerts')->pluck('status')->all())->toBe(['cooldown']);
+});
+
+it('counts a burst of failed calls within a minute as one minute, never alerting on it', function () {
+    Notification::fake();
+    config()->set('spyglass.alerts.channels', ['mail' => 'ops@example.com']);
+    Http::fake(['*' => Http::response('', 503)]);
+
+    foreach (range(1, 20) as $attempt) {
+        Http::get('https://api.stripe.com/v1/charges');
+    }
+    Spyglass::flush();
+    $this->artisan('spyglass:monitor')->assertSuccessful();
+    $this->artisan('spyglass:digest')->assertSuccessful();
+
+    Notification::assertSentOnDemandTimes(AlertNotification::class, 0);
+    Notification::assertSentOnDemand(DigestNotification::class, fn (DigestNotification $digest) => $digest->events === ['GET api.stripe.com 503: failed in 1 minute']);
+});
+
+it('counts the failed calls of several sources in the same minute as one minute', function () {
+    Notification::fake();
+    Date::setTestNow('2026-03-01 12:02:30');
+    config()->set('spyglass.alerts.channels', ['mail' => 'ops@example.com']);
+    $call = fn (string $at, string $source) => DB::table(Sources::ENTRIES)->insert([
+        'kind' => 'http-calls', 'fingerprint' => HttpCallsModule::fingerprint('GET', 'api.stripe.com', '503'), 'tag' => '503', 'message' => 'GET api.stripe.com/v1/charges',
+        'recorded_at' => $at, 'source_type' => 'job', 'source' => $source,
+    ]);
+
+    $call('2026-03-01 12:01:05.000', 'App\Jobs\Charge');
+    $call('2026-03-01 12:01:40.000', 'App\Jobs\Refund');
+    $call('2026-03-01 12:02:10.000', 'App\Jobs\Charge');
+    $this->artisan('spyglass:monitor')->assertSuccessful();
+
+    Notification::assertSentOnDemandTimes(AlertNotification::class, 0);
+
+    $this->travel(1)->minutes();
+    $call(Date::now('UTC')->format('Y-m-d H:i:s.v'), 'App\Jobs\Refund');
+    $this->artisan('spyglass:monitor')->assertSuccessful();
+
+    Notification::assertSentOnDemandTimes(AlertNotification::class, 1);
 });
 
 it('alerts for a call group at its own threshold', function () {

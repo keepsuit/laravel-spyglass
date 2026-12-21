@@ -197,8 +197,8 @@ class HttpCallsModule extends Module
     }
 
     /**
-     * Call groups with failed calls at their threshold within the last minutes, by fingerprint, failing until none
-     * failed since `$since`. Thresholds are matched against the group's `{method} {host} {status}`.
+     * Call groups with failed calls in their threshold of distinct minutes within the last minutes, by fingerprint,
+     * failing until none failed since `$since`. Thresholds are matched against the group's `{method} {host} {status}`.
      *
      * @param  list<string>  $fingerprints  failing so far
      * @return array<string, Alert|false>
@@ -216,8 +216,7 @@ class HttpCallsModule extends Module
             return new Alert(
                 subject: "Failing HTTP calls: {$label}",
                 resolved: "HTTP calls recovered for {$minutes}: {$label}",
-                // Entries are throttled to one a minute per call group, scope and source.
-                lines: ["Failed calls in the last {$minutes}: at least ".data_get($group, 'count')],
+                lines: ["Minutes with failed calls in the last {$minutes}: ".data_get($group, 'minutes')],
                 path: "http-calls/{$id}",
                 prompt: "http-calls/{$id}?format=agent-markdown",
             );
@@ -237,7 +236,6 @@ class HttpCallsModule extends Module
      */
     protected function failedCallCounts(CarbonInterface $since): array
     {
-        // Entries are throttled to one a minute per call group, scope and source.
-        return array_map(fn (object $group) => self::groupLabel($group).': at least '.data_get($group, 'count').' failed calls', app(HttpCallQueries::class)->counts($since));
+        return array_map(fn (object $group) => self::groupLabel($group).': failed in '.data_get($group, 'minutes').' '.Str::plural('minute', (int) data_get($group, 'minutes')), app(HttpCallQueries::class)->minutes($since));
     }
 }
