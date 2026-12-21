@@ -9,11 +9,12 @@ namespace Keepsuit\Spyglass\Alerts;
  */
 enum AlertStatus: string
 {
-    /** Failing, until the next run confirms it. */
+    /** Failing for less than its grace period: nothing sent yet. */
     case Pending = 'pending';
 
+    /** Open, also while it settles: `ok_since` in its alert marks it reading ok. */
     case Failing = 'failing';
 
-    /** Recovered, with a recovery still owed to a channel. */
-    case Resolved = 'resolved';
+    /** Recovered, kept until the next digest reports it. */
+    case Closed = 'closed';
 }

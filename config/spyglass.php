@@ -44,8 +44,9 @@ return [
     'schedule_prune' => true,
 
     /*
-     * Register `spyglass:monitor` in the application schedule (every minute). Its last run is the scheduler
-     * heartbeat, and it sends the alerts: without it, the heartbeat is unknown and no alert is sent.
+     * Register `spyglass:monitor` in the application schedule (every minute), and `spyglass:digest` (daily at
+     * `alerts.digest.at`). The monitor's last run is the scheduler heartbeat, and it sends the alerts: without it, the
+     * heartbeat is unknown and no alert is sent.
      */
     'schedule_monitor' => true,
 
@@ -72,10 +73,12 @@ return [
     ],
 
     /*
-     * Alerts sent by `spyglass:monitor` when a condition starts failing and when it recovers. `channels` maps each
-     * Laravel notification channel to its route, as `Notification::route()`; a channel without a route is skipped, and
-     * without any no alert is evaluated. Slack needs `laravel/slack-notification-channel`. Each module turns its own
-     * conditions on or off under its `alerts` option.
+     * Alerts evaluated by `spyglass:monitor`. An immediate alert is sent to every channel once its key has failed for
+     * its grace period; the others, and every recovery, go to the daily digest, mailed to the `mail` route. `channels`
+     * maps each Laravel notification channel to its route, as `Notification::route()`; a channel without a route is
+     * skipped, and without any no alert is evaluated. Slack needs `laravel/slack-notification-channel`. Each module
+     * turns its own conditions on or off under its `alerts` option: `true`, `false`, or an array that turns it on
+     * unless its `enabled` is false and overrides its `severity` (`immediate` or `digest`) and `grace` (minutes).
      */
     'alerts' => [
         'channels' => [
@@ -83,8 +86,13 @@ return [
             'mail' => array_values(array_filter(array_map('trim', explode(',', (string) env('SPYGLASS_ALERTS_MAIL', ''))))),
             'slack' => env('SPYGLASS_ALERTS_SLACK'),
         ],
-        // Hours between reminders while a condition is still failing. Null: no reminder.
+        // Hours between reminders while an immediate alert is still failing. Null: no reminder.
         'remind_after' => null,
+        // Sent only when there is something to report. Timezone null: `app.timezone`.
+        'digest' => [
+            'at' => '08:00',
+            'timezone' => null,
+        ],
     ],
 
     /*
@@ -104,10 +112,15 @@ return [
             // Seconds after a due time before a task without a run or a skip is reported as missed.
             // Keep it above 60: skips of sub-minute tasks are written at most every 30 seconds.
             'missed_after' => 90,
+            // Options per task, by its label as the dashboard shows it: `missed_after`, and `immediate` to send its
+            // `failing` alerts right away instead of in the digest.
+            'tasks' => [
+                // 'backup:run' => ['missed_after' => 600, 'immediate' => true],
+            ],
             // Seconds after which a run that never reported an outcome is shown as interrupted.
             'interrupted_after' => 86400,
             'alerts' => [
-                // A scheduled task failed, interrupted or missed.
+                // A scheduled task failed, interrupted or missed: in the digest.
                 'failing' => true,
             ],
         ],
@@ -126,9 +139,10 @@ return [
                 '*' => 600,
             ],
             'alerts' => [
-                // A queue stuck on two runs in a row.
+                // A queue stuck for 15 minutes.
                 'stuck' => true,
-                // Failed jobs per job class, over the last hour.
+                // 3 failed jobs of a job class within 15 minutes; each failed job is counted in the digest. Per job
+                // class: ['threshold' => ['*' => 3, App\Jobs\Backup::class => 1]], where `*` matches any part.
                 'failed_jobs' => false,
             ],
         ],
@@ -175,7 +189,8 @@ return [
             // Query string keys stored with their value. Every other value is stored as `***`.
             'query_allowlist' => [],
             'alerts' => [
-                // Failed calls per call group, over the last hour.
+                // 3 failed calls of a call group within 15 minutes; each failed call is counted in the digest. Per
+                // call group: ['threshold' => ['*' => 3, 'POST api.example.com *' => 1]], matching `{method} {host} {status}`.
                 'failing' => false,
             ],
         ],
@@ -234,9 +249,9 @@ return [
                 'ignore' => [],
             ],
             'alerts' => [
-                // A health check in error.
+                // A health check in error for a minute.
                 'error' => true,
-                // A security advisory affecting an installed package, while `advisories.enabled` is on.
+                // A security advisory affecting an installed package, while `advisories.enabled` is on: in the digest.
                 'advisories' => true,
             ],
         ],

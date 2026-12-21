@@ -18,10 +18,12 @@ use stdClass;
 use Throwable;
 
 /**
- * Evaluates the alert conditions of the enabled modules and notifies the `alerts.channels` when a key starts failing,
- * is still failing after `alerts.remind_after` hours, and recovers. A condition is stored as `{module}.{name}`.
+ * Evaluates the alert conditions of the enabled modules and notifies the `alerts.channels` of an immediate alert once
+ * its key has failed for its grace period, and again after `alerts.remind_after` hours, unless the key is muted. A key
+ * is resolved after reading ok for `SETTLE` minutes, without a notification: the digest reports it. A condition is
+ * stored as `{module}.{name}`.
  *
- * @phpstan-type StoredAlert array{subject: string, resolved: string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string}
+ * @phpstan-type StoredAlert array{subject: string, resolved: string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity?: string, since?: ?string, ok_since?: ?string}
  *
  * @internal
  */
@@ -46,12 +48,21 @@ class Monitor
     /** Hours after which a key its condition no longer reports is forgotten. */
     protected const int FORGET_AFTER = 24;
 
-    /** Seconds within which the next run confirms a pending key: about two runs. Later, it is pending anew. */
+    /** Seconds within which the next run continues a pending or settling key: about two runs. Later, it starts anew. */
     protected const int CONFIRM_WITHIN = 150;
+
+    /** Minutes a failing key reads ok before it is resolved: a key flapping meanwhile stays one alert. */
+    public const int SETTLE = 5;
+
+    /** @var Collection<string, stdClass> */
+    protected Collection $muted;
 
     protected ?CarbonInterface $deadline = null;
 
-    public function __construct(protected Spyglass $spyglass) {}
+    public function __construct(protected Spyglass $spyglass)
+    {
+        $this->muted = new Collection;
+    }
 
     public function run(): void
     {
@@ -83,7 +94,7 @@ class Monitor
     }
 
     /**
-     * The configured channels with a route: `env()` leaves the unset ones null.
+     * The configured channels with a route, which every immediate alert goes to: `env()` leaves the unset ones null.
      *
      * @return array<string, mixed>
      */
@@ -129,13 +140,12 @@ class Monitor
         try {
             $age = $heartbeats->alertsAge();
             // Its alerts are kept as unknown: the prune would forget them.
-            $kept = $failed === [] ? [] : $this->table()->distinct()->pluck('condition')
+            $kept = $failed === [] ? [] : array_values($this->table()->distinct()->pluck('condition')
                 ->filter(fn (string $condition) => Str::startsWith($condition, $failed))
-                ->values()->all();
+                ->all());
 
             if ($kept !== []) {
-                // Unknown on this run: a pending key is confirmed only by the next evaluation.
-                $this->table()->whereIn('condition', $kept)->where('status', AlertStatus::Pending)->delete();
+                $this->unknown($kept);
             }
 
             $this->prune([...array_keys($conditions), ...$kept], $age === null || $age > self::FORGET_AFTER * 3600);
@@ -144,13 +154,20 @@ class Monitor
             $this->spyglass->report('Spyglass could not forget the alerts past their retention', $e);
         }
 
+        try {
+            $this->muted = app(Mutes::class)->active();
+        } catch (Throwable $e) {
+            // A muted alert sent beats an alert lost.
+            $this->spyglass->report('Spyglass could not read the muted alerts', $e);
+        }
+
         foreach ($conditions as $id => $condition) {
             try {
                 $this->update($id, $condition, $channels);
             } catch (Throwable $e) {
-                // A pending key is confirmed only by the next evaluation. If this fails too, `CONFIRM_WITHIN` drops it.
+                // If this fails too, `CONFIRM_WITHIN` restarts them.
                 try {
-                    $this->table()->where('condition', $id)->where('status', AlertStatus::Pending)->delete();
+                    $this->unknown([$id]);
                 } catch (Throwable) {
                 }
 
@@ -166,23 +183,53 @@ class Monitor
 
     /**
      * Before the evaluation, so a key back on this run is a new failure. After an outage longer than `FORGET_AFTER`
-     * the keys are restamped instead: they owe recoveries, and their retention restarts from this run.
+     * the keys are restamped instead: they are still open, and their retention restarts from this run. A closed key
+     * is kept until the digest reports it, at most twice as long.
      *
      * @param  list<string>  $conditions  enabled
      */
     protected function prune(array $conditions, bool $outage): void
     {
         if ($outage) {
-            // A confirmation never spans a gap.
-            $this->table()->whereIn('condition', $conditions)->where('status', AlertStatus::Pending)->delete();
+            // Neither a grace period nor a settling spans a gap.
+            $this->unknown($conditions);
             $this->table()->whereIn('condition', $conditions)->update(['evaluated_at' => Spyglass::stamp(Date::now())]);
         }
 
         $this->table()
             ->where(fn (Builder $query) => $query
                 ->whereNotIn('condition', $conditions)
-                ->orWhere('evaluated_at', '<', Spyglass::stamp(Date::now()->subHours(self::FORGET_AFTER))))
+                ->orWhere(fn (Builder $query) => $query
+                    ->where('status', '!=', AlertStatus::Closed)
+                    ->where('evaluated_at', '<', Spyglass::stamp(Date::now()->subHours(self::FORGET_AFTER))))
+                ->orWhere('evaluated_at', '<', Spyglass::stamp(Date::now()->subHours(self::FORGET_AFTER * 2))))
             ->delete();
+
+        app(Mutes::class)->prune();
+    }
+
+    /**
+     * Keys read as unknown: a pending key starts its grace period anew, and a settling key its settling.
+     *
+     * @param  list<string>  $conditions
+     */
+    protected function unknown(array $conditions): void
+    {
+        $this->table()->whereIn('condition', $conditions)->where('status', AlertStatus::Pending)->delete();
+
+        foreach ($this->table()->whereIn('condition', $conditions)->where('status', AlertStatus::Failing)->get() as $row) {
+            $this->unsettle($row);
+        }
+    }
+
+    protected function unsettle(stdClass $row): void
+    {
+        /** @var StoredAlert $alert */
+        $alert = json_decode($row->alert, true);
+
+        if (($alert['ok_since'] ?? null) !== null) {
+            $this->table()->where('id', $row->id)->update(['alert' => json_encode([...$alert, 'ok_since' => null])]);
+        }
     }
 
     /**
@@ -192,8 +239,8 @@ class Monitor
     protected function update(string $id, Condition $condition, array $channels): void
     {
         $rows = $this->rows($id);
-        $results = ($condition->evaluate)(array_values(array_map(strval(...), $rows->keys()->all())), Date::now()->subMinutes(self::WINDOW), self::LIMIT);
-        $confirmFrom = Date::now()->subSeconds(self::CONFIRM_WITHIN);
+        $open = array_values($rows->filter(fn (stdClass $row) => self::open($row))->keys()->map(strval(...))->all());
+        $results = ($condition->evaluate)($open, Date::now()->subMinutes(self::WINDOW), self::LIMIT);
         $started = 0;
 
         foreach ($results as $key => $alert) {
@@ -209,21 +256,21 @@ class Monitor
                 if ($alert === false) {
                     $rows->forget($key);
 
-                    if ($row !== null) {
-                        $this->resolve($row, $channels);
+                    if ($row !== null && self::open($row)) {
+                        $this->recover($row, $condition);
                     }
 
                     continue;
                 }
 
-                $alert = $this->stored($alert, $id, $key);
+                $severity = $alert->severity ?? $condition->severity;
+                $alert = $this->stored($alert, $severity, $id, $key);
                 /** @var StoredAlert|null $stored */
                 $stored = $row === null ? null : json_decode($row->alert, true);
                 $episode = $alert['episode'];
-                // Its failure supersedes a recovery still owed.
-                $fresh = $row === null
-                    || $row->status === AlertStatus::Resolved->value
-                    || ($row->status === AlertStatus::Pending->value && Date::parse($row->evaluated_at, 'UTC')->lt($confirmFrom))
+                // A closed key failing again is a new alert.
+                $fresh = $row === null || ! self::open($row)
+                    || ($row->status === AlertStatus::Pending->value && $this->gap($row))
                     // Not to null: that is a resolution undone, with no occurrence since.
                     || ($episode !== null && $episode !== ($stored['episode'] ?? null));
 
@@ -233,8 +280,9 @@ class Monitor
                 }
 
                 $rows->forget($key);
+                $alert['since'] = $fresh ? Spyglass::stamp(Date::now()) : ($stored['since'] ?? Spyglass::stamp(Date::now()));
 
-                if ($fresh && $condition->confirm) {
+                if (($fresh || $row->status === AlertStatus::Pending->value) && ! $this->elapsed($alert['since'], $condition->grace)) {
                     $this->save($id, $key, AlertStatus::Pending, $alert, []);
 
                     continue;
@@ -243,12 +291,14 @@ class Monitor
                 /** @var array<string, string> $notified */
                 $notified = $fresh ? [] : (array) json_decode($row->notified, true);
 
-                foreach ($channels as $channel => $route) {
-                    $last = $notified[$channel] ?? null;
+                if ($severity === Severity::Immediate && ! $this->muted->has(Mutes::id($id, sha1($key)))) {
+                    foreach ($channels as $channel => $route) {
+                        $last = $notified[$channel] ?? null;
 
-                    if (($last === null || $this->remind($last, $alert)) && $this->send($channel, $route, $alert, $last === null ? NotificationKind::Failing : NotificationKind::Reminder)) {
-                        // At the send: an occurrence during a slow run is not news to it.
-                        $notified[$channel] = Spyglass::stamp(Date::now());
+                        if (($last === null || $this->remind($last, $alert)) && $this->send($channel, $route, $alert, $last === null ? NotificationKind::Failing : NotificationKind::Reminder)) {
+                            // At the send: an occurrence during a slow run is not news to it.
+                            $notified[$channel] = Spyglass::stamp(Date::now());
+                        }
                     }
                 }
 
@@ -259,8 +309,60 @@ class Monitor
             }
         }
 
-        // Unknown on this run: a pending key is confirmed only by the next evaluation.
-        foreach ($rows->where('status', AlertStatus::Pending->value) as $row) {
+        // Unknown on this run.
+        foreach ($rows as $row) {
+            if ($row->status === AlertStatus::Pending->value) {
+                $this->table()->where('id', $row->id)->delete();
+            } elseif ($row->status === AlertStatus::Failing->value) {
+                $this->unsettle($row);
+            }
+        }
+    }
+
+    protected static function open(stdClass $row): bool
+    {
+        return in_array($row->status, [AlertStatus::Pending->value, AlertStatus::Failing->value], true);
+    }
+
+    /**
+     * Whether the run before this one skipped the key: a grace period or a settling never spans a gap.
+     */
+    protected function gap(stdClass $row): bool
+    {
+        return Date::parse($row->evaluated_at, 'UTC')->lt(Date::now()->subSeconds(self::CONFIRM_WITHIN));
+    }
+
+    /**
+     * In whole minutes of the runs, which start at any second of their minute.
+     */
+    protected function elapsed(string $since, int $minutes): bool
+    {
+        return Date::parse($since, 'UTC')->startOfMinute()->addMinutes($minutes)->lte(Date::now()->startOfMinute());
+    }
+
+    /**
+     * A pending key is forgotten: nothing was sent. A failing key settles for `SETTLE` minutes, then closes, kept for
+     * the digest, or is forgotten when its condition counts events.
+     */
+    protected function recover(stdClass $row, Condition $condition): void
+    {
+        if ($row->status === AlertStatus::Pending->value) {
+            $this->table()->where('id', $row->id)->delete();
+
+            return;
+        }
+
+        /** @var StoredAlert $alert */
+        $alert = json_decode($row->alert, true);
+        $now = Spyglass::stamp(Date::now());
+
+        if (($alert['ok_since'] ?? null) === null || $this->gap($row)) {
+            $this->table()->where('id', $row->id)->update(['alert' => json_encode([...$alert, 'ok_since' => $now]), 'evaluated_at' => $now]);
+        } elseif (! $this->elapsed($alert['ok_since'], self::SETTLE)) {
+            $this->table()->where('id', $row->id)->update(['evaluated_at' => $now]);
+        } elseif ($condition->recovery) {
+            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed, 'evaluated_at' => $now]);
+        } else {
             $this->table()->where('id', $row->id)->delete();
         }
     }
@@ -285,40 +387,6 @@ class Monitor
         return is_numeric($hours) && $hours > 0
             && $last->copy()->addHours((float) $hours)->lte($now)
             && ($alert['active_at'] === null || Date::parse($alert['active_at'], 'UTC')->gt($last));
-    }
-
-    /**
-     * Tell every channel told of the failure, then forget the alert. A failure told nobody resolves silently.
-     *
-     * @param  array<string, mixed>  $channels
-     */
-    protected function resolve(stdClass $row, array $channels): void
-    {
-        /** @var array<string, string> $notified */
-        $notified = (array) json_decode($row->notified, true);
-        /** @var StoredAlert $alert */
-        $alert = json_decode($row->alert, true);
-
-        foreach (array_keys($notified) as $channel) {
-            if (! array_key_exists($channel, $channels) || $this->send($channel, $channels[$channel], $alert, NotificationKind::Resolved)) {
-                unset($notified[$channel]);
-            }
-        }
-
-        if ($notified === []) {
-            try {
-                $this->table()->where('id', $row->id)->delete();
-            } catch (Throwable $e) {
-                $this->spyglass->report('Spyglass could not forget a recovered alert', $e);
-                // Told already: marked, so the next run does not send the recovery again.
-                try {
-                    $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Resolved, 'notified' => '{}', 'evaluated_at' => Spyglass::stamp(Date::now())]);
-                } catch (Throwable) {
-                }
-            }
-        } else {
-            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Resolved, 'notified' => json_encode($notified), 'evaluated_at' => Spyglass::stamp(Date::now())]);
-        }
     }
 
     /**
@@ -367,7 +435,7 @@ class Monitor
      *
      * @return StoredAlert
      */
-    protected function stored(Alert $alert, string $id, string $key): array
+    protected function stored(Alert $alert, Severity $severity, string $id, string $key): array
     {
         $fallback = (string) Text::firstLine("{$id}: {$key}");
         $url = fn (?string $path) => $path !== null && preg_match('/^\S{1,2048}\z/u', ltrim($path, '/')) === 1 ? ltrim($path, '/') : null;
@@ -380,6 +448,9 @@ class Monitor
             'prompt' => $url($alert->prompt),
             'episode' => $alert->episode,
             'active_at' => $alert->activeAt === null ? null : Spyglass::stamp(Date::instance($alert->activeAt)),
+            'severity' => $severity->value,
+            'since' => null,
+            'ok_since' => null,
         ];
     }
 

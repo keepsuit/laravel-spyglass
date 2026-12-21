@@ -4,6 +4,7 @@ namespace Keepsuit\Spyglass\Support;
 
 use Closure;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Alerts\Alert;
 
 /**
@@ -13,6 +14,9 @@ use Keepsuit\Spyglass\Alerts\Alert;
  */
 final class Candidates
 {
+    /** Minutes a candidate's failures count over against its threshold. */
+    public const int RECENT = 15;
+
     /**
      * The rows of `$keys`, and up to `$limit` others, latest first. The others skip the keys, so a new one never waits
      * behind them.
@@ -35,5 +39,38 @@ final class Candidates
         }
 
         return array_values($rows);
+    }
+
+    /**
+     * The rows that fail: those of `$failing`, which keep failing until their condition reads them ok, and the others
+     * with their `recent` failures at their threshold. `$thresholds` is one threshold for every key, or maps a key pattern,
+     * where `*` matches any part, to its threshold: the first matching pattern other than `*` wins, then `*`, then
+     * `$default`.
+     *
+     * @template TRow of object
+     *
+     * @param  list<TRow>  $rows
+     * @param  list<string>  $failing
+     * @return list<TRow>
+     */
+    public static function atThreshold(array $rows, array $failing, string $property, mixed $thresholds, int $default = 3): array
+    {
+        $thresholds = is_numeric($thresholds) ? ['*' => $thresholds] : (is_array($thresholds) ? $thresholds : []);
+        $failing = array_flip($failing);
+
+        return array_values(array_filter($rows, function (object $row) use ($property, $thresholds, $failing, $default) {
+            $key = (string) data_get($row, $property);
+            $threshold = $thresholds['*'] ?? $default;
+
+            foreach ($thresholds as $pattern => $value) {
+                if ($pattern !== '*' && Str::is((string) $pattern, $key)) {
+                    $threshold = $value;
+
+                    break;
+                }
+            }
+
+            return isset($failing[$key]) || (int) data_get($row, 'recent') >= max(1, (int) $threshold);
+        }));
     }
 }

@@ -16,12 +16,13 @@ final readonly class Alert
 {
     /**
      * @param  string  $subject  while failing
-     * @param  string  $resolved  the subject of the recovery
-     * @param  list<string>  $lines  details of the failure, left out of the recovery
+     * @param  string  $resolved  the subject of the recovery, in the digest
+     * @param  list<string>  $lines  details of the failure
      * @param  ?string  $path  the dashboard page, relative to the dashboard; null for the dashboard itself
      * @param  ?string  $prompt  its Markdown report, relative to the dashboard API
      * @param  ?string  $episode  changes when the failure is a new one although the key never read ok in between
      * @param  ?DateTimeInterface  $activeAt  the last time the failure showed, when known: no reminder without a new one
+     * @param  ?Severity  $severity  for this key, in place of its condition's
      */
     public function __construct(
         public string $subject,
@@ -31,6 +32,7 @@ final readonly class Alert
         public ?string $prompt = null,
         public ?string $episode = null,
         public ?DateTimeInterface $activeAt = null,
+        public ?Severity $severity = null,
     ) {}
 
     /**

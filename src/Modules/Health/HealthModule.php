@@ -6,6 +6,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Alerts\Severity;
 use Keepsuit\Spyglass\Http\Controllers\HealthController;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
@@ -87,8 +88,8 @@ class HealthModule extends Module
     public function alerts(): array
     {
         return [
-            new Condition('error', $this->checksInError(...)),
-            ...(Advisories::enabled() ? [new Condition('advisories', $this->advisories(...))] : []),
+            new Condition('error', $this->checksInError(...), grace: 1),
+            ...(Advisories::enabled() ? [new Condition('advisories', $this->advisories(...), severity: Severity::Digest)] : []),
         ];
     }
 

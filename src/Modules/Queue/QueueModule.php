@@ -37,6 +37,7 @@ use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Storage\Buffer;
 use Keepsuit\Spyglass\Support\Buckets;
+use Keepsuit\Spyglass\Support\Candidates;
 use Keepsuit\Spyglass\Support\ExceptionFingerprint;
 use Keepsuit\Spyglass\Support\JobName;
 use Keepsuit\Spyglass\Support\QueueName;
@@ -649,9 +650,9 @@ class QueueModule extends Module
     public function alerts(): array
     {
         return [
-            // On redis a delayed job reaching the head reads stuck for a moment: stuck on two runs in a row.
-            new Condition('stuck', $this->stuckQueues(...), confirm: true),
-            new Condition('failed_jobs', $this->failedJobs(...), enabledByDefault: false),
+            // On redis a delayed job reaching the head reads stuck for a moment; a worker restart, for a few minutes.
+            new Condition('stuck', $this->stuckQueues(...), grace: 15),
+            new Condition('failed_jobs', $this->failedJobs(...), enabledByDefault: false, recovery: false, events: $this->failedJobCounts(...)),
         ];
     }
 
@@ -679,6 +680,8 @@ class QueueModule extends Module
                     'Pending jobs: '.$queue['pending'],
                 ],
                 path: 'queue?'.http_build_query(['queue' => $queue['queue']]),
+                // The status report lists every queue heartbeat.
+                prompt: 'overview?format=agent-markdown',
             ) : false;
         }
 
@@ -686,7 +689,7 @@ class QueueModule extends Module
     }
 
     /**
-     * Job classes with a failed job since `$since`.
+     * Job classes with failed jobs at their threshold within the last minutes, failing until none failed since `$since`.
      *
      * @param  list<string>  $jobs  failing so far
      * @return array<string, Alert|false>
@@ -694,8 +697,9 @@ class QueueModule extends Module
     protected function failedJobs(array $jobs, CarbonInterface $since, int $limit): array
     {
         $minutes = Text::minutesSince($since);
+        $rows = Candidates::atThreshold(app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit), $jobs, 'job', static::config('alerts.failed_jobs.threshold'));
 
-        return Alert::forKeys($jobs, app(QueueQueries::class)->failedJobClasses($since, $jobs, $limit), 'job', fn (object $row, string $job) => new Alert(
+        return Alert::forKeys($jobs, $rows, 'job', fn (object $row, string $job) => new Alert(
             subject: "Failed jobs: {$job}",
             resolved: "No failed jobs for {$minutes}: {$job}",
             lines: [
@@ -705,5 +709,13 @@ class QueueModule extends Module
             path: 'queue?'.http_build_query(['job' => $job]),
             prompt: 'queue/failed-jobs/'.rawurlencode((string) data_get($row, 'uuid')).'?format=agent-markdown',
         ));
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function failedJobCounts(CarbonInterface $since): array
+    {
+        return array_map(fn (object $row) => data_get($row, 'job').': '.data_get($row, 'count').' failed jobs', app(QueueQueries::class)->failedJobClasses($since));
     }
 }

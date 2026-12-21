@@ -93,6 +93,45 @@ function StatusTools() {
     return null;
 }
 
+const alertKey = {
+    type: 'object',
+    properties: {
+        condition: text('Alert condition, `{module}.{condition}`, from spyglass_alerts.'),
+        key_hash: text('Key hash of the alert, from spyglass_alerts.'),
+    },
+    required: ['condition', 'key_hash'],
+} as const;
+
+function AlertTools() {
+    useRead({
+        name: 'spyglass_alerts',
+        title: 'Alerts',
+        description: 'Open alerts with their severity and since when they fail, alerts resolved since the last daily digest, and muted keys.',
+        inputSchema: { type: 'object', properties: {} },
+        path: () => ['alerts', {}],
+    });
+    useWrite({
+        name: 'spyglass_mute_alert',
+        title: 'Mute an alert',
+        description: 'Mutes the key of an alert for 24 hours, 7 days or forever: it is still evaluated and listed in the digest, never sent on a channel.',
+        inputSchema: { ...alertKey, properties: { ...alertKey.properties, duration: { type: 'string', enum: ['24h', '7d', 'forever'], description: 'How long it stays muted.' } }, required: [...alertKey.required, 'duration'] },
+        question: ({ condition, key_hash, duration }) => `Mute alert ${condition} ${key_hash} ${duration === 'forever' ? 'forever' : `for ${duration}`}?`,
+        action: 'Mute',
+        path: ({ condition, key_hash, duration }) => `alerts/${segment(condition)}/${segment(key_hash)}/mute/${segment(duration)}`,
+    });
+    useWrite({
+        name: 'spyglass_unmute_alert',
+        title: 'Unmute an alert',
+        description: 'Unmutes the key of an alert: a key still failing is sent on the next run.',
+        inputSchema: alertKey,
+        question: ({ condition, key_hash }) => `Unmute alert ${condition} ${key_hash}?`,
+        action: 'Unmute',
+        path: ({ condition, key_hash }) => `alerts/${segment(condition)}/${segment(key_hash)}/unmute`,
+    });
+
+    return null;
+}
+
 function ExceptionTools() {
     useRead({
         name: 'spyglass_list_exceptions',
@@ -330,6 +369,7 @@ function describe({ pattern, user_id, scope, minutes, max_traces }: RuleInput, u
  */
 export const moduleTools: Record<string, ComponentType> = {
     overview: StatusTools,
+    alerts: AlertTools,
     exceptions: ExceptionTools,
     queue: QueueTools,
     schedule: ScheduleTools,

@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Alerts\Severity;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ScheduleController;
@@ -875,7 +876,40 @@ class ScheduleModule extends Module
 
     public function alerts(): array
     {
-        return [new Condition('failing', $this->failingTasks(...))];
+        return [new Condition('failing', $this->failingTasks(...), severity: Severity::Digest, events: $this->failedRunCounts(...))];
+    }
+
+    /**
+     * The options of a task under `tasks`, by its label.
+     *
+     * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
+     * @return array<string, mixed>
+     */
+    public static function taskOptions(array $task): array
+    {
+        $tasks = static::config('tasks');
+
+        return is_array($tasks) && is_array($tasks[$task['label']] ?? null) ? $tasks[$task['label']] : [];
+    }
+
+    /**
+     * Failed runs since `$since`, by task. Missed and interrupted tasks show as alerts instead: they leave no failed run.
+     *
+     * @return list<string>
+     */
+    protected function failedRunCounts(CarbonInterface $since): array
+    {
+        $counts = Spyglass::connection()->table(self::RUNS)
+            ->where('status', 'failed')
+            ->where('started_at', '>=', Spyglass::stamp($since))
+            ->groupBy('task')
+            ->selectRaw('task, count(*) as count')
+            ->pluck('count', 'task');
+
+        return array_values(app(ScheduleQueries::class)->tasks()
+            ->filter(fn (array $task) => isset($counts[$task['key']]))
+            ->map(fn (array $task) => $this->alertName($task).': '.$counts[$task['key']].' failed runs')
+            ->all());
     }
 
     /**
@@ -916,6 +950,7 @@ class ScheduleModule extends Module
                 ])),
                 path: 'schedule/'.rawurlencode($task['key']),
                 prompt: $task['missed'] ? null : 'schedule/'.rawurlencode($task['key']).'?format=agent-markdown',
+                severity: (self::taskOptions($task)['immediate'] ?? false) ? Severity::Immediate : null,
             );
         }
 

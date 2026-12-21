@@ -98,7 +98,8 @@ class QueueQueries
 
     /**
      * Job classes with failed jobs since `$since`: those among `$jobs`, and up to `$limit` others, latest failure first.
-     * Each with `count`, `last_failed_at` and the `uuid` of its latest failed job.
+     * Each with `count`, `recent` (those of the last `Candidates::RECENT` minutes), `last_failed_at` and the `uuid` of its
+     * latest failed job.
      *
      * @param  list<string>  $jobs
      * @return list<object>
@@ -111,6 +112,7 @@ class QueueQueries
             fn (?array $keys) => $this->spyglass->connection()->table($table)
                 ->select('job')
                 ->selectRaw('count(*) as count, max(failed_at) as last_failed_at')
+                ->selectRaw('sum(case when failed_at >= ? then 1 else 0 end) as recent', [Spyglass::utc(Date::now()->subMinutes(Candidates::RECENT))])
                 ->selectSub(fn (Builder $query) => $query->from("{$table} as latest")->select('latest.uuid')->whereColumn('latest.job', "{$table}.job")->orderByDesc('latest.failed_at')->orderByDesc('latest.id')->limit(1), 'uuid')
                 ->where('failed_at', '>=', Spyglass::utc($since))
                 ->when($keys !== null, fn (Builder $query) => $query->whereIn('job', $keys))

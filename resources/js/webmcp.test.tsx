@@ -136,6 +136,36 @@ describe('WebMCP tools', () => {
         expect(document.querySelector('dialog')).toBeNull();
     });
 
+    it('reads the alerts, and mutes and unmutes a key once the user confirms', async () => {
+        const registerTool = provide();
+        mount(['alerts']);
+        const tools = registerTool.mock.calls.map(([tool]) => tool);
+        const tool = (name: string) => tools.find((tool) => tool.name === name)!;
+
+        expect(tools.map((tool) => tool.name)).toEqual(['spyglass_alerts', 'spyglass_mute_alert', 'spyglass_unmute_alert']);
+        expect(tools.filter((tool) => tool.annotations.readOnlyHint).map((tool) => tool.name)).toEqual(['spyglass_alerts']);
+
+        const fetch = respond('{"open":[]}');
+        await tool('spyglass_alerts').execute({}, call);
+
+        const muted = tool('spyglass_mute_alert').execute({ condition: 'queue.stuck', key_hash: 'abc', duration: '7d' }, call);
+        await vi.waitFor(() => expect(document.querySelector('dialog')).not.toBeNull());
+        expect(document.querySelector('dialog')!.textContent).toContain('Mute alert queue.stuck abc for 7d?');
+        document.querySelector('dialog')!.close('confirm');
+        await muted;
+
+        const unmuted = tool('spyglass_unmute_alert').execute({ condition: 'queue.stuck', key_hash: 'a/b' }, call);
+        await vi.waitFor(() => expect(document.querySelector('dialog')).not.toBeNull());
+        document.querySelector('dialog')!.close('confirm');
+        await unmuted;
+
+        expect(fetch.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+            ['/api/alerts?format=agent', undefined],
+            ['/api/alerts/queue.stuck/abc/mute/7d', 'POST'],
+            ['/api/alerts/queue.stuck/a%2Fb/unmute', 'POST'],
+        ]);
+    });
+
     it('posts a trace rule with its values once the user confirms', async () => {
         const registerTool = provide();
         const fetch = respond('{"id":3}');

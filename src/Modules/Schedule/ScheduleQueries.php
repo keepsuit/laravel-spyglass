@@ -37,7 +37,7 @@ class ScheduleQueries
 
     /**
      * Tasks published by the scheduler with their next run, last run and whether a due run is missing.
-     * A task is missed when its latest slot older than the grace period has neither a run nor a skip
+     * A task is missed when its latest slot older than its `missed_after` has neither a run nor a skip
      * since, and passed after the task was first seen. Stale tasks are never missed. Tasks that do not run
      * in the current environment are left out: they never fire any event here.
      *
@@ -304,7 +304,7 @@ class ScheduleQueries
      */
     protected function missed(array $task): bool
     {
-        $due = Date::now()->subSeconds((int) ScheduleModule::config('missed_after', 90));
+        $due = Date::now()->subSeconds((int) (ScheduleModule::taskOptions($task)['missed_after'] ?? ScheduleModule::config('missed_after', 90)));
         $slot = null;
 
         // The latest due slot among the schedules.

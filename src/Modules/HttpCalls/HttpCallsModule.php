@@ -16,6 +16,7 @@ use Keepsuit\Spyglass\Modules\Module;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\Buckets;
+use Keepsuit\Spyglass\Support\Candidates;
 use Keepsuit\Spyglass\Support\EntryCap;
 use Keepsuit\Spyglass\Support\Sources;
 use Keepsuit\Spyglass\Support\Text;
@@ -192,11 +193,12 @@ class HttpCallsModule extends Module
 
     public function alerts(): array
     {
-        return [new Condition('failing', $this->failingGroups(...), enabledByDefault: false)];
+        return [new Condition('failing', $this->failingGroups(...), enabledByDefault: false, recovery: false, events: $this->failedCallCounts(...))];
     }
 
     /**
-     * Call groups with failed calls since `$since`, by fingerprint.
+     * Call groups with failed calls at their threshold within the last minutes, by fingerprint, failing until none
+     * failed since `$since`. Thresholds are matched against the group's `{method} {host} {status}`.
      *
      * @param  list<string>  $fingerprints  failing so far
      * @return array<string, Alert|false>
@@ -204,10 +206,12 @@ class HttpCallsModule extends Module
     protected function failingGroups(array $fingerprints, CarbonInterface $since, int $limit): array
     {
         $minutes = Text::minutesSince($since);
+        $groups = array_map(fn (object $group) => (object) [...(array) $group, 'label' => self::groupLabel($group)], app(HttpCallQueries::class)->groups($since, $fingerprints, $limit));
+        $thresholds = static::config('alerts.failing.threshold');
+        $failing = array_values(array_map(fn (object $group) => (string) data_get($group, 'label'), array_filter($groups, fn (object $group) => in_array(data_get($group, 'fingerprint'), $fingerprints, true))));
 
-        return Alert::forKeys($fingerprints, app(HttpCallQueries::class)->groups($since, $fingerprints, $limit), 'fingerprint', function (object $group) use ($minutes) {
-            // The message starts with the method and the host, which hold no `/`.
-            $label = Str::before((string) data_get($group, 'message'), '/').' '.data_get($group, 'status');
+        return Alert::forKeys($fingerprints, Candidates::atThreshold($groups, $failing, 'label', $thresholds), 'fingerprint', function (object $group) use ($minutes) {
+            $label = (string) data_get($group, 'label');
             $id = data_get($group, 'id');
 
             return new Alert(
@@ -219,5 +223,22 @@ class HttpCallsModule extends Module
                 prompt: "http-calls/{$id}?format=agent-markdown",
             );
         });
+    }
+
+    /**
+     * The message starts with the method and the host, which hold no `/`.
+     */
+    protected static function groupLabel(object $group): string
+    {
+        return Str::before((string) data_get($group, 'message'), '/').' '.data_get($group, 'status');
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function failedCallCounts(CarbonInterface $since): array
+    {
+        // Entries are throttled to one a minute per call group, scope and source.
+        return array_map(fn (object $group) => self::groupLabel($group).': at least '.data_get($group, 'count').' failed calls', app(HttpCallQueries::class)->groups($since));
     }
 }
