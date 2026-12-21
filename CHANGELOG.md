@@ -17,6 +17,12 @@ Alerts are quieter by default (#86):
 - **A key resolves after 5 minutes reading ok**: a key flapping meanwhile stays one alert.
 - **The daily digest** is mailed to the `mail` route of `alerts.channels` at 08:00 in `app.timezone`, when there is something to report. `spyglass:digest` is scheduled with `spyglass:monitor` under `schedule_monitor`: an application that schedules the monitor itself must schedule `spyglass:digest` too.
 
+A published 1.0 config file sets `'failed_jobs' => false` in the queue module's `alerts` and `'failing' => false` in the http-calls module's: set them to `true`, or remove them, to get the new defaults.
+
+**Without a `mail` route**, such as an installation with only Slack, `schedule.failing` and `health.advisories` are sent nowhere: the digest is mailed only. They are still listed on the Alerts page. Add a `mail` route to `alerts.channels`, or keep them immediate with `'failing' => ['severity' => 'immediate']` in the schedule module's `alerts` and `'advisories' => ['severity' => 'immediate']` in the health module's.
+
+A recovery 1.0 still owed to a channel is listed in the first digest after the upgrade.
+
 A custom module that declares an alert condition replaces `confirm: true` with `grace: 1`, its closest equivalent. A custom module can no longer be named `alerts`. A published config file keeps working; add `alerts.digest` to change the time of the digest, and the schedule module's `tasks` for per-task options.
 
 ### Added
