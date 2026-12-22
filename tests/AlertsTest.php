@@ -1518,7 +1518,7 @@ describe('custom modules', function () {
                 }
 
                 if ($deletes === 0) {
-                    $reader->exec('begin');
+                    $reader->beginTransaction();
                     $reader->query('select count(*) from spyglass_alerts')->fetchAll();
                 }
 
@@ -1527,7 +1527,7 @@ describe('custom modules', function () {
             DB::connection()->listen(function () use ($reader, &$deletes) {
                 // Until the first key gave up.
                 if ($deletes === 4 && $reader->inTransaction()) {
-                    $reader->exec('rollback');
+                    $reader->rollBack();
                 }
             });
 
@@ -1542,7 +1542,7 @@ describe('custom modules', function () {
             DB::purge();
             unlink($file);
         }
-    });
+    })->skip(fn () => DB::connection()->getDriverName() !== 'sqlite', 'Only SQLite fails a commit because of a reader.');
 
     it('reports a recovery 1.0 still owed to a channel when the digest runs before the monitor', function () {
         DB::table('spyglass_alerts')->insert(['condition' => 'alerting.down', 'key_hash' => sha1('api'), 'key' => 'api', 'status' => 'resolved', 'alert' => json_encode(['subject' => 'Deploy failed: api', 'resolved' => 'Deploy recovered: api', 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null]), 'notified' => '{}', 'evaluated_at' => '2026-02-27 10:00:00.000']);
