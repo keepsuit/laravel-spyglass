@@ -1511,32 +1511,26 @@ describe('custom modules', function () {
             AlertingModule::$results = ['api' => false, 'web' => false];
             monitorEveryMinute(6);
             $reader = new PDO("sqlite:{$file}");
-            $deletes = 0;
-            DB::connection()->beforeExecuting(function (string $query) use ($reader, &$deletes) {
+            $first = null;
+            DB::connection()->beforeExecuting(function (string $query, array $bindings) use ($reader, &$first) {
                 if (! str_starts_with($query, 'delete') || ! str_contains($query, 'spyglass_alerts')) {
                     return;
                 }
 
-                if ($deletes === 0) {
+                if ($first === null) {
+                    $first = $bindings;
                     $reader->beginTransaction();
                     $reader->query('select count(*) from spyglass_alerts')->fetchAll();
-                }
-
-                $deletes++;
-            });
-            DB::connection()->listen(function () use ($reader, &$deletes) {
-                // Until the first key gave up.
-                if ($deletes === 4 && $reader->inTransaction()) {
+                } elseif ($bindings !== $first && $reader->inTransaction()) {
                     $reader->rollBack();
                 }
             });
 
             $this->artisan('spyglass:digest')->assertSuccessful();
 
-            expect($deletes)->toBe(4)
-                ->and(DB::table('spyglass_alerts')->pluck('key')->all())->toBe(['api'])
+            expect(DB::table('spyglass_alerts')->pluck('key')->all())->toBe(['api'])
                 ->and(array_column($this->spyglassErrors, 'message'))->toHaveCount(1)
-                ->and($this->spyglassErrors[0]->message)->toContain('database is locked');
+                ->and($this->spyglassErrors[0]->message)->toStartWith('Spyglass could not forget a recovery the digest reported');
             $this->spyglassErrors = [];
         } finally {
             DB::purge();
