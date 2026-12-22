@@ -692,7 +692,7 @@ describe('failed jobs', function () {
     it('sends a job class at most once per cooldown, while its failed jobs keep counting in the digest', function () {
         $failAt = function (string $at) {
             $this->travelTo(Date::parse($at, 'UTC'));
-            alertFailedJob($at, 'App\Jobs\Regrab');
+            alertFailedJob($at, 'App\Jobs\SyncCrm');
             monitor();
             $this->travel(61)->minutes();
             monitorEveryMinute(6);
@@ -700,15 +700,15 @@ describe('failed jobs', function () {
             return count(sentAlerts());
         };
 
-        expect($failAt('2026-12-19 17:57:00'))->toBe(1)
-            ->and($failAt('2026-12-20 12:06:00'))->toBe(1)
-            ->and($failAt('2026-12-20 21:11:00'))->toBe(2)
-            ->and($failAt('2026-12-21 15:13:00'))->toBe(2);
+        expect($failAt('2026-03-09 18:00:00'))->toBe(1)
+            ->and($failAt('2026-03-10 12:00:00'))->toBe(1)
+            ->and($failAt('2026-03-10 21:00:00'))->toBe(2)
+            ->and($failAt('2026-03-11 15:00:00'))->toBe(2);
 
         $this->artisan('spyglass:digest')->assertSuccessful();
 
         expect(sentDigest()->open)->toBe([])
-            ->and(sentDigest()->counts)->toBe(['App\Jobs\Regrab: 2 failed jobs']);
+            ->and(sentDigest()->counts)->toBe(['App\Jobs\SyncCrm: 2 failed jobs']);
     });
 
     it('keeps a key cooling down for its configured cooldown, past the retention of the alerts', function () {
