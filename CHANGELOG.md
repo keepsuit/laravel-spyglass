@@ -10,7 +10,7 @@ Publish and run the new migration (`php artisan vendor:publish --tag=spyglass-mi
 
 Alerts are quieter by default (#86):
 
-- **No recovery is sent on a channel any more.** A recovery is listed in the next daily digest, only for the conditions with a state (`schedule.failing`, `queue.stuck`, `health.error`, `health.advisories`); the conditions counting events have none.
+- **No recovery is sent as a notification any more.** A recovery is listed in the next daily digest, only for the conditions with a state (`schedule.failing`, `queue.stuck`, `health.error`, `health.advisories`); the conditions counting events have none.
 - **Scheduled tasks and security advisories go to the daily digest**, not to the channels. Set `'failing' => ['severity' => 'immediate']` in the schedule module's `alerts`, or `immediate` for one task under the new `tasks` option, to keep them immediate.
 - **`queue.stuck` alerts after 15 minutes stuck** instead of two runs in a row, and `health.error` after a minute.
 - **`queue.failed_jobs` and `http-calls.failing` are on by default.** `queue.failed_jobs` alerts at the first failed job of a job class, recorded after its last attempt, and `http-calls.failing` at failed calls of a call group in 3 distinct minutes within 15 minutes, whatever their number; below that, the failures are counted in the digest. Each sends a key at most once a day (see Cooldown below). **An application with jobs or HTTP calls that fail all the time starts getting these alerts after upgrading.** Turn a condition off with `'failed_jobs' => false` in the queue module's `alerts`, or `'failing' => false` in the http-calls module's; or raise its threshold for every key or for the noisy ones only, as `'failed_jobs' => ['threshold' => ['*' => 1, App\Jobs\SyncCrm::class => 10]]`, or `'failing' => ['threshold' => ['*' => 3, 'GET api.example.com *' => 10]]`, in minutes.
@@ -42,6 +42,7 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 - `queue.stuck` alerts link to the status report for a coding agent.
 - **New mails** for the alerts and the digest, with a layout of their own: the error as code, the details in a table, links to the report for a coding agent and to the Alerts page, to mute the key. Their text is shown as it is, never read as Markdown. They no longer use the application's `mail` components or theme.
 - `Alert` takes a `message`, the error's own words, shown as code in the mail.
+- **Live channels**, `telegram` and `google_chat`: an alert is posted to the chat, and its message is marked as resolved with it, edited on Telegram and with a reply in its thread on Google Chat, without another notification. With one of them, immediate alerts are no longer mailed: the mail gets only the digest. Set `SPYGLASS_ALERTS_TELEGRAM_TOKEN` and `SPYGLASS_ALERTS_TELEGRAM_CHAT`, or `SPYGLASS_ALERTS_GOOGLE_CHAT`; a published config file needs the two new `alerts.channels`.
 - `Widget::action()` takes a `menu`: the actions with the same one share a dropdown.
 
 ### Changed

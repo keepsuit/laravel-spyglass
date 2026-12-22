@@ -22,7 +22,7 @@ use Throwable;
  * Evaluates the alert conditions of the enabled modules and notifies the `alerts.channels` of an immediate alert once
  * its key has failed for its grace period, and again after `alerts.remind_after` hours, unless the key is muted or, for a
  * condition counting events, cooling down. A key is resolved after reading ok for `SETTLE` minutes, without a
- * notification: the digest reports it. A condition is stored as `{module}.{name}`.
+ * notification: the digest reports it, and a live channel marks its message. A condition is stored as `{module}.{name}`.
  *
  * @phpstan-import-type StoredAlert from AlertRow
  *
@@ -98,13 +98,16 @@ class Monitor
     }
 
     /**
-     * The configured channels with a route, which every immediate alert goes to: `env()` leaves the unset ones null.
+     * The configured channels with a route, which every immediate alert goes to: `env()` leaves the unset ones, or the
+     * unset parts of a route, null. A live channel replaces the mail, which is left to the digest.
      *
      * @return array<string, mixed>
      */
     protected function channels(): array
     {
-        return array_filter((array) config('spyglass.alerts.channels', []), fn ($route) => filled($route));
+        $channels = array_filter((array) config('spyglass.alerts.channels', []), fn ($route) => filled($route) && array_filter((array) $route, blank(...)) === []);
+
+        return Arr::first(array_keys($channels), fn (string $channel) => LiveChannel::find($channel) !== null) === null ? $channels : Arr::except($channels, 'mail');
     }
 
     /**
@@ -183,6 +186,12 @@ class Monitor
 
                 $this->spyglass->report("Spyglass could not evaluate the {$id} alerts", $e);
             }
+        }
+
+        try {
+            $this->resolve(array_keys($conditions), $channels);
+        } catch (Throwable $e) {
+            $this->spyglass->report('Spyglass could not mark the resolved alerts on the live channels', $e);
         }
 
         // Not after a failed prune: an outage still has to restamp the keys.
@@ -321,6 +330,7 @@ class Monitor
                 $rows->forget($key);
                 // A key failing again keeps the recoveries the digest has yet to report.
                 $alert['recovered'] = $stored['recovered'] ?? [];
+                $alert['messages'] = $stored['messages'] ?? [];
                 $notified = $row === null || ($fresh && $condition->cooldown === null) ? [] : $row->notified;
                 // An alert stored before `since` existed started by its first notification at the latest.
                 $alert['since'] = $fresh ? Spyglass::stamp(Date::now()) : ($stored['since'] ?? ($notified === [] ? Spyglass::stamp(Date::now()) : min($notified)));
@@ -332,7 +342,7 @@ class Monitor
                 }
 
                 if ($severity === Severity::Immediate) {
-                    $notified = $this->notify($id, $key, $condition, $alert, $notified, $channels);
+                    [$notified, $alert['messages']] = $this->notify($id, $key, $condition, $alert, $notified, $channels);
                 }
 
                 $this->save($id, $key, AlertStatus::Failing, $alert, $notified);
@@ -356,24 +366,34 @@ class Monitor
      * @param  StoredAlert  $alert
      * @param  array<string, string>  $notified
      * @param  array<string, mixed>  $channels
-     * @return array<string, string> `$notified`, with the channels told
+     * @return array{array<string, string>, array<string, list<string>>} `$notified` and the messages of `$alert`, with the channels told
      */
     protected function notify(string $id, string $key, Condition $condition, array $alert, array $notified, array $channels): array
     {
+        $messages = $alert['messages'];
         $due = array_filter(Arr::map($channels, fn (mixed $route, string $channel) => $this->due($notified[$channel] ?? null, $alert, $condition)));
 
         if ($due === [] || $this->muted($id, sha1($key))) {
-            return $notified;
+            return [$notified, $messages];
         }
 
         foreach ($due as $channel => $kind) {
-            if ($this->send($channel, $channels[$channel], $id, $alert, $kind)) {
-                // At the send: an occurrence during a slow run is not news to it.
-                $notified[$channel] = Spyglass::stamp(Date::now());
+            $sent = $this->send($channel, $channels[$channel], $id, $alert, $kind);
+
+            if ($sent === false) {
+                continue;
+            }
+
+            // At the send: an occurrence during a slow run is not news to it.
+            $notified[$channel] = Spyglass::stamp(Date::now());
+
+            // Events with a cooldown only stop happening: they are never resolved.
+            if ($sent !== true && $condition->cooldown === null) {
+                $messages[$channel][] = $sent;
             }
         }
 
-        return $notified;
+        return [$notified, $messages];
     }
 
     /**
@@ -439,10 +459,64 @@ class Monitor
             ]];
         }
 
-        if ($alert['recovered'] !== [] || $row->cooling($condition->cooldown)) {
+        if ($alert['recovered'] !== [] || $alert['messages'] !== [] || $row->cooling($condition->cooldown)) {
             $this->change($row, ['status' => AlertStatus::Closed, 'alert' => json_encode($alert), 'evaluated_at' => $now]);
         } else {
             $this->forget($row);
+        }
+    }
+
+    /**
+     * Marks the messages of the closed keys as resolved on their live channel, again on the next runs while it fails.
+     *
+     * @param  list<string>  $conditions
+     * @param  array<string, mixed>  $channels
+     */
+    protected function resolve(array $conditions, array $channels): void
+    {
+        foreach ($this->table()->whereIn('condition', $conditions)->where('status', AlertStatus::Closed)->get()->map(AlertRow::from(...)) as $row) {
+            if ($row->alert['messages'] === []) {
+                continue;
+            }
+
+            $left = [];
+
+            foreach ($row->alert['messages'] as $channel => $messages) {
+                foreach ($messages as $message) {
+                    if (isset($channels[$channel]) && ! $this->resolveMessage($channel, $channels[$channel], $message, $row)) {
+                        $left[$channel][] = $message;
+                    }
+                }
+            }
+
+            // Read again: the digest can have reported its recoveries meanwhile.
+            $this->spyglass->connection()->transaction(function () use ($row, $left) {
+                $fresh = $this->table()->where('id', $row->id)->lockForUpdate()->first();
+
+                if ($fresh !== null) {
+                    $this->change($row, ['alert' => json_encode([...AlertRow::from($fresh)->alert, 'messages' => $left])]);
+                }
+            }, 3);
+        }
+    }
+
+    /**
+     * Whether it is done with, also when the chat refuses it, as for a message someone deleted.
+     */
+    protected function resolveMessage(string $channel, mixed $route, string $message, AlertRow $row): bool
+    {
+        if ($this->late()) {
+            return false;
+        }
+
+        try {
+            LiveChannel::find($channel)?->resolve($route, $message, new AlertNotification($row->condition, $row->alert, NotificationKind::Resolved));
+
+            return true;
+        } catch (Throwable $e) {
+            $this->spyglass->report("Spyglass could not mark an alert as resolved on the [{$channel}] channel", $e);
+
+            return $e->getCode() >= 400 && $e->getCode() < 500 && $e->getCode() !== 429;
         }
     }
 
@@ -503,15 +577,22 @@ class Monitor
      * next run sends instead: the lock would run out first.
      *
      * @param  StoredAlert  $alert
+     * @return bool|string whether it was sent, on a live channel the message
      */
-    protected function send(string $channel, mixed $route, string $condition, array $alert, NotificationKind $kind): bool
+    protected function send(string $channel, mixed $route, string $condition, array $alert, NotificationKind $kind): bool|string
     {
-        if ($this->deadline !== null && Date::now()->gt($this->deadline)) {
+        if ($this->late()) {
             return false;
         }
 
+        $notification = new AlertNotification($condition, $alert, $kind);
+
         try {
-            (new AnonymousNotifiable)->route($channel, $route)->notifyNow(new AlertNotification($condition, $alert, $kind));
+            if (($live = LiveChannel::find($channel)) !== null) {
+                return $live->send($route, $notification);
+            }
+
+            (new AnonymousNotifiable)->route($channel, $route)->notifyNow($notification);
 
             return true;
         } catch (Throwable $e) {
@@ -519,6 +600,11 @@ class Monitor
 
             return false;
         }
+    }
+
+    protected function late(): bool
+    {
+        return $this->deadline !== null && Date::now()->gt($this->deadline);
     }
 
     /**
@@ -562,6 +648,7 @@ class Monitor
             'since' => null,
             'ok_since' => null,
             'recovered' => [],
+            'messages' => [],
         ];
     }
 

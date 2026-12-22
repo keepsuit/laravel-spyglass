@@ -8,7 +8,9 @@ use Illuminate\Notifications\Notification;
 use Illuminate\Notifications\Slack\BlockKit\Blocks\ActionsBlock;
 use Illuminate\Notifications\Slack\BlockKit\Blocks\SectionBlock;
 use Illuminate\Notifications\Slack\SlackMessage;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Route;
+use Keepsuit\Spyglass\Support\Text;
 
 /**
  * Sent right away, never queued: an alert for a stuck queue must not wait in it. Never a trace or a context:
@@ -39,16 +41,25 @@ class AlertNotification extends Notification
         return '['.config('app.name').'] '.match ($this->kind) {
             NotificationKind::Failing => $this->alert['subject'],
             NotificationKind::Reminder => 'Still failing: '.$this->alert['subject'],
+            NotificationKind::Resolved => $this->alert['resolved'],
         };
     }
 
     /**
-     * Details of the failure.
+     * Details of the failure, or how long it lasted once resolved.
      *
      * @return list<string>
      */
     public function lines(): array
     {
+        if ($this->kind === NotificationKind::Resolved) {
+            [$since, $until] = [$this->alert['since'], $this->alert['ok_since']];
+
+            return $since === null || $until === null ? [] : [
+                'Failed for '.Text::interval(Date::parse($since, 'UTC')->diffInSeconds(Date::parse($until, 'UTC'))).', from '.Digest::time($since).' to '.Digest::time($until),
+            ];
+        }
+
         return array_values(array_filter([$this->alert['message'], ...$this->alert['lines']], fn (?string $line) => $line !== null));
     }
 
@@ -74,6 +85,14 @@ class AlertNotification extends Notification
         return $this->alert['prompt'] === null || ! Route::has('spyglass.index')
             ? null
             : rtrim(route('spyglass.index'), '/').'/api/'.$this->alert['prompt'];
+    }
+
+    /**
+     * The Alerts page, where a key is muted.
+     */
+    public function alertsUrl(): ?string
+    {
+        return Route::has('spyglass.index') ? rtrim(route('spyglass.index'), '/').'/alerts' : null;
     }
 
     public function toMail(object $notifiable): MailMessage
@@ -102,7 +121,7 @@ class AlertNotification extends Notification
             'facts' => $facts,
             'url' => $this->url(),
             'promptUrl' => $this->promptUrl(),
-            'alertsUrl' => Route::has('spyglass.index') ? rtrim(route('spyglass.index'), '/').'/alerts' : null,
+            'alertsUrl' => $this->alertsUrl(),
         ]);
     }
 

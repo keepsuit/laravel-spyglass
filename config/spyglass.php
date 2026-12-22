@@ -86,6 +86,14 @@ return [
             // Comma-separated.
             'mail' => array_values(array_filter(array_map('trim', explode(',', (string) env('SPYGLASS_ALERTS_MAIL', ''))))),
             'slack' => env('SPYGLASS_ALERTS_SLACK'),
+            // Live channels: the message is marked as resolved with the alert. With one of them the mail gets only the
+            // digest. Telegram needs both the token of the bot and the id of the chat.
+            'telegram' => [
+                'token' => env('SPYGLASS_ALERTS_TELEGRAM_TOKEN'),
+                'chat' => env('SPYGLASS_ALERTS_TELEGRAM_CHAT'),
+            ],
+            // The URL of an incoming webhook of the space.
+            'google_chat' => env('SPYGLASS_ALERTS_GOOGLE_CHAT'),
         ],
         // Hours between reminders while an immediate alert is still failing. Null: no reminder.
         'remind_after' => null,

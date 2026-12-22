@@ -11,7 +11,7 @@ use stdClass;
  * @internal
  *
  * @phpstan-type Recovery array{resolved: string, path: ?string, since: ?string, ok_since: string, closed_at: string, unsent: bool}
- * @phpstan-type StoredAlert array{subject: string, resolved: string, message: ?string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity: string, since: ?string, ok_since: ?string, recovered: list<Recovery>, unknown?: true}
+ * @phpstan-type StoredAlert array{subject: string, resolved: string, message: ?string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity: string, since: ?string, ok_since: ?string, recovered: list<Recovery>, messages: array<string, list<string>>, unknown?: true}
  */
 final readonly class AlertRow
 {
@@ -38,7 +38,7 @@ final readonly class AlertRow
         /** @var StoredAlert $alert */
         $alert = [
             ...['subject' => $fallback, 'resolved' => $fallback, 'message' => null, 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null],
-            ...['severity' => Severity::Immediate->value, 'since' => null, 'ok_since' => null, 'recovered' => []],
+            ...['severity' => Severity::Immediate->value, 'since' => null, 'ok_since' => null, 'recovered' => [], 'messages' => []],
             ...$alert,
         ];
 
@@ -64,12 +64,12 @@ final readonly class AlertRow
     }
 
     /**
-     * Whether a closed key is still needed: for the recoveries the digest has yet to report, at most `Monitor::KEEP_CLOSED`
-     * hours, or for its cooldown.
+     * Whether a closed key is still needed: for the recoveries the digest has yet to report and the messages still to
+     * mark as resolved, at most `Monitor::KEEP_CLOSED` hours, or for its cooldown.
      */
     public function needed(?int $cooldown): bool
     {
-        return ($this->alert['recovered'] !== [] && Date::parse($this->evaluatedAt, 'UTC')->gte(Date::now()->subHours(Monitor::KEEP_CLOSED)))
+        return (($this->alert['recovered'] !== [] || $this->alert['messages'] !== []) && Date::parse($this->evaluatedAt, 'UTC')->gte(Date::now()->subHours(Monitor::KEEP_CLOSED)))
             || $this->cooling($cooldown);
     }
 
