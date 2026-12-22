@@ -388,7 +388,7 @@ it('alerts per call group with failed calls in 3 distinct minutes within 15 minu
     }
 
     expect($subjects())->toBe(['[Laravel] Failing HTTP calls: GET api.stripe.com 503'])
-        ->and(DB::table('spyglass_alerts')->pluck('status')->all())->toBe(['cooldown']);
+        ->and(DB::table('spyglass_alerts')->pluck('status')->all())->toBe(['closed']);
 });
 
 it('counts a burst of failed calls within a minute as one minute, never alerting on it', function () {

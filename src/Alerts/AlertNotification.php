@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Route;
  *
  * @internal
  *
- * @phpstan-import-type StoredAlert from Monitor
+ * @phpstan-import-type StoredAlert from AlertRow
  */
 class AlertNotification extends Notification
 {
@@ -49,7 +49,7 @@ class AlertNotification extends Notification
      */
     public function lines(): array
     {
-        return array_values(array_filter([$this->alert['message'] ?? null, ...$this->alert['lines']], fn (?string $line) => $line !== null));
+        return array_values(array_filter([$this->alert['message'], ...$this->alert['lines']], fn (?string $line) => $line !== null));
     }
 
     /**
@@ -97,7 +97,7 @@ class AlertNotification extends Notification
             'condition' => $this->condition,
             // As stored: the subject of the mail also names the application.
             'alert' => $this->alert['subject'],
-            'detail' => $this->alert['message'] ?? null,
+            'detail' => $this->alert['message'],
             'text' => $text,
             'facts' => $facts,
             'url' => $this->url(),

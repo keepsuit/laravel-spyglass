@@ -233,7 +233,7 @@ _Avoid_: Vulnerability, CVE, issue
 ### Alerts
 
 **Alert condition**:
-One thing `spyglass:monitor` checks on every run, declared by a **Module** and named `{module}.{condition}`, such as a **Stuck** queue (`queue.stuck`) or a **Health check** in error (`health.error`), per key: a **Fingerprint**, a **Task**, a queue, a check, a job class. Each run reads a key as failing, ok or unknown; unknown keeps its last state. A key is kept as pending (failing for less than its **Grace period**), failing (an open **Alert**, also while it reads ok for less than 5 minutes), closed (resolved, kept until the next **Digest** reports it, also when it recovered within its **Grace period**) or in **Cooldown**. A condition with a state, such as a **Task** or a queue, has a recovery; one counting events, such as **Failed jobs** or exceptions, has none.
+One thing `spyglass:monitor` checks on every run, declared by a **Module** and named `{module}.{condition}`, such as a **Stuck** queue (`queue.stuck`) or a **Health check** in error (`health.error`), per key: a **Fingerprint**, a **Task**, a queue, a check, a job class. Each run reads a key as failing, ok or unknown; unknown keeps its last state. A key is kept as pending (failing for less than its **Grace period**), failing (an open **Alert**, also while **Settling**) or closed (no longer failing, kept until the next **Digest** reports its recovery, also from within its **Grace period**, and its **Cooldown** expires). A condition with a state, such as a **Task** or a queue, has a recovery; one counting events, such as **Failed jobs** or exceptions, has none.
 _Avoid_: Rule, trigger, monitor
 
 **Alert**:
@@ -247,6 +247,10 @@ _Avoid_: Priority, level
 **Grace period**:
 The minutes a key must stay failing on every run before its **Alert** opens. A key that recovers sooner sends nothing.
 _Avoid_: Delay, confirmation, debounce
+
+**Settling**:
+An open **Alert** whose key reads ok, for less than the 5 minutes that resolve it. A failure meanwhile continues the same **Alert**, an unknown reading starts the 5 minutes anew.
+_Avoid_: Confirming, recovering
 
 **Threshold**:
 What opens an **Alert** for a job class or a **Call group** within 15 minutes: failed jobs for a job class, 1 by default, and distinct minutes with a **Failed call** for a **Call group**, 3 by default. Below it, the failures are only counted in the **Digest**.
