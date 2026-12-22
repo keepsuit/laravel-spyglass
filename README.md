@@ -384,8 +384,10 @@ Without the token or the chat the channel is skipped. A group that becomes a sup
 2. Set its URL, with the `key` and the `token`, as `SPYGLASS_ALERTS_GOOGLE_CHAT`.
 
 - **What is marked.** An alert of a condition with a state, and an exception once its group is resolved. `queue.failed_jobs`, `http-calls.failing` and `logs.critical` count events, which only stop happening: their messages stay as sent.
-- **Limits.** Telegram accepts 20 messages a minute in a group, Google Chat one a second in a space. A message refused for this is sent on the next run.
-- **Failures.** An edit or a reply that fails is retried on every run, for 48 hours at most, and given up when the chat refuses it, as for a message someone deleted. The bot token and the webhook URL are left out of the errors logged.
+- **Limits.** Telegram accepts 20 messages a minute in a group, Google Chat one a second in a space. Those to Google Chat are sent a second apart. Once a channel refuses a message for this, the others wait for the next run.
+- **Failures.** An edit or a reply that fails is retried on every run, for 48 hours at most, and given up when the chat refuses it, as for a message someone deleted. After 3 messages without an answer in a run, the channel waits for the next one, so it does not hold the others back. The bot token and the webhook URL are left out of the errors logged, and the calls do not go through the `Http` facade, whose tracing would record them.
+- **No fallback.** An alert that a live channel keeps refusing, as with a wrong chat id or a removed webhook, is not mailed instead: only the log and the digest show it. Check the channel after changing it, or configure two.
+- **Mutes.** Muting a key stops its next alerts. A message already sent is still marked once the alert resolves.
 
 ### Monitoring endpoints
 

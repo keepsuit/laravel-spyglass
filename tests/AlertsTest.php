@@ -6,8 +6,13 @@ use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Events\ConnectionFailed;
+use Illuminate\Http\Client\Events\RequestSending;
+use Illuminate\Http\Client\Events\ResponseReceived;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\ChannelManager;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
@@ -16,6 +21,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\AlertNotification;
@@ -1930,16 +1936,18 @@ describe('custom modules', function () {
 
 describe('live channels', function () {
     beforeEach(function () {
+        Sleep::fake();
+        $this->http = app('spyglass.http')->preventStrayRequests();
         config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]);
         config()->set('spyglass.alerts.channels', ['mail' => 'ops@example.com', 'telegram' => ['token' => '1:secret', 'chat' => '-100'], 'google_chat' => 'https://chat.googleapis.com/v1/spaces/A/messages?key=k&token=secret']);
-        $this->telegram = ['*/sendMessage' => Http::response(['ok' => true, 'result' => ['message_id' => 7]]), '*/editMessageText' => Http::response(['ok' => true])];
+        $this->telegram = ['*/sendMessage' => Factory::response(['ok' => true, 'result' => ['message_id' => 7]]), '*/editMessageText' => Factory::response(['ok' => true])];
         $this->fail = fn () => AlertingModule::$results = ['api' => new Alert('Deploy failed: <api>', 'Deploy recovered: <api>', ['Release: 42'], 'deploys/api', message: '<users/all> timeout')];
-        $this->sent = fn (string $path) => Http::recorded(fn ($request) => str_contains($request->url(), $path))->map(fn (array $pair) => $pair[0]->data())->values()->all();
+        $this->sent = fn (string $path) => $this->http->recorded(fn ($request) => str_contains($request->url(), $path))->map(fn (array $pair) => $pair[0]->data())->values()->all();
         ($this->fail)();
     });
 
     it('sends an alert to the live channels instead of the mail, and marks its message once it resolves', function () {
-        Http::fake([...$this->telegram, 'chat.googleapis.com/*' => Http::response(['name' => 'spaces/A/messages/B'])]);
+        $this->http->fake([...$this->telegram, 'chat.googleapis.com/*' => Factory::response(['name' => 'spaces/A/messages/B'])]);
 
         monitorEveryMinute(2);
         AlertingModule::$results = ['api' => false];
@@ -1950,7 +1958,7 @@ describe('live channels', function () {
         [$card, $reply] = ($this->sent)('messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD');
 
         expect(sentAlerts())->toBe([])
-            ->and(Http::recorded())->toHaveCount(4)
+            ->and($this->http->recorded())->toHaveCount(4)
             ->and($message)->toMatchArray(['chat_id' => '-100', 'parse_mode' => 'HTML', 'text' => "🔴 <b>[Shop] Deploy failed: &lt;api&gt;</b>\n&lt;users/all&gt; timeout\nRelease: 42\n<i>alerting.down · testing</i>"])
             ->and($message['reply_markup']['inline_keyboard'])->toBe([[['text' => 'Open in Spyglass', 'url' => 'http://localhost/spyglass/deploys/api'], ['text' => 'Mute', 'url' => 'http://localhost/spyglass/alerts']]])
             ->and($edit)->toMatchArray(['message_id' => 7, 'text' => "✅ <b>[Shop] Deploy recovered: &lt;api&gt;</b>\nFailed for ~2m, from Mar 1, 12:00 UTC to Mar 1, 12:02 UTC\n<i>alerting.down · testing</i>"])
@@ -1963,7 +1971,7 @@ describe('live channels', function () {
     });
 
     it('starts a new thread for a key failing again', function () {
-        Http::fake(['*' => Http::response(['result' => ['message_id' => 7]])]);
+        $this->http->fake(['*' => Factory::response(['result' => ['message_id' => 7]])]);
 
         monitor();
         AlertingModule::$results = ['api' => false];
@@ -1978,11 +1986,11 @@ describe('live channels', function () {
 
     it('retries a failed send and a failed edit on the next run, without keeping the other channel, nor logging a token', function () {
         $down = true;
-        Http::fake(['api.telegram.org/*' => function ($request) use (&$down) {
+        $this->http->fake(['api.telegram.org/*' => function ($request) use (&$down) {
             throw_if($down && str_contains($request->url(), 'sendMessage'), new ConnectionException("cURL error 28: Timeout for {$request->url()}"));
 
-            return $down ? Http::response(['description' => 'Too Many Requests'], 429) : Http::response(['result' => ['message_id' => 7]]);
-        }, 'chat.googleapis.com/*' => Http::response([])]);
+            return $down ? Factory::response(['description' => 'Too Many Requests'], 429) : Factory::response(['result' => ['message_id' => 7]]);
+        }, 'chat.googleapis.com/*' => Factory::response([])]);
 
         monitor();
         expect(($this->sent)('chat.googleapis.com'))->toHaveCount(1)
@@ -1996,7 +2004,7 @@ describe('live channels', function () {
 
         expect(($this->sent)('editMessageText'))->toHaveCount(3)
             // Kept for the message still to mark.
-            ->and(json_decode(alertRow('alerting.down')->alert, true)['messages'])->toBe(['telegram' => ['7']]);
+            ->and(json_decode(alertRow('alerting.down')->alert, true)['closing'][0]['messages'])->toBe(['telegram' => ['7']]);
 
         $this->artisan('spyglass:digest')->assertSuccessful();
         $down = false;
@@ -2010,9 +2018,9 @@ describe('live channels', function () {
     });
 
     it('sends an alert without its buttons when Telegram refuses their links', function () {
-        Http::fake(['api.telegram.org/*' => fn ($request) => isset($request['reply_markup'])
-            ? Http::response(['description' => "Bad Request: inline keyboard button URL 'http://localhost/spyglass' is invalid: Wrong HTTP URL"], 400)
-            : Http::response(['result' => ['message_id' => 7]]), 'chat.googleapis.com/*' => Http::response([])]);
+        $this->http->fake(['api.telegram.org/*' => fn ($request) => isset($request['reply_markup'])
+            ? Factory::response(['description' => "Bad Request: inline keyboard button URL 'http://localhost/spyglass' is invalid: Wrong HTTP URL"], 400)
+            : Factory::response(['result' => ['message_id' => 7]]), 'chat.googleapis.com/*' => Factory::response([])]);
 
         monitor();
         AlertingModule::$results = ['api' => false];
@@ -2024,7 +2032,7 @@ describe('live channels', function () {
     });
 
     it('gives up on a message the chat refuses to edit', function () {
-        Http::fake([...$this->telegram, '*/editMessageText' => Http::response(['description' => 'Bad Request: message to edit not found'], 400), 'chat.googleapis.com/*' => Http::response([])]);
+        $this->http->fake([...$this->telegram, '*/editMessageText' => Factory::response(['description' => 'Bad Request: message to edit not found'], 400), 'chat.googleapis.com/*' => Factory::response([])]);
 
         monitor();
         AlertingModule::$results = ['api' => false];
@@ -2036,7 +2044,7 @@ describe('live channels', function () {
     });
 
     it('marks an exception once resolved, never a failed job that only stopped failing', function () {
-        Http::fake([...$this->telegram, 'chat.googleapis.com/*' => Http::response([])]);
+        $this->http->fake([...$this->telegram, 'chat.googleapis.com/*' => Factory::response([])]);
         AlertingModule::$results = [];
         newExceptionGroup(str_repeat('a', 40));
         alertFailedJob('1', 'App\Jobs\SendInvoice');
@@ -2052,14 +2060,212 @@ describe('live channels', function () {
     });
 
     it('keeps the mail while Telegram lacks its token or its chat', function (array $route) {
-        Http::fake();
+        $this->http->fake();
         config()->set('spyglass.alerts.channels', ['mail' => 'ops@example.com', 'telegram' => $route, 'google_chat' => null]);
 
         monitor();
 
         expect(sentAlerts())->toBe(['[Shop] Deploy failed: <api>']);
-        Http::assertNothingSent();
+        $this->http->assertNothingSent();
     })->with([[['token' => null, 'chat' => null]], [['token' => '1:secret', 'chat' => null]]]);
+
+    it('hides the tokens from the tracing of the HTTP client and from the errors', function (string $channel, string $error) {
+        [$bot, $key, $token] = ['1234567890:'.str_repeat('b', 35), str_repeat('k', 39), str_repeat('t', 42).'%3D'];
+        config()->set('spyglass.alerts.channels', ['telegram' => ['token' => $bot, 'chat' => '-100'], 'google_chat' => "https://chat.googleapis.com/v1/spaces/A/messages?key={$key}&token={$token}"]);
+        config()->set('spyglass.alerts.channels', Arr::only(config('spyglass.alerts.channels'), $channel));
+        $traced = [];
+        app('events')->listen([RequestSending::class, ResponseReceived::class, ConnectionFailed::class], function (object $event) use (&$traced) {
+            $traced[] = $event->request->url();
+        });
+        Http::globalRequestMiddleware(function ($request) use (&$traced) {
+            $traced[] = (string) $request->getUri();
+
+            return $request;
+        });
+        $this->http->fake(['api.telegram.org/*' => Factory::response(['description' => "Unauthorized {$bot}"], 401), 'chat.googleapis.com/*' => Factory::response(['error' => ['message' => "Invalid {$key} ".rawurldecode($token)]], 403)]);
+        $ignore = ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            monitor();
+        } finally {
+            ini_set('zend.exception_ignore_args', (string) $ignore);
+        }
+
+        $strings = [];
+
+        foreach ($this->spyglassErrors as $logged) {
+            $args = array_column($logged->context['exception']->getTrace(), 'args');
+            array_walk_recursive($args, function (mixed $arg) use (&$strings) {
+                $strings[] = is_string($arg) ? $arg : '';
+            });
+        }
+
+        $traces = implode("\n", $strings);
+
+        expect($traced)->toBe([])
+            ->and(array_column($this->spyglassErrors, 'message'))->toBe(["Spyglass could not send an alert on the [{$channel}] channel: {$error}"])
+            ->and($traces)->toContain('alerting.down')->not->toContain($bot)->not->toContain($key)->not->toContain($token);
+        $this->spyglassErrors = [];
+    })->with([['telegram', 'Answered 401: Unauthorized [secret]'], ['google_chat', 'Answered 403: Invalid [secret] [secret]']]);
+
+    it('leaves a channel that does not answer to the next run, with time for the others', function () {
+        $tried = 0;
+        $this->http->fake(['api.telegram.org/*' => function () use (&$tried) {
+            $tried++;
+            $this->travel(10)->seconds();
+
+            throw new ConnectionException('Timeout');
+        }, 'chat.googleapis.com/*' => Factory::response([])]);
+        AlertingModule::$results = array_map(fn (int $key) => new Alert("Failed: {$key}", 'Recovered'), range(1, 40));
+
+        monitor();
+
+        expect(($this->sent)('chat.googleapis.com'))->toHaveCount(40)
+            ->and($tried)->toBe(3);
+        $this->spyglassErrors = [];
+    });
+
+    it('sends one message a second to Google Chat, and the others on the next run once it refuses one', function () {
+        $slept = [];
+        Sleep::whenFakingSleep(function ($duration) use (&$slept) {
+            $slept[] = $duration->totalSeconds;
+        });
+        $limited = false;
+        config()->set('spyglass.alerts.channels.telegram', null);
+        $this->http->fake(['*' => function () use (&$limited) {
+            return $limited ? Factory::response(['error' => ['message' => 'Resource has been exhausted']], 429) : Factory::response([]);
+        }]);
+        AlertingModule::$results = array_map(fn (int $key) => new Alert("Failed: {$key}", 'Recovered'), [1, 2]);
+
+        monitor();
+        expect(($this->sent)('chat.googleapis.com'))->toHaveCount(2)->and($slept[1])->toBeGreaterThan(0.5)->toBeLessThanOrEqual(1.0);
+
+        $limited = true;
+        AlertingModule::$results = array_map(fn (int $key) => new Alert("Failed: {$key}", 'Recovered'), range(1, 5));
+        monitor();
+        expect(($this->sent)('chat.googleapis.com'))->toHaveCount(3);
+
+        $limited = false;
+        monitor();
+        expect(($this->sent)('chat.googleapis.com'))->toHaveCount(6);
+        $this->spyglassErrors = [];
+    });
+
+    it('marks the message of an alert with its own recovery when the key fails again before', function () {
+        $down = false;
+        $ids = [7, 8];
+        $this->http->fake(['*/sendMessage' => function () use (&$ids) {
+            return Factory::response(['result' => ['message_id' => array_shift($ids)]]);
+        }, '*/editMessageText' => function () use (&$down) {
+            return Factory::response([], $down ? 503 : 200);
+        }, 'chat.googleapis.com/*' => Factory::response([])]);
+
+        monitor();
+        $down = true;
+        AlertingModule::$results = ['api' => false];
+        monitorEveryMinute(6);
+        AlertingModule::$results = ['api' => new Alert('Rollback failed', 'Rollback recovered')];
+        monitor();
+        $down = false;
+        monitorEveryMinute(2);
+        $edits = ($this->sent)('editMessageText');
+
+        expect(end($edits))->toMatchArray(['message_id' => 7])
+            ->and(end($edits)['text'])->toContain('Deploy recovered: &lt;api&gt;')->toContain('from Mar 1, 12:00 UTC to Mar 1, 12:00 UTC')
+            ->and(alertRow('alerting.down')->status)->toBe('failing');
+
+        AlertingModule::$results = ['api' => false];
+        monitorEveryMinute(7);
+        $new = array_slice(($this->sent)('editMessageText'), count($edits));
+
+        expect($new)->toHaveCount(1)
+            ->and($new[0])->toMatchArray(['message_id' => 8])
+            ->and($new[0]['text'])->toContain('Rollback recovered');
+        $this->spyglassErrors = [];
+    });
+
+    it('keeps the messages to mark while their channel is not configured', function () {
+        $this->http->fake([...$this->telegram, 'chat.googleapis.com/*' => Factory::response([])]);
+        $telegram = config('spyglass.alerts.channels.telegram');
+
+        monitor();
+        config()->set('spyglass.alerts.channels.telegram', null);
+        AlertingModule::$results = ['api' => false];
+        monitorEveryMinute(8);
+        expect(($this->sent)('editMessageText'))->toBe([]);
+
+        config()->set('spyglass.alerts.channels.telegram', $telegram);
+        monitorEveryMinute(2);
+
+        expect(($this->sent)('editMessageText'))->toHaveCount(1)
+            ->and(($this->sent)('chat.googleapis.com'))->toHaveCount(2);
+    });
+
+    it('reads the messages to mark on the write connection', function () {
+        $this->http->fake([...$this->telegram, 'chat.googleapis.com/*' => Factory::response([])]);
+        monitor();
+        AlertingModule::$results = ['api' => false];
+        monitorEveryMinute(5);
+        $connection = app(Spyglass::class)->connection();
+        // A replica without any table: what else reads it fails.
+        $connection->setReadPdo(new PDO('sqlite::memory:'));
+
+        try {
+            monitorEveryMinute(3);
+        } finally {
+            $connection->setReadPdo(null);
+        }
+
+        expect(($this->sent)('chat.googleapis.com'))->toHaveCount(2)
+            ->and(($this->sent)('editMessageText'))->toHaveCount(1);
+        $this->spyglassErrors = [];
+    });
+
+    it('marks each message once when a reader keeps SQLite from committing', function () {
+        $file = tempnam(sys_get_temp_dir(), 'spyglass');
+        config()->set('database.connections.'.app(Spyglass::class)->connectionName(), ['driver' => 'sqlite', 'database' => $file, 'busy_timeout' => 0, 'journal_mode' => 'delete']);
+        DB::purge();
+
+        try {
+            (require __DIR__.'/../database/migrations/create_spyglass_tables.php')->up();
+            (require __DIR__.'/../database/migrations/create_spyglass_alert_mutes_table.php')->up();
+            $this->http->fake([...$this->telegram, 'chat.googleapis.com/*' => Factory::response([])]);
+            AlertingModule::$results = ['api' => new Alert('Failed: api', 'Recovered: api'), 'web' => new Alert('Failed: web', 'Recovered: web')];
+            monitor();
+            AlertingModule::$results = ['api' => false, 'web' => false];
+            monitorEveryMinute(5);
+            $reader = new PDO("sqlite:{$file}");
+            $first = null;
+            DB::connection()->beforeExecuting(function (string $query, array $bindings) use ($reader, &$first) {
+                if (! str_starts_with($query, 'update') || ! str_contains(json_encode($bindings), 'closing\":[]') || DB::connection()->transactionLevel() === 0) {
+                    return;
+                }
+
+                if ($first === null) {
+                    $first = end($bindings);
+                    $reader->beginTransaction();
+                    $reader->query('select count(*) from spyglass_alerts')->fetchAll();
+                } elseif (end($bindings) !== $first && $reader->inTransaction()) {
+                    $reader->rollBack();
+                }
+            });
+
+            monitor();
+            $replies = fn () => array_values(array_filter(array_column(($this->sent)('chat.googleapis.com'), 'fallbackText'), fn (string $text) => str_contains($text, 'Recovered')));
+
+            expect($first)->not->toBeNull()
+                ->and($replies())->toBe(['[Shop] Recovered: web'])
+                ->and($this->spyglassErrors[0]->message)->toStartWith('Spyglass could not update the resolved messages');
+
+            monitorEveryMinute(2);
+
+            expect($replies())->toBe(['[Shop] Recovered: web', '[Shop] Recovered: api']);
+            $this->spyglassErrors = [];
+        } finally {
+            DB::purge();
+            unlink($file);
+        }
+    })->skip(fn () => DB::connection()->getDriverName() !== 'sqlite', 'Only SQLite fails a commit because of a reader.');
 });
 
 describe('schedule severity', function () {

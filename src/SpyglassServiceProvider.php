@@ -13,6 +13,7 @@ use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Contracts\Session\Middleware\AuthenticatesSessions;
 use Illuminate\Foundation\Http\Kernel;
+use Illuminate\Http\Client\Factory as HttpClient;
 use Illuminate\Log\LogManager;
 use Illuminate\Queue\Events\JobAttempted;
 use Illuminate\Queue\Events\JobProcessing;
@@ -89,6 +90,8 @@ class SpyglassServiceProvider extends PackageServiceProvider
     {
         $this->app->singleton(Sources::class);
         $this->app->singleton(Modules::class);
+        // Apart from the `Http` facade: the application's tracing of its calls would record the URLs, which hold the tokens.
+        $this->app->singleton('spyglass.http', fn () => new HttpClient);
 
         // At register time: a provider booting earlier can log, which resolves the stack.
         if (! config()->has('logging.channels.spyglass')) {

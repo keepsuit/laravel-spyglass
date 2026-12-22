@@ -2,9 +2,10 @@
 
 namespace Keepsuit\Spyglass\Alerts;
 
-use Illuminate\Support\Facades\Http;
+use Illuminate\Http\Client\Factory;
 use Keepsuit\Spyglass\Support\Text;
 use RuntimeException;
+use SensitiveParameter;
 use Throwable;
 
 /**
@@ -30,9 +31,9 @@ abstract class LiveChannel
     /**
      * @return string what `resolve()` finds the message by
      */
-    abstract public function send(mixed $route, AlertNotification $notification): string;
+    abstract public function send(#[SensitiveParameter] mixed $route, AlertNotification $notification): string;
 
-    abstract public function resolve(mixed $route, string $message, AlertNotification $notification): void;
+    abstract public function resolve(#[SensitiveParameter] mixed $route, string $message, AlertNotification $notification): void;
 
     /**
      * The message as lines of HTML, in the tags both chats support.
@@ -65,21 +66,33 @@ abstract class LiveChannel
      *
      * @throws RuntimeException with the status as its code
      */
-    protected function post(string $url, array $payload): array
+    protected function post(#[SensitiveParameter] string $url, array $payload): array
     {
+        /** @var Factory $http */
+        $http = app('spyglass.http');
+
         try {
-            $response = Http::connectTimeout(5)->timeout(10)->post($url, $payload);
+            $response = $http->connectTimeout(5)->timeout(10)->post($url, $payload);
         } catch (Throwable $e) {
-            // Its message holds the URL, and the URL the token: neither may reach the logs.
-            throw new RuntimeException('No answer: '.preg_replace('#https?://\S+#', '[url]', $e->getMessage()));
+            throw new RuntimeException('No answer: '.$this->redact($e->getMessage(), $url));
         }
 
         $body = (array) $response->json();
 
         if ($response->failed()) {
-            throw new RuntimeException("Answered {$response->status()}: ".Text::firstLine(data_get($body, 'description') ?? data_get($body, 'error.message')), $response->status());
+            throw new RuntimeException("Answered {$response->status()}: ".$this->redact((string) Text::firstLine(data_get($body, 'description') ?? data_get($body, 'error.message')), $url), $response->status());
         }
 
         return $body;
+    }
+
+    /**
+     * Without URLs, nor any part of `$url` long enough to be a token: neither may reach the logs.
+     */
+    protected function redact(string $text, #[SensitiveParameter] string $url): string
+    {
+        $parts = array_filter(preg_split('~[/?&=]|bot(?=\d)~', $url) ?: [], fn (string $part) => strlen($part) >= 20);
+
+        return str_replace([...$parts, ...array_map(rawurldecode(...), $parts)], '[secret]', (string) preg_replace('#https?://\S+#', '[url]', $text));
     }
 }
