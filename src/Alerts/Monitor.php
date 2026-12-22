@@ -24,7 +24,7 @@ use Throwable;
  * notification: the digest reports it. A condition is stored as `{module}.{name}`.
  *
  * @phpstan-type Recovery array{resolved: string, path: ?string, since: ?string, ok_since: string, closed_at: string, unsent: bool}
- * @phpstan-type StoredAlert array{subject: string, resolved: string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity?: string, since?: ?string, ok_since?: ?string, recovered?: list<Recovery>, unknown?: true}
+ * @phpstan-type StoredAlert array{subject: string, resolved: string, message?: ?string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity?: string, since?: ?string, ok_since?: ?string, recovered?: list<Recovery>, unknown?: true}
  *
  * @internal
  */
@@ -349,7 +349,7 @@ class Monitor
                             ? NotificationKind::Failing
                             : ($this->remind($last, $alert) ? NotificationKind::Reminder : null);
 
-                        if ($kind !== null && ! $this->mutedNow($id, $key) && $this->send($channel, $route, $alert, $kind)) {
+                        if ($kind !== null && ! $this->mutedNow($id, $key) && $this->send($channel, $route, $id, $alert, $kind)) {
                             // At the send: an occurrence during a slow run is not news to it.
                             $notified[$channel] = Spyglass::stamp(Date::now());
                         }
@@ -515,14 +515,14 @@ class Monitor
      *
      * @param  StoredAlert  $alert
      */
-    protected function send(string $channel, mixed $route, array $alert, NotificationKind $kind): bool
+    protected function send(string $channel, mixed $route, string $condition, array $alert, NotificationKind $kind): bool
     {
         if ($this->deadline !== null && Date::now()->gt($this->deadline)) {
             return false;
         }
 
         try {
-            (new AnonymousNotifiable)->route($channel, $route)->notifyNow(new AlertNotification($alert, $kind));
+            (new AnonymousNotifiable)->route($channel, $route)->notifyNow(new AlertNotification($condition, $alert, $kind));
 
             return true;
         } catch (Throwable $e) {
@@ -563,6 +563,7 @@ class Monitor
         return [
             'subject' => Text::firstLine($alert->subject) ?? $fallback,
             'resolved' => Text::firstLine($alert->resolved) ?? $fallback,
+            'message' => Text::firstLine($alert->message),
             'lines' => array_slice(array_values(array_filter(array_map(Text::firstLine(...), $alert->lines), fn (?string $line) => $line !== null)), 0, self::LINES),
             'path' => $url($alert->path),
             'prompt' => $url($alert->prompt),
