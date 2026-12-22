@@ -37,7 +37,7 @@ Spyglass is one dashboard for a Laravel application in production: scheduled tas
 | **Notifications** | Off by default. Every mail and notification sent, failed or skipped, on every channel, with its class, subject and masked recipients, to debug sending |
 | **Health** | Database and cache latency, pending jobs per queue (with the Queue module), debug mode in production, PHP, Laravel and package versions, the deployed version, the checks of custom modules, and, once enabled, the security advisories of the installed packages |
 
-Spyglass also sends [alerts](#alerts) by mail, Slack or any Laravel notification channel. [Monitoring endpoints](#monitoring-endpoints) give uptime monitors a health endpoint and Prometheus a metrics endpoint to scrape. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
+Spyglass also sends [alerts](#alerts) by mail, Telegram, Google Chat, Slack or any Laravel notification channel. [Monitoring endpoints](#monitoring-endpoints) give uptime monitors a health endpoint and Prometheus a metrics endpoint to scrape. An application or a package can add its own module with the experimental [custom module API](#custom-modules).
 
 ## Requirements
 
@@ -288,6 +288,11 @@ A stopped scheduler or a stuck queue produces no event, so Spyglass reads them a
     'channels' => [
         'mail' => ['ops@example.com'],
         'slack' => env('SPYGLASS_ALERTS_SLACK'),
+        'telegram' => [
+            'token' => env('SPYGLASS_ALERTS_TELEGRAM_TOKEN'),
+            'chat' => env('SPYGLASS_ALERTS_TELEGRAM_CHAT'),
+        ],
+        'google_chat' => env('SPYGLASS_ALERTS_GOOGLE_CHAT'),
     ],
     'remind_after' => null,
     'digest' => [
@@ -297,16 +302,16 @@ A stopped scheduler or a stuck queue produces no event, so Spyglass reads them a
 ],
 ```
 
-`channels` maps each Laravel notification channel to its route, and the notification is sent on demand, as `Notification::route()` does. `SPYGLASS_ALERTS_MAIL` takes a comma-separated list of addresses. A channel without a route is skipped, and without any channel no condition is evaluated: the heartbeat is still recorded. Mail and Slack are built in; Slack needs `laravel/slack-notification-channel` (`composer require laravel/slack-notification-channel`), with a webhook URL or, with a bot token in `services.slack.notifications`, a channel name as the route. Another installed channel works by adding its key when it builds its message from the notification's `toArray()`: `subject`, `state` (`failing` or `reminder`), `lines`, `url` and `prompt_url`.
+`channels` maps `telegram`, `google_chat` (see [Live channels](#live-channels)) and any Laravel notification channel to its route, and the notification is sent on demand, as `Notification::route()` does. `SPYGLASS_ALERTS_MAIL` takes a comma-separated list of addresses. A channel without a route is skipped, and without any channel no condition is evaluated: the heartbeat is still recorded. Mail and Slack are built in; Slack needs `laravel/slack-notification-channel` (`composer require laravel/slack-notification-channel`), with a webhook URL or, with a bot token in `services.slack.notifications`, a channel name as the route. Another installed channel works by adding its key when it builds its message from the notification's `toArray()`: `subject`, `state` (`failing` or `reminder`), `lines`, `url` and `prompt_url`.
 
 - **Severity.** Each condition is `immediate` or `digest`. An immediate alert is sent to every channel once its key has failed for the whole grace period of its condition. A digest alert is never sent on a channel: it is listed in the daily digest and on the Alerts page.
 - **Grace period.** Minutes a key must stay failing, on every run of `spyglass:monitor`, no more than 150 seconds apart, before it alerts. A key that recovers, or reads unknown, within its grace period sends nothing at all, and starts it again when it fails again. A key of a condition with a state that recovers within its grace period is still listed in the next digest, with how long it failed, also after an unknown reading, so short outages are not lost. Minutes are counted on the runs, which start at any second of their minute: a grace period of 1 minute takes two failing runs in a row.
-- **Resolution.** A failing key is resolved once it reads ok on 5 minutes of runs in a row. A failure in between continues the same alert, without a new notification; an unknown reading, a gap between runs or an outage restarts the count. No recovery is ever sent on a channel: a condition with a state (`schedule`, `queue.stuck`, `health`) reports its recovery in the next digest, and a condition counting events (exceptions, failed jobs, HTTP calls, logs) has none.
+- **Resolution.** A failing key is resolved once it reads ok on 5 minutes of runs in a row. A failure in between continues the same alert, without a new notification; an unknown reading, a gap between runs or an outage restarts the count. No recovery is ever sent as a notification of its own: a [live channel](#live-channels) marks the message of the alert, a condition with a state (`schedule`, `queue.stuck`, `health`) reports its recovery in the next digest, and a condition counting events (exceptions, failed jobs, HTTP calls, logs) has none.
 - **Reminders.** With `alerts.remind_after` set to a number of hours, an immediate alert still failing is sent again every that many hours (off by default); an exception only when it occurred again since the last notification.
 - **Cooldown.** `queue.failed_jobs`, `http-calls.failing` and `logs.critical` send a key at most once every `cooldown` minutes, 1440 (a day) by default, reminders included: a job class that fails in the evening and again the next morning is sent only in the evening. A key that starts failing during its cooldown is sent once the cooldown expires, if it still fails. The failures meanwhile are counted in the digest. A key cooling down is kept until its cooldown expires, even past the 24 hours below. The other conditions have no cooldown: an exception group alerts once, and again only when reopened.
 - **Mute.** From the Alerts page, anyone with dashboard access can mute one key for 24 hours, 7 days or forever, and unmute it. A muted key is still evaluated, listed on the Alerts page and in the digest, and never sent on a channel; once its mute expires or is removed, a key still failing is sent on the next run. Mutes are kept in `spyglass_alert_mutes`.
 - **Digest.** `spyglass:digest` mails the `mail` route of `channels` once a day at `digest.at`, in `digest.timezone` (`app.timezone` by default), on one server, and only when there is something to report: the alerts still open, since when and whether muted, the events of the last 24 hours grouped with counts (failed jobs per job class, minutes with failed HTTP calls per call group, critical log messages and failed runs per task, for the conditions turned on), the alerts resolved since the last digest, one line per key, with how many times it recovered, how long it failed in total, from when in `digest.timezone`, and whether it was never sent, and the number of muted keys. A muted open alert alone sends a digest. Muted keys alone send no digest. It is scheduled with `spyglass:monitor`, under `schedule_monitor`: when you schedule the monitor yourself, schedule `spyglass:digest` too, as `Schedule::command('spyglass:digest')->dailyAt('08:00')->onOneServer()`. Without a `mail` route no digest is sent.
-- **Routing.** Immediate alerts go to every configured channel, digest alerts and recoveries only to the digest.
+- **Routing.** Immediate alerts go to every configured channel, digest alerts and recoveries only to the digest. With a [live channel](#live-channels), immediate alerts are not mailed: the mail gets only the digest.
 
 | Condition | Key | Failing | Severity | Grace | Cooldown | Default |
 |---|---|---|---|---|---|---|
@@ -360,6 +365,27 @@ Modules\Schedule\ScheduleModule::class => [
 - **Failures.** A channel that throws is logged at most once a minute and retried on the next run; the channels already told are not sent the same alert again. A condition that throws, a key whose state cannot be saved or deleted, or a failure to forget the keys past their retention, does not stop the others. When the mutes cannot be read, muted keys are sent: an alert sent beats an alert lost. Alerts and the digest are sent right away, never queued: an alert for a stuck queue must not wait in it. A run stops sending after 4 minutes, and the next run sends the rest.
 - **Overlapping runs.** A cache lock of 10 minutes keeps two runs from sending the same alerts. With several scheduler hosts, use a cache store they share, as Laravel's `onOneServer()` requires. When the cache cannot lock, the run goes on without the lock: a duplicate during a cache outage beats no alert.
 - **Content.** The application name, the condition and a few lines of detail, a link to the dashboard page and, for exceptions, stuck queues, failed or interrupted tasks and failed jobs, to the Markdown report that the page's "Copy prompt" button copies: for a stuck queue, the status report, which lists every queue heartbeat. Of every text, only its first line, clipped to 200 characters, whatever module the alert comes from. A task is named by its description, else by its Artisan command name alone, without arguments or any redirection; a shell command is never sent, only "shell command". Never a trace, a log context or the Context keys: alerts and the digest end up in mailboxes and chats.
+
+#### Live channels
+
+Telegram and Google Chat are live channels: when an alert resolves, the message already sent shows it, without another notification. With either of them, immediate alerts are no longer mailed, and the `mail` route gets only the digest. Both need no package, and nothing calls the application: the buttons of a message are links to the dashboard, to the page of the alert and to the Alerts page, to mute its key.
+
+**Telegram.** The message is edited once the alert resolves.
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and set its token as `SPYGLASS_ALERTS_TELEGRAM_TOKEN`.
+2. Add the bot to a group and send `/start@your_bot` there, or send it `/start` in a private chat.
+3. Open `https://api.telegram.org/bot<token>/getUpdates` and set the `chat.id` of that message, a negative number for a group, as `SPYGLASS_ALERTS_TELEGRAM_CHAT`.
+
+Without the token or the chat the channel is skipped. A group that becomes a supergroup gets another id. Telegram refuses links to `localhost`: with such an `APP_URL` the messages have no buttons.
+
+**Google Chat.** An incoming webhook cannot edit a message, so the resolution is a reply in the thread of the alert: it notifies only who follows that thread or gets every message of the space. Each alert starts a thread of its own.
+
+1. In the space, open "Apps & integrations", then "Add webhooks". It needs Google Workspace, and an administrator who allows webhooks.
+2. Set its URL, with the `key` and the `token`, as `SPYGLASS_ALERTS_GOOGLE_CHAT`.
+
+- **What is marked.** An alert of a condition with a state, and an exception once its group is resolved. `queue.failed_jobs`, `http-calls.failing` and `logs.critical` count events, which only stop happening: their messages stay as sent.
+- **Limits.** Telegram accepts 20 messages a minute in a group, Google Chat one a second in a space. A message refused for this is sent on the next run.
+- **Failures.** An edit or a reply that fails is retried on every run, for 48 hours at most, and given up when the chat refuses it, as for a message someone deleted. The bot token and the webhook URL are left out of the errors logged.
 
 ### Monitoring endpoints
 

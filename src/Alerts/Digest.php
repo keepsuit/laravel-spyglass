@@ -140,7 +140,7 @@ class Digest
             $row = AlertRow::from($row);
             $left = array_values(array_filter($row->alert['recovered'], fn (array $recovery) => ! in_array($recovery['closed_at'], $closedAt, true)));
 
-            if (! $row->active() && $left === [] && ! $row->cooling($conditions[$row->condition]->cooldown)) {
+            if (! $row->active() && $left === [] && $row->alert['messages'] === [] && ! $row->cooling($conditions[$row->condition]->cooldown)) {
                 $connection->table(Monitor::TABLE)->where('id', $id)->delete();
             } else {
                 $connection->table(Monitor::TABLE)->where('id', $id)->update(['alert' => json_encode([...$row->alert, 'recovered' => $left])]);
@@ -184,7 +184,10 @@ class Digest
         return ['title' => $title, 'note' => $details === [] ? null : implode(', ', $details), 'path' => $path];
     }
 
-    protected static function time(string $utc): string
+    /**
+     * In the timezone of the digest.
+     */
+    public static function time(string $utc): string
     {
         $timezone = config('spyglass.alerts.digest.timezone') ?? config('app.timezone');
 

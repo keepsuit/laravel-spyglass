@@ -240,6 +240,10 @@ _Avoid_: Rule, trigger, monitor
 What an **Alert condition** reports for a failing key: a subject, a few lines of detail and a link to the dashboard. An immediate one is sent to the channels once the key failed for its **Grace period**, and again every `alerts.remind_after` hours, if set, unless the key is **Muted**. It resolves once the key reads ok for 5 minutes in a row, never with a notification: a recovery is listed in the next **Digest**.
 _Avoid_: Incident, page
 
+**Live channel**:
+A chat, Telegram or Google Chat, where the message of an **Alert** is marked as resolved with it. Immediate **Alerts** go to it instead of the mail.
+_Avoid_: Realtime channel, bot
+
 **Severity**:
 Where the **Alerts** of an **Alert condition** go: immediate, to the channels, or digest, only to the **Digest**. A **Task** can be made immediate on its own.
 _Avoid_: Priority, level
