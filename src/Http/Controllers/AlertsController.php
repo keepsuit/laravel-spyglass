@@ -60,12 +60,16 @@ class AlertsController extends Controller
             'open' => array_map(fn (array $row) => array_intersect_key($row, array_flip(['condition', 'key', 'key_hash', 'subject', 'severity', 'since', 'ok_since', 'muted'])), $open),
             'recently_alerted' => array_map(fn (array $row) => array_intersect_key($row, array_flip(['condition', 'key', 'key_hash', 'subject', 'notified_at', 'cooldown_until', 'muted'])), $cooling),
             'resolved' => array_map(fn (array $row) => array_intersect_key($row, array_flip(['condition', 'key', 'key_hash', 'resolved', 'since', 'ok_since'])), $resolved),
-            'muted' => array_map(fn (array $mute) => array_intersect_key($mute, array_flip(['condition', 'key', 'key_hash', 'until', 'created_at'])), $muted),
+            'muted' => array_map(fn (array $mute) => array_intersect_key($mute, array_flip(['condition', 'key', 'key_hash', 'subject', 'until', 'created_at'])), $muted),
         ])) !== null) {
             return $report;
         }
 
-        $mute = array_map(fn (string $duration) => Widget::action("mute-{$duration}", 'Mute '.($duration === 'forever' ? 'forever' : "for {$duration}"), "alerts/{condition}/{key_hash}/mute/{$duration}"), array_keys(Mutes::DURATIONS));
+        $mute = array_map(
+            fn (string $duration, string $label) => Widget::action("mute-{$duration}", $label, "alerts/{condition}/{key_hash}/mute/{$duration}", menu: 'Mute'),
+            ['24h', '7d', 'forever'],
+            ['Mute for 24 hours', 'Mute for 7 days', 'Mute forever'],
+        );
 
         return Widget::page('Alerts', [
             Widget::table('open', 'Open alerts', [
@@ -90,8 +94,8 @@ class AlertsController extends Controller
                 Widget::field('ok_since', 'Ok since', 'datetime'),
             ], $resolved, actions: $mute, empty: 'Nothing resolved since the last digest.'),
             Widget::table('muted', 'Muted keys', [
+                Widget::field('subject', 'Alert', 'text'),
                 Widget::field('condition', 'Condition', 'code'),
-                Widget::field('key', 'Key', 'code'),
                 Widget::field('created_at', 'Muted at', 'datetime'),
                 Widget::field('until', 'Until', 'datetime'),
             ], $muted, actions: [Widget::action('unmute', 'Unmute', 'alerts/{condition}/{key_hash}/unmute')], empty: 'No muted keys.', note: 'A key without an end stays muted until unmuted.'),
@@ -105,12 +109,12 @@ class AlertsController extends Controller
     {
         abort_unless(array_key_exists($duration, Mutes::DURATIONS), 404);
 
-        $key = $this->spyglass->connection()->table(Monitor::TABLE)->where('condition', $condition)->where('key_hash', $hash)->value('key')
-            ?? $this->mutes->active()->get(Mutes::id($condition, $hash))?->key;
+        $row = $this->spyglass->connection()->table(Monitor::TABLE)->where('condition', $condition)->where('key_hash', $hash)->first(['key', 'alert'])
+            ?? $this->mutes->active()->get(Mutes::id($condition, $hash));
 
-        abort_if($key === null, 404);
+        abort_if($row === null, 404);
 
-        $this->mutes->mute($condition, (string) $key, Mutes::DURATIONS[$duration]);
+        $this->mutes->mute($condition, $row->key, Mutes::DURATIONS[$duration], $row->subject ?? json_decode($row->alert, true)['subject']);
 
         return response()->noContent();
     }

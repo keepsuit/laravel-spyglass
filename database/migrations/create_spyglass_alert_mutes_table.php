@@ -21,6 +21,8 @@ return new class extends Migration
             $table->string('condition', 64);
             $table->char('key_hash', 40);
             $table->text('key');
+            // The alert when muted: its row can go, and a key can be a hash.
+            $table->text('subject');
             // Null: forever.
             $table->dateTime('until', 3)->nullable();
             $table->dateTime('created_at', 3);

@@ -19,7 +19,7 @@ use InvalidArgumentException;
  *
  * @phpstan-type Field array{key: string, label: string, type: string, tones?: array<string, string>, sortable?: true, width?: int}
  * @phpstan-type FormField array{key: string, label: string, type: string, placeholder?: string, value?: string|int|null}
- * @phpstan-type Action array{key: string, label: string, url: string, fields?: list<FormField>}
+ * @phpstan-type Action array{key: string, label: string, url: string, fields?: list<FormField>, menu?: string}
  * @phpstan-type Filter array{key: string, label: string, value: ?string, options: ?list<array{value: string, label: string}>, suggestions?: list<array{value: string, label: string}>}
  */
 final class Widget
@@ -259,14 +259,14 @@ final class Widget
     /**
      * With `$fields`, the action first opens a form in a dialog, then posts the filled fields. Fields are of type text
      * or number, with an optional `placeholder`, and start with their `value`, or on a table row with the row's
-     * value of their key.
+     * value of their key. Actions with the same `$menu` share a dropdown with that label; they cannot have `$fields`.
      *
      * @param  list<FormField>|null  $fields
      * @return Action
      */
-    public static function action(string $key, string $label, string $url, ?array $fields = null): array
+    public static function action(string $key, string $label, string $url, ?array $fields = null, ?string $menu = null): array
     {
-        return ['key' => $key, 'label' => $label, 'url' => $url, ...($fields === null ? [] : ['fields' => $fields])];
+        return ['key' => $key, 'label' => $label, 'url' => $url, ...($fields === null ? [] : ['fields' => $fields]), ...($menu === null ? [] : ['menu' => $menu])];
     }
 
     /**

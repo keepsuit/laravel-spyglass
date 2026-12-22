@@ -292,6 +292,32 @@ describe('Actions', () => {
         expect(calls).toEqual(['/api/queue/failed-jobs/a%2Fb/retry']);
         expect(screen.queryByText(message)).toBeNull();
     });
+
+    it('groups the actions of a menu in a dropdown, and posts the chosen one', async () => {
+        const calls: string[] = [];
+        const notices: Notice[] = [];
+        globalThis.fetch = (async (url: string) => {
+            calls.push(url);
+            return new Response(null, { status: 204 });
+        }) as typeof fetch;
+
+        const mute = (duration: string) => ({ key: `mute-${duration}`, label: `Mute for ${duration}`, url: `alerts/{uuid}/mute/${duration}`, menu: 'Mute' });
+
+        wrap(
+            <NoticeContext value={(notice) => notices.push(notice)}>
+                <Table widget={{ ...table, rows: [table.rows[0]], actions: [mute('24h'), mute('7d'), ...table.actions] }} ignored={[]} filtered={false} page={null} />
+            </NoticeContext>,
+        );
+
+        expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(expect.arrayContaining(['Mute', 'Retry']));
+        expect(screen.queryByText('Mute for 7d')).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Mute' }));
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Mute for 7d' }));
+
+        await waitFor(() => expect(notices).toEqual([{ tone: 'ok', text: 'Mute for 7d: done.' }]));
+        expect(calls).toEqual(['/api/alerts/a%2Fb/mute/7d']);
+    });
 });
 
 describe('Form actions', () => {

@@ -149,7 +149,7 @@ describe('WebMCP tools', () => {
             JSON.stringify({
                 open: [{ condition: 'queue.stuck', key_hash: 'abc', key: 'redis:default', subject: 'Queue stuck: redis / default' }],
                 recently_alerted: [],
-                muted: [{ condition: 'queue.stuck', key_hash: 'a/b', key: 'redis:emails' }],
+                muted: [{ condition: 'queue.stuck', key_hash: 'a/b', key: 'redis:emails', subject: 'Queue stuck: redis / emails' }],
             }),
         );
         await tool('spyglass_alerts').execute({}, call);
@@ -162,7 +162,7 @@ describe('WebMCP tools', () => {
 
         const unmuted = tool('spyglass_unmute_alert').execute({ condition: 'queue.stuck', key_hash: 'a/b' }, call);
         await vi.waitFor(() => expect(document.querySelector('dialog')).not.toBeNull());
-        expect(document.querySelector('dialog')!.textContent).toContain('Unmute alert queue.stuck: redis:emails?');
+        expect(document.querySelector('dialog')!.textContent).toContain('Unmute alert queue.stuck: Queue stuck: redis / emails?');
         document.querySelector('dialog')!.close('confirm');
         await unmuted;
 

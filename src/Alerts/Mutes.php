@@ -50,15 +50,16 @@ class Mutes
     /**
      * @param  ?int  $hours  null for forever
      */
-    public function mute(string $condition, string $key, ?int $hours): void
+    public function mute(string $condition, string $key, ?int $hours, string $subject): void
     {
         $this->table()->upsert([
             'condition' => $condition,
             'key_hash' => sha1($key),
             'key' => $key,
+            'subject' => $subject,
             'until' => $hours === null ? null : Spyglass::stamp(Date::now()->addHours($hours)),
             'created_at' => Spyglass::stamp(Date::now()),
-        ], ['condition', 'key_hash'], ['until', 'created_at']);
+        ], ['condition', 'key_hash'], ['subject', 'until', 'created_at']);
     }
 
     public function unmute(string $condition, string $keyHash): bool

@@ -109,6 +109,11 @@ body {
     transition-duration: 90ms;
 }
 
+.btn[data-popup-open] {
+    background: color-mix(in oklab, var(--surface), var(--ink) 6%);
+    border-color: color-mix(in oklab, var(--line), var(--ink) 25%);
+}
+
 .btn:disabled {
     opacity: 0.45;
     cursor: default;

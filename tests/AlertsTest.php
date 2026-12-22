@@ -1425,7 +1425,7 @@ describe('custom modules', function () {
     });
 
     it('reads the mute of a key on the write connection before a send', function () {
-        app(Mutes::class)->mute('alerting.down', 'api', null);
+        app(Mutes::class)->mute('alerting.down', 'api', null, 'Deploy failed: api');
         $connection = app(Spyglass::class)->connection();
         // A replica without the mute, nor the table.
         $connection->setReadPdo(new PDO('sqlite::memory:'));
@@ -1521,7 +1521,7 @@ describe('custom modules', function () {
 
     it('does not send a key muted while the run evaluates', function () {
         AlertingModule::$results = function () {
-            app(Mutes::class)->mute('alerting.down', 'api', null);
+            app(Mutes::class)->mute('alerting.down', 'api', null, 'Deploy failed: api');
 
             return ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
         };
@@ -1931,6 +1931,20 @@ describe('mutes', function () {
         expect(DB::table(Mutes::TABLE)->count())->toBe(1);
     });
 
+    it('names a muted key by its alert, also once the alert is gone', function () {
+        $url = '/spyglass/api/alerts/alerting.down/'.sha1('api').'/mute/';
+        $this->postJson($url.'forever')->assertNoContent();
+        DB::table('spyglass_alerts')->delete();
+
+        // Muted again without its alert: the title stays.
+        $this->postJson($url.'7d')->assertNoContent();
+
+        $muted = collect($this->getJson('/spyglass/api/alerts')->json('widgets'))->firstWhere('key', 'muted');
+
+        expect($muted['rows'])->toHaveCount(1)
+            ->and($muted['rows'][0]['subject'])->toBe('Deploy failed: api');
+    });
+
     it('alerts for a key once it is unmuted', function () {
         $this->postJson('/spyglass/api/alerts/alerting.down/'.sha1('api').'/mute/forever')->assertNoContent();
         $this->travel(1)->minutes();
@@ -1976,7 +1990,7 @@ describe('digest', function () {
         alertRun('backup:run', 'failed', '2026-03-01 03:00:00');
         AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api'), 'web' => new Alert('Deploy failed: web', 'Deploy recovered: web')];
         monitor();
-        app(Mutes::class)->mute('alerting.down', 'api', null);
+        app(Mutes::class)->mute('alerting.down', 'api', null, 'Deploy failed: api');
         AlertingModule::$results['web'] = false;
         monitorEveryMinute(6);
 
@@ -2044,7 +2058,7 @@ describe('digest', function () {
         config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]);
         AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
         monitor();
-        app(Mutes::class)->mute('alerting.down', 'api', null);
+        app(Mutes::class)->mute('alerting.down', 'api', null, 'Deploy failed: api');
 
         $this->artisan('spyglass:digest')->assertSuccessful();
 
@@ -2068,7 +2082,7 @@ describe('digest', function () {
     });
 
     it('is skipped when there is nothing to report, even with muted keys', function () {
-        app(Mutes::class)->mute('alerting.down', 'api', null);
+        app(Mutes::class)->mute('alerting.down', 'api', null, 'Deploy failed: api');
 
         $this->artisan('spyglass:digest')->assertSuccessful();
 
@@ -2118,7 +2132,7 @@ describe('alerts page', function () {
         monitor();
         AlertingModule::$results['web'] = false;
         monitorEveryMinute(6);
-        app(Mutes::class)->mute('alerting.down', 'api', 168);
+        app(Mutes::class)->mute('alerting.down', 'api', 168, 'Deploy failed: api');
     });
 
     it('lists the open alerts, the resolved ones and the muted keys, with their actions', function () {
@@ -2132,7 +2146,7 @@ describe('alerts page', function () {
                 'alerts/{condition}/{key_hash}/mute/forever',
             ])
             ->and($widgets['resolved']['rows'][0]['resolved_link']['label'])->toBe('Deploy recovered: web')
-            ->and($widgets['muted']['rows'][0])->toMatchArray(['condition' => 'alerting.down', 'key' => 'api', 'until' => '2026-03-08T12:06:00.000Z'])
+            ->and($widgets['muted']['rows'][0])->toMatchArray(['condition' => 'alerting.down', 'subject' => 'Deploy failed: api', 'until' => '2026-03-08T12:06:00.000Z'])
             ->and($widgets['muted']['actions'][0]['url'])->toBe('alerts/{condition}/{key_hash}/unmute');
     });
 
@@ -2141,7 +2155,7 @@ describe('alerts page', function () {
 
         expect($report['open'][0])->toMatchArray(['condition' => 'alerting.down', 'key' => 'api', 'key_hash' => sha1('api'), 'muted' => true])
             ->and($report['resolved'][0]['resolved'])->toBe('Deploy recovered: web')
-            ->and($report['muted'][0]['key'])->toBe('api');
+            ->and($report['muted'][0])->toMatchArray(['key' => 'api', 'subject' => 'Deploy failed: api']);
     });
 
     it('lists a key cooling down after its alert, with the mute actions, and mutes it', function () {
