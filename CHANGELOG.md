@@ -4,6 +4,50 @@ All notable changes to `laravel-spyglass` will be documented in this file.
 
 ## [Unreleased](https://github.com/keepsuit/laravel-spyglass/compare/v1.0.0...HEAD)
 
+### Upgrade
+
+Publish and run the new migration (`php artisan vendor:publish --tag=spyglass-migrations`, then `php artisan migrate`): `create_spyglass_alert_mutes_table` adds `spyglass_alert_mutes`. The existing tables are unchanged.
+
+Alerts are quieter by default (#86):
+
+- **No recovery is sent on a channel any more.** A recovery is listed in the next daily digest, only for the conditions with a state (`schedule.failing`, `queue.stuck`, `health.error`, `health.advisories`); the conditions counting events have none.
+- **Scheduled tasks and security advisories go to the daily digest**, not to the channels. Set `'failing' => ['severity' => 'immediate']` in the schedule module's `alerts`, or `immediate` for one task under the new `tasks` option, to keep them immediate.
+- **`queue.stuck` alerts after 15 minutes stuck** instead of two runs in a row, and `health.error` after a minute.
+- **`queue.failed_jobs` and `http-calls.failing` are on by default.** `queue.failed_jobs` alerts at the first failed job of a job class, recorded after its last attempt, and `http-calls.failing` at failed calls of a call group in 3 distinct minutes within 15 minutes, whatever their number; below that, the failures are counted in the digest. Each sends a key at most once a day (see Cooldown below). **An application with jobs or HTTP calls that fail all the time starts getting these alerts after upgrading.** Turn a condition off with `'failed_jobs' => false` in the queue module's `alerts`, or `'failing' => false` in the http-calls module's; or raise its threshold for every key or for the noisy ones only, as `'failed_jobs' => ['threshold' => ['*' => 1, App\Jobs\SyncCrm::class => 10]]`, or `'failing' => ['threshold' => ['*' => 3, 'GET api.example.com *' => 10]]`, in minutes.
+- **A key resolves after 5 minutes reading ok**: a key flapping meanwhile stays one alert.
+- **The daily digest** is mailed to the `mail` route of `alerts.channels` at 08:00 in `app.timezone`, when there is something to report. `spyglass:digest` is scheduled with `spyglass:monitor` under `schedule_monitor`: an application that schedules the monitor itself must schedule `spyglass:digest` too.
+
+A published 1.0 config file sets `'failed_jobs' => false` in the queue module's `alerts` and `'failing' => false` in the http-calls module's: set them to `true`, or remove them, to get the new defaults.
+
+**Without a `mail` route**, such as an installation with only Slack, `schedule.failing` and `health.advisories` are sent nowhere: the digest is mailed only. They are still listed on the Alerts page. Add a `mail` route to `alerts.channels`, or keep them immediate with `'failing' => ['severity' => 'immediate']` in the schedule module's `alerts` and `'advisories' => ['severity' => 'immediate']` in the health module's.
+
+A recovery 1.0 still owed to a channel is listed in the first digest after the upgrade.
+
+An installation that turned on `logs.critical` now gets its 24-hour cooldown: at most one notification a day per log message, the others counted in the digest. Set `'critical' => ['cooldown' => 60]` in the logs module's `alerts` for a shorter one.
+
+A custom module that declares an alert condition replaces `confirm: true` with `grace: 1`, its closest equivalent. A custom module can no longer be named `alerts`. A published config file keeps working; add `alerts.digest` to change the time of the digest, and the schedule module's `tasks` for per-task options.
+
+### Added
+
+- **Severity.** Each alert condition is `immediate` or `digest`, overridable in its module's `alerts` option, which also accepts an array of options.
+- **Grace period.** Minutes a key must stay failing before it alerts, per condition, overridable; a key recovering sooner sends nothing.
+- **Thresholds** for `queue.failed_jobs`, in failed jobs, and `http-calls.failing`, in distinct minutes with failed calls, overridable per job class or call group. The digest reports the minutes with failed calls of each call group.
+- **Cooldown.** `queue.failed_jobs`, `http-calls.failing` and `logs.critical` send a key at most once every `cooldown` minutes, 1440 by default, overridable per condition; the failures meanwhile are counted in the digest. `logs.critical` messages are now counted in the digest too.
+- A key of `schedule.failing`, `queue.stuck`, `health.error` or `health.advisories` that recovers within its grace period is listed in the next digest, with how long it failed; the digest shows how long each resolved alert failed, one line per key however many times it recovered.
+- `schedule.failing` reads a task still running by its last finished run, so a frequent task always running when the monitor does can resolve.
+- **Per-task options** for scheduled tasks: `missed_after` and `immediate`.
+- **Mute.** Mute an alert key for 24 hours, 7 days or forever from the dashboard, and unmute it. A muted key is still evaluated and listed in the digest.
+- **Alerts page** in the dashboard, with the open alerts, the keys recently alerted and cooling down, those resolved since the last digest and the muted keys, each with the mute actions, and the `spyglass_alerts`, `spyglass_mute_alert` and `spyglass_unmute_alert` WebMCP tools.
+- **Daily digest**, `spyglass:digest`, at `alerts.digest.at` in `alerts.digest.timezone`.
+- `queue.stuck` alerts link to the status report for a coding agent.
+- The mail of an alert links to the Alerts page, to mute its key, and shows its text as it is, without reading it as Markdown.
+- `Widget::action()` takes a `menu`: the actions with the same one share a dropdown.
+
+### Changed
+
+- `Condition::$confirm` is replaced by `Condition::$grace`, `$severity`, `$recovery`, `$counts` and `$cooldown`, and `Alert` takes an optional `$severity` (experimental API).
+- The `state` of an alert notification's `toArray()` is `failing` or `reminder`: `resolved` is no longer sent.
+
 ## [v1.0.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.6.0...v1.0.0) - 2026-12-17
 
 ### Upgrade

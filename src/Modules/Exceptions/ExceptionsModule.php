@@ -411,7 +411,7 @@ class ExceptionsModule extends Module
 
     public function alerts(): array
     {
-        return [new Condition('new', $this->newGroups(...))];
+        return [new Condition('new', $this->newGroups(...), recovery: false)];
     }
 
     /**

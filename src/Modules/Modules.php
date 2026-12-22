@@ -42,8 +42,8 @@ class Modules
         // The name is a URL segment and the kind of the module's entries in a 16-character column, where `:` starts
         // a suffix. The reserved names are the heartbeats' kind, the routes outside the modules and the prefixes of
         // the health module's own check keys, which a module's `{name}:{key}` checks would collide with.
-        if (! preg_match('/^[a-z][a-z0-9_-]{0,15}\z/', $name) || in_array($name, ['heartbeat', 'overview', 'modules', 'monitoring', 'database', 'cache', 'package'], true)) {
-            throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than heartbeat, overview, modules, monitoring, database, cache and package.");
+        if (! preg_match('/^[a-z][a-z0-9_-]{0,15}\z/', $name) || in_array($name, ['heartbeat', 'overview', 'modules', 'monitoring', 'alerts', 'database', 'cache', 'package'], true)) {
+            throw new InvalidArgumentException("Spyglass module [{$class}] cannot be named [{$name}]: use up to 16 lowercase letters, digits, `-` and `_`, starting with a letter, other than heartbeat, overview, modules, monitoring, alerts, database, cache and package.");
         }
 
         // Before Spyglass registers, on a config that was not published: merging the package config keeps an
@@ -186,7 +186,7 @@ class Modules
     }
 
     /**
-     * The alert conditions turned on by the `alerts` option of their module, by `{module}.{name}`.
+     * The alert conditions turned on by the `alerts` option of their module, with its overrides, by `{module}.{name}`.
      *
      * @return array{array<string, Condition>, array<string, Throwable>}
      */
@@ -207,8 +207,10 @@ class Modules
                     throw new InvalidArgumentException("Spyglass alert condition [{$id}] is declared twice.");
                 }
 
-                if (is_array($options) ? ($options[$condition->name] ?? $condition->enabledByDefault) : $condition->enabledByDefault) {
-                    $conditions[$id] = $condition;
+                $option = is_array($options) ? ($options[$condition->name] ?? $condition->enabledByDefault) : $condition->enabledByDefault;
+
+                if (is_array($option) ? ($option['enabled'] ?? true) : $option) {
+                    $conditions[$id] = is_array($option) ? $condition->configured($option) : $condition;
                 }
             }
 

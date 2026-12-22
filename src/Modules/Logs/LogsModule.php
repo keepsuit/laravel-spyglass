@@ -155,7 +155,7 @@ class LogsModule extends Module
 
     public function alerts(): array
     {
-        return [new Condition('critical', $this->criticalMessages(...), enabledByDefault: false)];
+        return [new Condition('critical', $this->criticalMessages(...), enabledByDefault: false, recovery: false, counts: $this->criticalCounts(...), cooldown: 1440)];
     }
 
     /**
@@ -180,5 +180,14 @@ class LogsModule extends Module
                 path: 'logs/'.data_get($row, 'id'),
             );
         });
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function criticalCounts(CarbonInterface $since): array
+    {
+        // Entries are throttled to one a minute per message, scope and source.
+        return array_map(fn (object $row) => ucfirst((string) data_get($row, 'level')).' log: '.Text::firstLine(data_get($row, 'message'), 100).': at least '.data_get($row, 'count').' entries', app(LogQueries::class)->messages(['critical', 'alert', 'emergency'], $since));
     }
 }

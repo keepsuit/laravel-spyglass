@@ -16,7 +16,7 @@ class AlertingModule extends Module
     /** @var array<string, Alert|false|null>|Closure */
     public static array|Closure $results = [];
 
-    public static bool $confirm = false;
+    public static int $grace = 0;
 
     /** @var list<Condition>|null in place of `down` */
     public static ?array $conditions = null;
@@ -32,6 +32,6 @@ class AlertingModule extends Module
     {
         throw_if(static::$failure !== null, static::$failure);
 
-        return static::$conditions ?? [new Condition('down', fn (mixed ...$arguments) => static::$results instanceof Closure ? (static::$results)(...$arguments) : static::$results, confirm: static::$confirm)];
+        return static::$conditions ?? [new Condition('down', fn (mixed ...$arguments) => static::$results instanceof Closure ? (static::$results)(...$arguments) : static::$results, grace: static::$grace)];
     }
 }

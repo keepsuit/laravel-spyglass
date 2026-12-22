@@ -35,21 +35,25 @@ class AlertNotification extends Notification
 
     public function subject(): string
     {
-        return '['.config('app.name').'] '.match ($this->kind) {
+        return '['.config('app.name').'] '.$this->heading();
+    }
+
+    protected function heading(): string
+    {
+        return match ($this->kind) {
             NotificationKind::Failing => $this->alert['subject'],
             NotificationKind::Reminder => 'Still failing: '.$this->alert['subject'],
-            NotificationKind::Resolved => $this->alert['resolved'],
         };
     }
 
     /**
-     * Details of the failure. None once resolved: they describe the failure.
+     * Details of the failure.
      *
      * @return list<string>
      */
     public function lines(): array
     {
-        return $this->kind === NotificationKind::Resolved ? [] : $this->alert['lines'];
+        return $this->alert['lines'];
     }
 
     /**
@@ -71,24 +75,20 @@ class AlertNotification extends Notification
      */
     public function promptUrl(): ?string
     {
-        return $this->kind === NotificationKind::Resolved || $this->alert['prompt'] === null || ! Route::has('spyglass.index')
+        return $this->alert['prompt'] === null || ! Route::has('spyglass.index')
             ? null
             : rtrim(route('spyglass.index'), '/').'/api/'.$this->alert['prompt'];
     }
 
     public function toMail(object $notifiable): MailMessage
     {
-        $mail = (new MailMessage)->subject($this->subject())->greeting($this->subject())->lines($this->lines());
-
-        if (($prompt = $this->promptUrl()) !== null) {
-            $mail->line('Report for a coding agent: '.$prompt);
-        }
-
-        if (($url = $this->url()) !== null) {
-            $mail->action('Open in Spyglass', $url);
-        }
-
-        return $this->kind === NotificationKind::Resolved ? $mail->success() : $mail->error();
+        return (new MailMessage)->subject($this->subject())->error()->markdown('spyglass::mail.alert', [
+            'heading' => $this->heading(),
+            'lines' => $this->lines(),
+            'url' => $this->url(),
+            'promptUrl' => $this->promptUrl(),
+            'alertsUrl' => Route::has('spyglass.index') ? rtrim(route('spyglass.index'), '/').'/alerts' : null,
+        ]);
     }
 
     /**

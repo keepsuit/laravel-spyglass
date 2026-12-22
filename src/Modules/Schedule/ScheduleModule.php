@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Alerts\Severity;
 use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Http\Controllers\ScheduleController;
@@ -825,7 +826,7 @@ class ScheduleModule extends Module
     public static function flatten(array $task): array
     {
         $run = $task['last_run'] ?? [];
-        unset($task['last_run']);
+        unset($task['last_run'], $task['last_finished_run']);
 
         /** @var list<array{expression: string, timezone: string, repeat_seconds: ?int}> $schedules as `ScheduleQueries::tasks()` */
         $schedules = $task['schedules'] ?? [];
@@ -875,12 +876,45 @@ class ScheduleModule extends Module
 
     public function alerts(): array
     {
-        return [new Condition('failing', $this->failingTasks(...))];
+        return [new Condition('failing', $this->failingTasks(...), severity: Severity::Digest, counts: $this->failedRunCounts(...))];
     }
 
     /**
-     * Tasks whose last run failed or was interrupted, or missed. A task no longer listed is ok; one whose
-     * last run is still running is unknown.
+     * The options of a task under `tasks`, by its label.
+     *
+     * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
+     * @return array<string, mixed>
+     */
+    public static function taskOptions(array $task): array
+    {
+        $tasks = static::config('tasks');
+
+        return is_array($tasks) && is_array($tasks[$task['label']] ?? null) ? $tasks[$task['label']] : [];
+    }
+
+    /**
+     * Failed runs since `$since`, by task. Missed and interrupted tasks show as alerts instead: they leave no failed run.
+     *
+     * @return list<string>
+     */
+    protected function failedRunCounts(CarbonInterface $since): array
+    {
+        $counts = Spyglass::connection()->table(self::RUNS)
+            ->where('status', 'failed')
+            ->where('started_at', '>=', Spyglass::stamp($since))
+            ->groupBy('task')
+            ->selectRaw('task, count(*) as count')
+            ->pluck('count', 'task');
+
+        return array_values(app(ScheduleQueries::class)->tasks()
+            ->filter(fn (array $task) => isset($counts[$task['key']]))
+            ->map(fn (array $task) => $this->alertName($task).': '.$counts[$task['key']].' '.Str::plural('failed run', (int) $counts[$task['key']]))
+            ->all());
+    }
+
+    /**
+     * Tasks whose last run failed or was interrupted, or missed. A task no longer listed is ok. One still running is
+     * read by its last finished run, unknown without one or once removed.
      *
      * @param  list<string>  $tasks  failing so far
      * @return array<string, Alert|false>
@@ -890,12 +924,15 @@ class ScheduleModule extends Module
         $results = array_fill_keys($tasks, false);
 
         foreach (app(ScheduleQueries::class)->tasks() as $task) {
-            $status = $task['last_run']['status'] ?? null;
+            if (! $task['missed'] && ($task['last_run']['status'] ?? null) === 'running') {
+                if ($task['removed'] || $task['last_finished_run'] === null) {
+                    unset($results[$task['key']]);
 
-            if (! $task['missed'] && $status === 'running') {
-                unset($results[$task['key']]);
+                    continue;
+                }
 
-                continue;
+                // Never unknown: a frequent task, running whenever the monitor does, would never settle.
+                $task['last_run'] = $task['last_finished_run'];
             }
 
             if ($task['removed'] || ! ScheduleQueries::failing($task)) {
@@ -905,7 +942,7 @@ class ScheduleModule extends Module
             }
 
             $name = $this->alertName($task);
-            $status = $task['missed'] ? 'missed' : (string) $status;
+            $status = $task['missed'] ? 'missed' : (string) $task['last_run']['status'];
 
             $results[$task['key']] = new Alert(
                 subject: "Scheduled task {$status}: {$name}",
@@ -916,6 +953,7 @@ class ScheduleModule extends Module
                 ])),
                 path: 'schedule/'.rawurlencode($task['key']),
                 prompt: $task['missed'] ? null : 'schedule/'.rawurlencode($task['key']).'?format=agent-markdown',
+                severity: (self::taskOptions($task)['immediate'] ?? false) ? Severity::Immediate : null,
             );
         }
 

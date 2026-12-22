@@ -12,7 +12,7 @@ export type Tone = 'ok' | 'info' | 'warning' | 'error';
 export type Field = { key: string; label: string; type: string; tones?: Record<string, Tone>; sortable?: boolean; width?: number };
 export type FormField = { key: string; label: string; type: 'text' | 'number'; placeholder?: string; value?: string | number | null };
 /** With `fields`, a form in a dialog first: they start with their `value`, or the row's value of their key. */
-export type Action = { key: string; label: string; url: string; fields?: FormField[] };
+export type Action = { key: string; label: string; url: string; fields?: FormField[]; menu?: string };
 export type Choice = { value: string; label: string };
 export type Filter = { key: string; label: string; value: string | null; options: Choice[] | null; suggestions?: Choice[] };
 export type Row = Record<string, unknown>;

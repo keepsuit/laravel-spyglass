@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 use Keepsuit\Spyglass\Commands\AdvisoriesCommand;
+use Keepsuit\Spyglass\Commands\DigestCommand;
 use Keepsuit\Spyglass\Commands\ExceptionsCommand;
 use Keepsuit\Spyglass\Commands\ForgetCommand;
 use Keepsuit\Spyglass\Commands\HealthCommand;
@@ -41,6 +42,7 @@ use Keepsuit\Spyglass\Commands\ResolveCommand;
 use Keepsuit\Spyglass\Commands\RetryCommand;
 use Keepsuit\Spyglass\Commands\ScheduleCommand;
 use Keepsuit\Spyglass\Commands\StatusCommand;
+use Keepsuit\Spyglass\Http\Controllers\AlertsController;
 use Keepsuit\Spyglass\Http\Controllers\DashboardController;
 use Keepsuit\Spyglass\Http\Controllers\MonitoringController;
 use Keepsuit\Spyglass\Http\Controllers\OverviewController;
@@ -62,10 +64,11 @@ class SpyglassServiceProvider extends PackageServiceProvider
         $package
             ->name('laravel-spyglass')
             ->hasConfigFile()
-            ->hasMigration('create_spyglass_tables')
+            ->hasMigrations(['create_spyglass_tables', 'create_spyglass_alert_mutes_table'])
             ->hasCommands([
                 PruneCommand::class,
                 MonitorCommand::class,
+                DigestCommand::class,
                 StatusCommand::class,
                 ExceptionsCommand::class,
                 JobsCommand::class,
@@ -164,9 +167,13 @@ class SpyglassServiceProvider extends PackageServiceProvider
         });
 
         if (config('spyglass.schedule_monitor')) {
-            $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
+            $digestAt = (string) config('spyglass.alerts.digest.at', '08:00');
+            $digestTimezone = config('spyglass.alerts.digest.timezone') ?? config('app.timezone');
+
+            $this->callAfterResolving(Schedule::class, function (Schedule $schedule) use ($digestAt, $digestTimezone) {
                 // The scheduler still runs in maintenance mode; in the background, not to delay the minute's other tasks.
                 $schedule->command(MonitorCommand::class)->everyMinute()->evenInMaintenanceMode()->runInBackground();
+                $schedule->command(DigestCommand::class)->dailyAt($digestAt)->timezone($digestTimezone)->onOneServer()->evenInMaintenanceMode()->runInBackground();
             });
         }
 
@@ -257,10 +264,19 @@ class SpyglassServiceProvider extends PackageServiceProvider
                     // The overview leads the list: the dashboard opens on its first entry.
                     Route::get('/', fn (Modules $modules) => ['modules' => [
                         ['key' => 'overview', 'label' => 'Overview'],
+                        ['key' => 'alerts', 'label' => 'Alerts'],
                         ...collect($modules->enabled())->map(fn (string $class, string $name) => ['key' => $name, 'label' => $class::label()])->values()->all(),
                     ]])->name('modules');
 
                     Route::get('overview', [OverviewController::class, 'index'])->name('overview');
+
+                    Route::prefix('alerts')->name('alerts.')->group(function () {
+                        Route::get('/', [AlertsController::class, 'index'])->name('index');
+                        Route::middleware(CheckCsrfToken::class)->group(function () {
+                            Route::post('{condition}/{hash}/mute/{duration}', [AlertsController::class, 'mute'])->name('mute');
+                            Route::post('{condition}/{hash}/unmute', [AlertsController::class, 'unmute'])->name('unmute');
+                        });
+                    });
 
                     app(Modules::class)->routes();
                 });

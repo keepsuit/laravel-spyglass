@@ -1,3 +1,4 @@
+import { Menu } from '@base-ui/react/menu';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { areaY, barY, defineChart, lineY } from '@tanstack/charts';
 import { Chart } from '@tanstack/charts/react';
@@ -202,6 +203,10 @@ const frame = 'min-w-0 overflow-hidden rounded-[1.25rem] border';
 
 export const card = `${frame} border-line/70 bg-surface`;
 
+/** The list a filter or a menu button opens, and one of its choices. */
+export const popup = 'min-w-[var(--anchor-width)] rounded-xl border border-line bg-surface p-1 text-ink shadow-lg shadow-ink/10 outline-none';
+export const choice = 'cursor-default rounded-lg px-3 py-1.5 outline-none select-none data-highlighted:bg-bg pointer-coarse:py-3';
+
 // A faint wash of the tone, so a metric that needs attention stands out without shouting.
 const tints: Partial<Record<Tone, string>> = {
     error: 'border-[color-mix(in_oklab,var(--surface)_80%,var(--error))] bg-[color-mix(in_oklab,var(--surface)_95%,var(--error))]',
@@ -312,11 +317,16 @@ function Actions({ actions, row = {} }: { actions: Action[]; row?: Row }) {
         onError: (error) => notify({ tone: 'error', text: error.message }),
         onSettled: () => client.invalidateQueries(),
     });
+    const inMenu = (menu: string) => actions.filter((action) => action.menu === menu);
 
     return (
         <div className="flex items-center justify-end gap-2 whitespace-nowrap">
             {actions.map((action) =>
-                action.fields ? (
+                action.menu ? (
+                    inMenu(action.menu)[0] === action && (
+                        <ActionMenu key={action.key} label={action.menu} actions={inMenu(action.menu)} disabled={mutation.isPending} onSelect={mutation.mutate} />
+                    )
+                ) : action.fields ? (
                     <FormAction key={action.key} action={action} fields={action.fields} row={row} />
                 ) : (
                     <button key={action.key} type="button" disabled={mutation.isPending} onClick={() => mutation.mutate(action)} className="btn">
@@ -325,6 +335,28 @@ function Actions({ actions, row = {} }: { actions: Action[]; row?: Row }) {
                 ),
             )}
         </div>
+    );
+}
+
+function ActionMenu({ label, actions, disabled, onSelect }: { label: string; actions: Action[]; disabled: boolean; onSelect: (action: Action) => void }) {
+    return (
+        <Menu.Root modal={false}>
+            <Menu.Trigger disabled={disabled} className="btn">
+                {label}
+                <Angle className="-mr-1 rotate-90 text-muted" />
+            </Menu.Trigger>
+            <Menu.Portal>
+                <Menu.Positioner sideOffset={4} align="end" className="z-10 outline-none">
+                    <Menu.Popup className={`${popup} text-[13px]`}>
+                        {actions.map((action) => (
+                            <Menu.Item key={action.key} onClick={() => onSelect(action)} className={choice}>
+                                {action.label}
+                            </Menu.Item>
+                        ))}
+                    </Menu.Popup>
+                </Menu.Positioner>
+            </Menu.Portal>
+        </Menu.Root>
     );
 }
 

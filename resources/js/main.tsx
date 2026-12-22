@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import './app.css';
 import { api, ApiError, filterLabel, href, ignoredFilters, navigate, setParams, useLocation, type Choice, type Filter, type GroupWidget, type MetricWidget, type Page as PageData, type Widget } from './lib';
 import { moduleTools } from './webmcp';
-import { Angle, breakable, card, Details, Group, Link, Metrics, NoticeContext, Series, Table, type Notice } from './widgets';
+import { Angle, breakable, card, choice, Details, Group, Link, Metrics, NoticeContext, popup, Series, Table, type Notice } from './widgets';
 
 const client = new QueryClient({
     defaultOptions: {
@@ -274,7 +274,7 @@ function TextFilter({ filter }: { filter: Filter }) {
                 <Autocomplete.Portal>
                     <Autocomplete.Positioner sideOffset={4} align="start" className="z-10 outline-none">
                         {/* As wide as the longest suggestion, between the field's width and the room on screen. */}
-                        <Autocomplete.Popup className="flex max-h-[min(20rem,var(--available-height))] w-max max-w-[var(--available-width)] min-w-[var(--anchor-width)] flex-col rounded-xl border border-line bg-surface p-1 text-ink shadow-lg shadow-ink/10">
+                        <Autocomplete.Popup className={`${popup} flex max-h-[min(20rem,var(--available-height))] w-max max-w-[var(--available-width)] flex-col`}>
                             <Autocomplete.Empty>
                                 <p className="max-w-[var(--anchor-width)] px-3 py-2 text-muted">No known value matches: press Enter to filter by this text.</p>
                             </Autocomplete.Empty>
@@ -297,7 +297,7 @@ function Suggestion({ item }: { item: Choice }) {
         <Autocomplete.Item
             value={item}
             title={full}
-            className="flex min-w-0 cursor-default items-baseline gap-2 rounded-lg px-3 py-1.5 whitespace-nowrap outline-none select-none data-highlighted:bg-bg pointer-coarse:py-3"
+            className={`${choice} flex min-w-0 items-baseline gap-2 whitespace-nowrap`}
         >
             <span className="min-w-0 truncate">{item.label}</span>
             {item.label !== item.value && <span className="min-w-0 shrink-[4] truncate text-xs text-muted">{item.value}</span>}
@@ -321,13 +321,13 @@ function OptionFilter({ filter, fromUrl }: { filter: Filter; fromUrl: string | n
                 </Select.Trigger>
                 <Select.Portal>
                     <Select.Positioner sideOffset={4} className="z-10 outline-none">
-                        <Select.Popup className="min-w-[var(--anchor-width)] rounded-lg border border-line bg-surface p-1 text-ink shadow-lg shadow-ink/10">
+                        <Select.Popup className={popup}>
                             <Select.List>
                                 {items.map((item) => (
                                     <Select.Item
                                         key={item.value ?? ''}
                                         value={item.value}
-                                        className="flex cursor-default items-center gap-2 rounded-md px-3 py-1.5 outline-none select-none data-highlighted:bg-bg data-selected:font-semibold pointer-coarse:py-3"
+                                        className={`${choice} data-selected:font-semibold`}
                                     >
                                         <Select.ItemText>{item.label}</Select.ItemText>
                                     </Select.Item>

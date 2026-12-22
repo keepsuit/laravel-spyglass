@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Modules\Queue;
 
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Queue\Failed\FailedJobProviderInterface;
@@ -97,29 +98,53 @@ class QueueQueries
     }
 
     /**
-     * Job classes with failed jobs since `$since`: those among `$jobs`, and up to `$limit` others, latest failure first.
-     * Each with `count`, `last_failed_at` and the `uuid` of its latest failed job.
+     * Job classes with failed jobs since `$since`: those among `$jobs`, and up to `$limit` others, latest failure first,
+     * with a failure in the last `Candidates::RECENT` minutes and kept by `$candidate`. Each with `count`, `recent` (those
+     * of the last `Candidates::RECENT` minutes), `last_failed_at` and the `uuid` of its latest failed job.
      *
      * @param  list<string>  $jobs
+     * @param  Closure(object): bool  $candidate
      * @return list<object>
      */
-    public function failedJobClasses(CarbonInterface $since, array $jobs = [], int $limit = 100): array
+    public function failedJobClasses(CarbonInterface $since, array $jobs, int $limit, Closure $candidate): array
     {
+        $recent = Spyglass::utc(Date::now()->subMinutes(Candidates::RECENT));
+
         $table = QueueModule::FAILED_JOBS;
 
         return Candidates::of(
             fn (?array $keys) => $this->spyglass->connection()->table($table)
                 ->select('job')
                 ->selectRaw('count(*) as count, max(failed_at) as last_failed_at')
+                ->selectRaw('sum(case when failed_at >= ? then 1 else 0 end) as recent', [$recent])
                 ->selectSub(fn (Builder $query) => $query->from("{$table} as latest")->select('latest.uuid')->whereColumn('latest.job', "{$table}.job")->orderByDesc('latest.failed_at')->orderByDesc('latest.id')->limit(1), 'uuid')
                 ->where('failed_at', '>=', Spyglass::utc($since))
-                ->when($keys !== null, fn (Builder $query) => $query->whereIn('job', $keys))
+                ->when($keys !== null, fn (Builder $query) => $query->whereIn('job', $keys), fn (Builder $query) => $query->havingRaw('max(failed_at) >= ?', [$recent]))
                 ->groupBy('job'),
             $jobs,
             'job',
             'last_failed_at',
             $this->clamp($limit, 100),
+            $candidate,
         );
+    }
+
+    /**
+     * Failed jobs since `$since` per job class, most first, with `job` and `count`.
+     *
+     * @return list<object>
+     */
+    public function failedJobCounts(CarbonInterface $since): array
+    {
+        return array_values($this->spyglass->connection()->table(QueueModule::FAILED_JOBS)
+            ->select('job')
+            ->selectRaw('count(*) as count')
+            ->where('failed_at', '>=', Spyglass::utc($since))
+            ->groupBy('job')
+            ->orderByDesc('count')
+            ->orderBy('job')
+            ->get()
+            ->all());
     }
 
     /**

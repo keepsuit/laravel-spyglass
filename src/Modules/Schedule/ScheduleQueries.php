@@ -9,6 +9,7 @@ use DateTimeInterface;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Pagination\Paginator as SimplePaginator;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
 use Keepsuit\Spyglass\Spyglass;
@@ -37,13 +38,13 @@ class ScheduleQueries
 
     /**
      * Tasks published by the scheduler with their next run, last run and whether a due run is missing.
-     * A task is missed when its latest slot older than the grace period has neither a run nor a skip
+     * A task is missed when its latest slot older than its `missed_after` has neither a run nor a skip
      * since, and passed after the task was first seen. Stale tasks are never missed. Tasks that do not run
      * in the current environment are left out: they never fire any event here.
      *
      * Each task has the columns of its row, `environments` decoded, and `removed`, `next_run` (null when
-     * removed), `last_run`, `missed` and `recent`: the `status` and `started_at` of its latest runs, oldest
-     * first, or null for a sub-minute task, whose successful runs are not kept.
+     * removed), `last_run`, `last_finished_run` (null when none did), `missed` and `recent`: the `status` and
+     * `started_at` of its latest runs, oldest first, or null for a sub-minute task, whose successful runs are not kept.
      *
      * @return Collection<int, array<string, mixed>>
      */
@@ -105,9 +106,11 @@ class ScheduleQueries
             $lastRun['status'] = $this->status($lastRun, superseded: false);
         }
 
+        $finishedRun = Arr::first($runs, fn (array $run) => $run['status'] !== 'running');
+
         // Successful runs of sub-minute tasks are kept only on the task row.
-        if ($task->last_run_at !== null && ($lastRun === null || $this->date($task->last_run_at)->gt($this->date($lastRun['started_at'])))) {
-            $lastRun = [
+        if ($task->last_run_at !== null) {
+            $success = [
                 'task' => $task->key,
                 'status' => 'success',
                 'started_at' => $task->last_run_at,
@@ -115,7 +118,16 @@ class ScheduleQueries
                 'duration_ms' => (int) $task->last_duration_ms,
                 'exit_code' => 0,
             ];
-            $overlapping = false;
+            $newer = fn (?array $run) => $run === null || $this->date($task->last_run_at)->gt($this->date($run['started_at']));
+
+            if ($newer($lastRun)) {
+                $lastRun = $success;
+                $overlapping = false;
+            }
+
+            if ($newer($finishedRun)) {
+                $finishedRun = $success;
+            }
         }
 
         $task = [
@@ -134,6 +146,7 @@ class ScheduleQueries
             'last_skip_reason' => $task->last_skip_reason,
             'removed' => $removed,
             'last_run' => $lastRun,
+            'last_finished_run' => $finishedRun,
             'overlapping' => $overlapping,
             'recent' => $recent,
         ];
@@ -304,7 +317,7 @@ class ScheduleQueries
      */
     protected function missed(array $task): bool
     {
-        $due = Date::now()->subSeconds((int) ScheduleModule::config('missed_after', 90));
+        $due = Date::now()->subSeconds((int) (ScheduleModule::taskOptions($task)['missed_after'] ?? ScheduleModule::config('missed_after', 90)));
         $slot = null;
 
         // The latest due slot among the schedules.

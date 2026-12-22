@@ -145,7 +145,7 @@ class ContractModule extends Module
 
     public function alerts(): array
     {
-        return [new Condition('failed', $this->failed(...), enabledByDefault: true, confirm: false)];
+        return [new Condition('failed', $this->failed(...), enabledByDefault: true, grace: 0)];
     }
 
     /**
