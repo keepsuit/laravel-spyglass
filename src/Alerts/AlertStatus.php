@@ -15,9 +15,6 @@ enum AlertStatus: string
     /** Open, also while it settles: `ok_since` in its alert marks it reading ok. */
     case Failing = 'failing';
 
-    /** Recovered, kept until the next digest reports it. */
+    /** Not failing, kept until the digest reports its recoveries and its cooldown expires. */
     case Closed = 'closed';
-
-    /** Recovered, for a condition counting events: kept with its `notified` until its cooldown expires. */
-    case Cooldown = 'cooldown';
 }

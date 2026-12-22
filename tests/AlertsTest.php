@@ -508,7 +508,7 @@ describe('queues', function () {
             $this->spyglassErrors = [];
         });
 
-        it('does not confirm a stuck queue across a failed state read', function () {
+        it('does not alert for a stuck queue across a failed state read', function () {
             fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
             $failing = new ArrayObject(['rows' => false]);
             $this->app->instance(Monitor::class, new class(app(Spyglass::class), $failing) extends Monitor
@@ -536,7 +536,7 @@ describe('queues', function () {
             $this->spyglassErrors = [];
         });
 
-        it('does not confirm a stuck queue on a run long after the first', function () {
+        it('does not alert for a stuck queue on a run long after the first', function () {
             fakeQueueHeartbeat(new ArrayObject(['value' => true]));
 
             monitor();
@@ -551,7 +551,7 @@ describe('queues', function () {
             expect(sentAlerts())->toBe(['[Shop] Queue stuck: database / default']);
         });
 
-        it('does not confirm a stuck queue across a failed read', function () {
+        it('does not alert for a stuck queue across a failed read', function () {
             fakeQueueHeartbeat($stuck = new ArrayObject(['value' => true]));
 
             monitor();
@@ -695,7 +695,7 @@ describe('failed jobs', function () {
         monitorEveryMinute(6);
 
         expect(sentAlerts())->toBe(['[Shop] Failed jobs: App\Jobs\SendInvoice'])
-            ->and(alertRow('queue.failed_jobs')->status)->toBe('cooldown');
+            ->and(alertRow('queue.failed_jobs')->status)->toBe('closed');
     });
 
     it('sends a job class at most once per cooldown, while its failed jobs keep counting in the digest', function () {
@@ -734,7 +734,7 @@ describe('failed jobs', function () {
         $fail('2');
 
         expect(sentAlerts())->toBe(['[Shop] Failed jobs: App\Jobs\SendInvoice'])
-            ->and(alertRow('queue.failed_jobs')->status)->toBe('cooldown');
+            ->and(alertRow('queue.failed_jobs')->status)->toBe('closed');
 
         $this->travel(17)->hours();
         $fail('3');
@@ -847,7 +847,7 @@ it('alerts for log messages at critical and above, once enabled, and sends no re
     $this->artisan('spyglass:digest')->assertSuccessful();
 
     expect(sentAlerts())->toBe(['[Shop] Critical log: Payment gateway down'])
-        ->and(alertRow('logs.critical')->status)->toBe('cooldown')
+        ->and(alertRow('logs.critical')->status)->toBe('closed')
         ->and(sentDigest()->counts)->toBe(['Critical log: Payment gateway down: at least 1 entries']);
 });
 
@@ -1118,7 +1118,7 @@ describe('state', function () {
         expect(DB::table('spyglass_alerts')->count())->toBe(1);
     });
 
-    it('does not confirm a stuck queue across an outage', function () {
+    it('does not alert for a stuck queue across an outage', function () {
         config()->set(moduleKey('queue').'.alerts.stuck', ['grace' => 1]);
         fakeQueueHeartbeat(new ArrayObject(['value' => true]));
         monitor();
@@ -1448,7 +1448,7 @@ describe('custom modules', function () {
         AlertingModule::$conditions = [new Condition('down', fn () => AlertingModule::$results, recovery: false, cooldown: 60)];
         $recovery = ['resolved' => 'Deploy recovered: api', 'path' => null, 'since' => null, 'ok_since' => '2026-03-01 10:00:00.000', 'closed_at' => '2026-03-01 10:00:00.000', 'unsent' => false];
         $alert = ['subject' => 'Deploy failed: api', 'resolved' => 'Deploy recovered: api', 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null, 'recovered' => [$recovery]];
-        DB::table('spyglass_alerts')->insert(['condition' => 'alerting.down', 'key_hash' => sha1('api'), 'key' => 'api', 'status' => 'cooldown', 'alert' => json_encode($alert), 'notified' => json_encode(['mail' => '2026-03-01 10:00:00.000']), 'evaluated_at' => '2026-03-01 11:59:00.000']);
+        DB::table('spyglass_alerts')->insert(['condition' => 'alerting.down', 'key_hash' => sha1('api'), 'key' => 'api', 'status' => 'closed', 'alert' => json_encode($alert), 'notified' => json_encode(['mail' => '2026-03-01 10:00:00.000']), 'evaluated_at' => '2026-03-01 11:59:00.000']);
         AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
 
         monitor();
@@ -1496,6 +1496,52 @@ describe('custom modules', function () {
             ->and(array_column($this->spyglassErrors, 'message'))->toHaveCount(1)
             ->and($this->spyglassErrors[0]->message)->toContain('Spyglass could not forget a recovery the digest reported: Disk full');
         $this->spyglassErrors = [];
+    });
+
+    it('cleans the other keys of the digest when a reader keeps SQLite from committing one', function () {
+        $file = tempnam(sys_get_temp_dir(), 'spyglass');
+        config()->set('database.connections.'.app(Spyglass::class)->connectionName(), ['driver' => 'sqlite', 'database' => $file, 'busy_timeout' => 0, 'journal_mode' => 'delete']);
+        DB::purge();
+
+        try {
+            (require __DIR__.'/../database/migrations/create_spyglass_tables.php')->up();
+            (require __DIR__.'/../database/migrations/create_spyglass_alert_mutes_table.php')->up();
+            AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api'), 'web' => new Alert('Deploy failed: web', 'Deploy recovered: web')];
+            monitor();
+            AlertingModule::$results = ['api' => false, 'web' => false];
+            monitorEveryMinute(6);
+            $reader = new PDO("sqlite:{$file}");
+            $deletes = 0;
+            DB::connection()->beforeExecuting(function (string $query) use ($reader, &$deletes) {
+                if (! str_starts_with($query, 'delete') || ! str_contains($query, 'spyglass_alerts')) {
+                    return;
+                }
+
+                if ($deletes === 0) {
+                    $reader->exec('begin');
+                    $reader->query('select count(*) from spyglass_alerts')->fetchAll();
+                }
+
+                $deletes++;
+            });
+            DB::connection()->listen(function () use ($reader, &$deletes) {
+                // Until the first key gave up.
+                if ($deletes === 4 && $reader->inTransaction()) {
+                    $reader->exec('rollback');
+                }
+            });
+
+            $this->artisan('spyglass:digest')->assertSuccessful();
+
+            expect($deletes)->toBe(4)
+                ->and(DB::table('spyglass_alerts')->pluck('key')->all())->toBe(['api'])
+                ->and(array_column($this->spyglassErrors, 'message'))->toHaveCount(1)
+                ->and($this->spyglassErrors[0]->message)->toContain('database is locked');
+            $this->spyglassErrors = [];
+        } finally {
+            DB::purge();
+            unlink($file);
+        }
     });
 
     it('reports a recovery 1.0 still owed to a channel when the digest runs before the monitor', function () {
@@ -1578,7 +1624,7 @@ describe('custom modules', function () {
         AlertingModule::$results = [];
         monitor();
 
-        expect(alertRow('alerting.down')->status)->toBe('cooldown');
+        expect(alertRow('alerting.down')->status)->toBe('closed');
 
         $fail();
         monitorEveryMinute(3);
@@ -1868,7 +1914,7 @@ describe('custom modules', function () {
         $this->spyglassErrors = [];
     });
 
-    it('does not confirm a custom condition across a run whose module could not declare its conditions', function () {
+    it('does not alert for a custom condition across a run whose module could not declare its conditions', function () {
         AlertingModule::$grace = 1;
         AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
         monitor();
@@ -2201,7 +2247,7 @@ describe('alerts page', function () {
         $widgets = collect($this->getJson('/spyglass/api/alerts')->assertOk()->json('widgets'))->keyBy('key');
         $report = $this->getJson('/spyglass/api/alerts?format=agent')->assertOk()->json();
 
-        expect(alertRow('queue.failed_jobs')->status)->toBe('cooldown')
+        expect(alertRow('queue.failed_jobs')->status)->toBe('closed')
             ->and($widgets['recently_alerted']['rows'])->toHaveCount(1)
             ->and($widgets['recently_alerted']['rows'][0])->toMatchArray(['condition' => 'queue.failed_jobs', 'key_hash' => $hash, 'muted' => false, 'notified_at' => '2026-03-01T12:06:00.000Z', 'cooldown_until' => '2026-03-02T12:06:00.000Z'])
             ->and(array_column($widgets['recently_alerted']['actions'], 'url'))->toContain('alerts/{condition}/{key_hash}/mute/forever')

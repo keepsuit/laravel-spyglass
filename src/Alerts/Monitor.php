@@ -7,6 +7,7 @@ use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
@@ -23,8 +24,7 @@ use Throwable;
  * condition counting events, cooling down. A key is resolved after reading ok for `SETTLE` minutes, without a
  * notification: the digest reports it. A condition is stored as `{module}.{name}`.
  *
- * @phpstan-type Recovery array{resolved: string, path: ?string, since: ?string, ok_since: string, closed_at: string, unsent: bool}
- * @phpstan-type StoredAlert array{subject: string, resolved: string, message?: ?string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity?: string, since?: ?string, ok_since?: ?string, recovered?: list<Recovery>, unknown?: true}
+ * @phpstan-import-type StoredAlert from AlertRow
  *
  * @internal
  */
@@ -49,8 +49,11 @@ class Monitor
     /** Hours after which a key its condition no longer reports is forgotten. */
     protected const int FORGET_AFTER = 24;
 
-    /** Seconds within which the next run continues a pending or settling key: about two runs. Later, it starts anew. */
-    protected const int CONFIRM_WITHIN = 150;
+    /** Hours a closed key is kept for its recoveries when no digest reports them. */
+    public const int KEEP_CLOSED = 48;
+
+    /** The longest gap between two runs, in seconds, that a grace period or a settling spans. */
+    protected const int MAX_GAP = 150;
 
     /** Minutes a failing key reads ok before it is resolved: a key flapping meanwhile stays one alert. */
     public const int SETTLE = 5;
@@ -146,7 +149,7 @@ class Monitor
                 ->all());
 
             if ($kept !== []) {
-                $this->unknown($kept);
+                $this->interrupt($kept);
             }
 
             $this->prune([...array_keys($conditions), ...$kept], $age === null || $age > self::FORGET_AFTER * 3600);
@@ -172,9 +175,9 @@ class Monitor
             try {
                 $this->update($id, $condition, $channels);
             } catch (Throwable $e) {
-                // If this fails too, `CONFIRM_WITHIN` restarts them.
+                // If this fails too, `MAX_GAP` restarts them.
                 try {
-                    $this->unknown([$id]);
+                    $this->interrupt([$id]);
                 } catch (Throwable) {
                 }
 
@@ -190,8 +193,8 @@ class Monitor
 
     /**
      * Before the evaluation, so a key back on this run is a new failure. After an outage longer than `FORGET_AFTER`
-     * the keys are restamped instead: they are still open, and their retention restarts from this run. A closed key
-     * is kept until the digest reports it, at most twice as long, and a cooling down key until its cooldown expires.
+     * the keys are restamped instead: they are still open, and their retention restarts from this run. The closed keys
+     * are forgotten by `update()`, which knows their cooldown.
      *
      * @param  list<string>  $conditions  enabled
      */
@@ -201,7 +204,7 @@ class Monitor
 
         if ($outage) {
             // Neither a grace period nor a settling spans a gap.
-            $this->unknown($conditions);
+            $this->interrupt($conditions);
             $this->table()->whereIn('condition', $conditions)->update(['evaluated_at' => Spyglass::stamp(Date::now())]);
         }
 
@@ -209,11 +212,8 @@ class Monitor
             ->where(fn (Builder $query) => $query
                 ->whereNotIn('condition', $conditions)
                 ->orWhere(fn (Builder $query) => $query
-                    ->whereNotIn('status', [AlertStatus::Closed, AlertStatus::Cooldown])
-                    ->where('evaluated_at', '<', Spyglass::stamp(Date::now()->subHours(self::FORGET_AFTER))))
-                ->orWhere(fn (Builder $query) => $query
-                    ->where('status', AlertStatus::Closed)
-                    ->where('evaluated_at', '<', Spyglass::stamp(Date::now()->subHours(self::FORGET_AFTER * 2)))))
+                    ->where('status', '!=', AlertStatus::Closed)
+                    ->where('evaluated_at', '<', Spyglass::stamp(Date::now()->subHours(self::FORGET_AFTER)))))
             ->delete();
     }
 
@@ -223,43 +223,39 @@ class Monitor
      */
     public function closeLegacy(): void
     {
-        foreach ($this->table()->useWritePdo()->where('status', 'resolved')->get() as $row) {
-            $alert = (array) json_decode($row->alert, true);
-            $at = Spyglass::stamp(Date::parse($row->evaluated_at, 'UTC'));
-            $recovery = ['resolved' => (string) ($alert['resolved'] ?? "{$row->condition}: {$row->key}"), 'path' => $alert['path'] ?? null, 'since' => null, 'ok_since' => $at, 'closed_at' => $at, 'unsent' => false];
-            $this->table()->where('id', $row->id)->where('status', 'resolved')->update(['status' => AlertStatus::Closed, 'alert' => json_encode([...$alert, 'recovered' => [$recovery]]), 'evaluated_at' => Spyglass::stamp(Date::now())]);
+        // TODO: remove in 2.0.
+        foreach ($this->table()->useWritePdo()->where('status', 'resolved')->get() as $legacy) {
+            $alert = AlertRow::from($legacy)->alert;
+            $at = Spyglass::stamp(Date::parse($legacy->evaluated_at, 'UTC'));
+            $recovery = ['resolved' => $alert['resolved'], 'path' => $alert['path'], 'since' => null, 'ok_since' => $at, 'closed_at' => $at, 'unsent' => false];
+            $this->table()->where('id', $legacy->id)->where('status', 'resolved')->update(['status' => AlertStatus::Closed, 'alert' => json_encode([...$alert, 'recovered' => [$recovery]]), 'evaluated_at' => Spyglass::stamp(Date::now())]);
         }
     }
 
     /**
-     * Keys read as unknown: a pending key starts its grace period anew once it fails again, and a settling key its
-     * settling. A pending key keeps the notifications its cooldown counts from.
+     * Keys read as unknown: see `interruptKey()`.
      *
      * @param  list<string>  $conditions
      */
-    protected function unknown(array $conditions): void
+    protected function interrupt(array $conditions): void
     {
-        foreach ($this->table()->whereIn('condition', $conditions)->whereIn('status', [AlertStatus::Pending, AlertStatus::Failing])->get() as $row) {
-            $this->unknownKey($row);
+        foreach ($this->table()->whereIn('condition', $conditions)->where('status', '!=', AlertStatus::Closed)->get() as $row) {
+            $this->interruptKey(AlertRow::from($row));
         }
     }
 
-    protected function unknownKey(stdClass $row): void
+    /**
+     * A pending key starts its grace period anew once it fails again, and a settling key its settling.
+     */
+    protected function interruptKey(AlertRow $row): void
     {
-        /** @var StoredAlert $alert */
-        $alert = json_decode($row->alert, true);
-
-        if ($row->status === AlertStatus::Pending->value) {
-            // Kept without a cooldown: once it reads ok, the digest still reports how long it failed.
-            $this->table()->where('id', $row->id)->update(json_decode($row->notified, true) === []
-                ? ['alert' => json_encode([...$alert, 'unknown' => true])]
-                : ['status' => AlertStatus::Cooldown]);
-
-            return;
-        }
-
-        if (($alert['ok_since'] ?? null) !== null) {
-            $this->table()->where('id', $row->id)->update(['alert' => json_encode([...$alert, 'ok_since' => null])]);
+        if ($row->status === AlertStatus::Pending) {
+            // Without a cooldown to keep, it stays pending: once it reads ok, the digest still reports how long it failed.
+            $this->change($row, $row->notified === []
+                ? ['alert' => json_encode([...$row->alert, 'unknown' => true])]
+                : ['status' => AlertStatus::Closed]);
+        } elseif ($row->alert['ok_since'] !== null) {
+            $this->change($row, ['alert' => json_encode([...$row->alert, 'ok_since' => null])]);
         }
     }
 
@@ -272,17 +268,18 @@ class Monitor
         $rows = $this->rows($id);
 
         foreach ($rows as $key => $row) {
-            if ($row->status === AlertStatus::Cooldown->value && ! $this->cooling($row, $condition)) {
-                if ($this->drop($row)) {
-                    $rows->forget($key);
-                } else {
-                    // Kept for its recoveries, which the next save of the key must carry.
-                    $row->status = AlertStatus::Closed->value;
+            if (! $row->active() && ! $row->needed($condition->cooldown)) {
+                $rows->forget($key);
+
+                try {
+                    $this->forget($row);
+                } catch (Throwable $e) {
+                    $this->spyglass->report("Spyglass could not forget an alert of the {$id} condition", $e);
                 }
             }
         }
 
-        $open = array_values($rows->filter(fn (stdClass $row) => self::open($row))->keys()->map(strval(...))->all());
+        $open = array_values($rows->filter(fn (AlertRow $row) => $row->active())->keys()->map(strval(...))->all());
         $results = ($condition->evaluate)($open, Date::now()->subMinutes(self::WINDOW), self::LIMIT);
         $started = 0;
 
@@ -299,7 +296,7 @@ class Monitor
                 if ($alert === false) {
                     $rows->forget($key);
 
-                    if ($row !== null && self::open($row)) {
+                    if ($row !== null && $row->active()) {
                         $this->recover($row, $condition);
                     }
 
@@ -308,14 +305,13 @@ class Monitor
 
                 $severity = $alert->severity ?? $condition->severity;
                 $alert = $this->stored($alert, $severity, $id, $key);
-                /** @var StoredAlert|null $stored */
-                $stored = $row === null ? null : json_decode($row->alert, true);
+                $stored = $row?->alert;
                 $episode = $alert['episode'];
                 // A closed key failing again is a new alert.
-                $fresh = $row === null || ! self::open($row)
-                    || ($row->status === AlertStatus::Pending->value && (isset($stored['unknown']) || $this->gap($row)))
+                $fresh = $row === null || ! $row->active()
+                    || ($row->status === AlertStatus::Pending && (isset($row->alert['unknown']) || $this->gap($row)))
                     // Not to null: that is a resolution undone, with no occurrence since.
-                    || ($episode !== null && $episode !== ($stored['episode'] ?? null));
+                    || ($episode !== null && $episode !== $row->alert['episode']);
 
                 // Past the limit it stays unknown: a later run starts it.
                 if ($fresh && ++$started > self::LIMIT) {
@@ -325,35 +321,18 @@ class Monitor
                 $rows->forget($key);
                 // A key failing again keeps the recoveries the digest has yet to report.
                 $alert['recovered'] = $stored['recovered'] ?? [];
-                /** @var array<string, string> $notified */
-                $notified = $row === null || ($fresh && $condition->cooldown === null) ? [] : (array) json_decode($row->notified, true);
+                $notified = $row === null || ($fresh && $condition->cooldown === null) ? [] : $row->notified;
                 // An alert stored before `since` existed started by its first notification at the latest.
                 $alert['since'] = $fresh ? Spyglass::stamp(Date::now()) : ($stored['since'] ?? ($notified === [] ? Spyglass::stamp(Date::now()) : min($notified)));
 
-                if (($fresh || $row->status === AlertStatus::Pending->value) && ! $this->elapsed($alert['since'], $condition->grace)) {
+                if (($fresh || $row->status === AlertStatus::Pending) && ! AlertRow::elapsed($alert['since'], $condition->grace)) {
                     $this->save($id, $key, AlertStatus::Pending, $alert, $notified);
 
                     continue;
                 }
 
-                if ($severity === Severity::Immediate && ! $this->muted->has(Mutes::id($id, sha1($key)))) {
-                    foreach ($channels as $channel => $route) {
-                        $last = $notified[$channel] ?? null;
-
-                        if ($last !== null && $condition->cooldown !== null && ! $this->elapsed($last, $condition->cooldown)) {
-                            continue;
-                        }
-
-                        // Sent before this alert started: during a cooldown, which has expired since.
-                        $kind = $last === null || Date::parse($last, 'UTC')->lt(Date::parse($alert['since'], 'UTC'))
-                            ? NotificationKind::Failing
-                            : ($this->remind($last, $alert) ? NotificationKind::Reminder : null);
-
-                        if ($kind !== null && ! $this->mutedNow($id, $key) && $this->send($channel, $route, $id, $alert, $kind)) {
-                            // At the send: an occurrence during a slow run is not news to it.
-                            $notified[$channel] = Spyglass::stamp(Date::now());
-                        }
-                    }
+                if ($severity === Severity::Immediate) {
+                    $notified = $this->notify($id, $key, $condition, $alert, $notified, $channels);
                 }
 
                 $this->save($id, $key, AlertStatus::Failing, $alert, $notified);
@@ -365,134 +344,144 @@ class Monitor
 
         // Unknown on this run.
         foreach ($rows as $row) {
-            if (self::open($row)) {
-                $this->unknownKey($row);
+            if ($row->active()) {
+                $this->interruptKey($row);
             }
         }
     }
 
-    protected static function open(stdClass $row): bool
+    /**
+     * Sends an open alert to the channels it is due on.
+     *
+     * @param  StoredAlert  $alert
+     * @param  array<string, string>  $notified
+     * @param  array<string, mixed>  $channels
+     * @return array<string, string> `$notified`, with the channels told
+     */
+    protected function notify(string $id, string $key, Condition $condition, array $alert, array $notified, array $channels): array
     {
-        return in_array($row->status, [AlertStatus::Pending->value, AlertStatus::Failing->value], true);
+        $due = array_filter(Arr::map($channels, fn (mixed $route, string $channel) => $this->due($notified[$channel] ?? null, $alert, $condition)));
+
+        if ($due === [] || $this->muted($id, sha1($key))) {
+            return $notified;
+        }
+
+        foreach ($due as $channel => $kind) {
+            if ($this->send($channel, $channels[$channel], $id, $alert, $kind)) {
+                // At the send: an occurrence during a slow run is not news to it.
+                $notified[$channel] = Spyglass::stamp(Date::now());
+            }
+        }
+
+        return $notified;
+    }
+
+    /**
+     * What to send now on a channel last notified at `$last`, null for nothing.
+     *
+     * @param  StoredAlert  $alert
+     */
+    protected function due(?string $last, array $alert, Condition $condition): ?NotificationKind
+    {
+        if ($last !== null && $condition->cooldown !== null && ! AlertRow::elapsed($last, $condition->cooldown)) {
+            return null;
+        }
+
+        // Sent before this alert started: during a cooldown, which has expired since.
+        if ($last === null || Date::parse($last, 'UTC')->lt(Date::parse($alert['since'], 'UTC'))) {
+            return NotificationKind::Failing;
+        }
+
+        return $this->remind($last, $alert) ? NotificationKind::Reminder : null;
     }
 
     /**
      * Whether the run before this one skipped the key: a grace period or a settling never spans a gap.
      */
-    protected function gap(stdClass $row): bool
+    protected function gap(AlertRow $row): bool
     {
-        return Date::parse($row->evaluated_at, 'UTC')->lt(Date::now()->subSeconds(self::CONFIRM_WITHIN));
+        return Date::parse($row->evaluatedAt, 'UTC')->lt(Date::now()->subSeconds(self::MAX_GAP));
     }
 
     /**
-     * In whole minutes of the runs, which start at any second of their minute.
+     * A failing key settles for `SETTLE` minutes first, a pending one closes at once. A closed key is kept while needed,
+     * else forgotten.
      */
-    protected function elapsed(string $since, int $minutes): bool
+    protected function recover(AlertRow $row, Condition $condition): void
     {
-        return Date::parse($since, 'UTC')->startOfMinute()->addMinutes($minutes)->lte(Date::now()->startOfMinute());
-    }
-
-    /**
-     * A failing key settles for `SETTLE` minutes first, a pending one closes at once. A closed key is kept for the
-     * digest, or, when its condition counts events, while cooling down, else forgotten.
-     */
-    protected function recover(stdClass $row, Condition $condition): void
-    {
-        /** @var StoredAlert $alert */
-        $alert = json_decode($row->alert, true);
+        $alert = $row->alert;
         $now = Spyglass::stamp(Date::now());
 
-        if ($row->status === AlertStatus::Failing->value) {
-            if (($alert['ok_since'] ?? null) === null || $this->gap($row)) {
-                $this->table()->where('id', $row->id)->update(['alert' => json_encode([...$alert, 'ok_since' => $now]), 'evaluated_at' => $now]);
+        if ($row->status === AlertStatus::Failing) {
+            if ($alert['ok_since'] === null || $this->gap($row)) {
+                $this->change($row, ['alert' => json_encode([...$alert, 'ok_since' => $now]), 'evaluated_at' => $now]);
 
                 return;
             }
 
-            if (! $this->elapsed($alert['ok_since'], self::SETTLE)) {
-                $this->table()->where('id', $row->id)->update(['evaluated_at' => $now]);
+            if (! AlertRow::elapsed($alert['ok_since'], self::SETTLE)) {
+                $this->change($row, ['evaluated_at' => $now]);
 
                 return;
             }
         }
 
         if ($condition->recovery) {
-            $recovery = [
+            // Bounded as the closed keys are, when no digest ever reports them.
+            $kept = array_filter($alert['recovered'], fn (array $old) => Date::parse($old['closed_at'], 'UTC')->gte(Date::now()->subHours(self::KEEP_CLOSED)));
+            $alert['recovered'] = [...array_values($kept), [
                 'resolved' => $alert['resolved'],
                 'path' => $alert['path'],
-                'since' => $alert['since'] ?? null,
+                'since' => $alert['since'],
                 'ok_since' => $alert['ok_since'] ?? $now,
                 'closed_at' => $now,
-                'unsent' => ($alert['severity'] ?? Severity::Immediate->value) === Severity::Immediate->value && json_decode($row->notified, true) === [],
-            ];
-            // Bounded as the closed keys are, when no digest ever reports them.
-            $kept = array_filter($alert['recovered'] ?? [], fn (array $old) => Date::parse($old['closed_at'], 'UTC')->gte(Date::now()->subHours(self::FORGET_AFTER * 2)));
-            $alert = [...$alert, 'ok_since' => $recovery['ok_since'], 'recovered' => [...array_values($kept), $recovery]];
-            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed, 'alert' => json_encode($alert), 'evaluated_at' => $now]);
-        } elseif ($this->cooling($row, $condition)) {
-            $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Cooldown, 'evaluated_at' => $now]);
+                'unsent' => $alert['severity'] === Severity::Immediate->value && $row->notified === [],
+            ]];
+        }
+
+        if ($alert['recovered'] !== [] || $row->cooling($condition->cooldown)) {
+            $this->change($row, ['status' => AlertStatus::Closed, 'alert' => json_encode($alert), 'evaluated_at' => $now]);
         } else {
-            $this->drop($row);
+            $this->forget($row);
         }
     }
 
-    /**
-     * Forgets a key, unless it holds recoveries the digest has yet to report: it is then kept closed. Whether it was
-     * forgotten.
-     */
-    protected function drop(stdClass $row): bool
+    protected function forget(AlertRow $row): void
     {
-        /** @var StoredAlert $alert */
-        $alert = json_decode($row->alert, true);
+        $this->table()->where('id', $row->id)->delete();
+    }
 
-        if (($alert['recovered'] ?? []) === []) {
-            $this->table()->where('id', $row->id)->delete();
-
-            return true;
-        }
-
-        $this->table()->where('id', $row->id)->update(['status' => AlertStatus::Closed]);
-
-        return false;
+    /**
+     * @param  array<string, mixed>  $values
+     */
+    protected function change(AlertRow $row, array $values): void
+    {
+        $this->table()->where('id', $row->id)->update($values);
     }
 
     /**
      * Read again before a send: a key can be muted while a run evaluates.
      */
-    protected function mutedNow(string $id, string $key): bool
+    protected function muted(string $id, string $keyHash): bool
     {
-        try {
-            return app(Mutes::class)->muted($id, sha1($key));
-        } catch (Throwable) {
-            // As read at the start of the run, which reported the failure.
-            return $this->muted->has(Mutes::id($id, sha1($key)));
+        if ($this->muted->has(Mutes::id($id, $keyHash))) {
+            return true;
         }
-    }
 
-    /**
-     * Whether a channel was notified of the key within its condition's cooldown.
-     */
-    protected function cooling(stdClass $row, Condition $condition): bool
-    {
-        if ($condition->cooldown === null) {
+        try {
+            return app(Mutes::class)->muted($id, $keyHash);
+        } catch (Throwable) {
+            // The start of the run reported it.
             return false;
         }
-
-        foreach ((array) json_decode($row->notified, true) as $last) {
-            if (is_string($last) && ! $this->elapsed($last, $condition->cooldown)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
-     * @return Collection<string, stdClass>
+     * @return Collection<string, AlertRow>
      */
     protected function rows(string $condition): Collection
     {
-        return $this->table()->where('condition', $condition)->get()->keyBy('key');
+        return $this->table()->where('condition', $condition)->get()->map(AlertRow::from(...))->keyBy('key');
     }
 
     /**
@@ -572,6 +561,7 @@ class Monitor
             'severity' => $severity->value,
             'since' => null,
             'ok_since' => null,
+            'recovered' => [],
         ];
     }
 

@@ -16,8 +16,7 @@ use Throwable;
  *
  * @internal
  *
- * @phpstan-import-type StoredAlert from Monitor
- * @phpstan-import-type Recovery from Monitor
+ * @phpstan-import-type Recovery from AlertRow
  * @phpstan-import-type DigestRow from DigestNotification
  */
 class Digest
@@ -55,7 +54,8 @@ class Digest
             ->whereIn('condition', array_keys($conditions))
             ->orderBy('condition')
             ->orderBy('id')
-            ->get();
+            ->get()
+            ->map(AlertRow::from(...));
 
         try {
             $muted = app(Mutes::class)->active();
@@ -70,17 +70,16 @@ class Digest
         $reported = [];
 
         foreach ($rows as $row) {
-            /** @var StoredAlert $alert */
-            $alert = json_decode($row->alert, true);
+            $alert = $row->alert;
 
-            if ($row->status === AlertStatus::Failing->value) {
+            if ($row->status === AlertStatus::Failing) {
                 $open[] = self::row($alert['subject'], $alert['path'], array_filter([
-                    ($alert['since'] ?? null) === null ? null : 'since '.self::time($alert['since']),
-                    $muted->has(Mutes::id($row->condition, $row->key_hash)) ? 'muted' : null,
+                    $alert['since'] === null ? null : 'since '.self::time($alert['since']),
+                    $muted->has(Mutes::id($row->condition, $row->keyHash)) ? 'muted' : null,
                 ]));
             }
 
-            if (($alert['recovered'] ?? []) !== []) {
+            if ($alert['recovered'] !== []) {
                 $resolved[] = self::resolved($alert['recovered']);
                 $reported[$row->id] = array_column($alert['recovered'], 'closed_at');
             }
@@ -105,9 +104,15 @@ class Digest
         // Sent: a key left over is reported again by the next digest, never a reason to fail.
         foreach ($reported as $id => $closedAt) {
             try {
-                $this->forget($id, $closedAt);
+                $this->forget($id, $closedAt, $conditions);
             } catch (Throwable $e) {
                 $this->spyglass->report('Spyglass could not forget a recovery the digest reported', $e);
+                $connection = $this->spyglass->connection();
+
+                // Laravel leaves a transaction it could not commit open, and the next key could not start its own.
+                if ($connection->transactionLevel() === 0 && $connection->getPdo()->inTransaction()) {
+                    $connection->getPdo()->rollBack();
+                }
             }
         }
 
@@ -118,27 +123,27 @@ class Digest
      * Removes the recoveries reported, not one closed since the digest read them, and then a closed key left with none.
      *
      * @param  list<string>  $closedAt
+     * @param  array<string, Condition>  $conditions
      */
-    protected function forget(int $id, array $closedAt): void
+    protected function forget(int $id, array $closedAt, array $conditions): void
     {
         $connection = $this->spyglass->connection();
 
         // Retried when the database is locked, as SQLite is by a concurrent writer.
-        $connection->transaction(function () use ($connection, $id, $closedAt) {
+        $connection->transaction(function () use ($connection, $id, $closedAt, $conditions) {
             $row = $connection->table(Monitor::TABLE)->where('id', $id)->lockForUpdate()->first();
 
             if ($row === null) {
                 return;
             }
 
-            /** @var StoredAlert $alert */
-            $alert = json_decode($row->alert, true);
-            $left = array_values(array_filter($alert['recovered'] ?? [], fn (array $recovery) => ! in_array($recovery['closed_at'], $closedAt, true)));
+            $row = AlertRow::from($row);
+            $left = array_values(array_filter($row->alert['recovered'], fn (array $recovery) => ! in_array($recovery['closed_at'], $closedAt, true)));
 
-            if ($row->status === AlertStatus::Closed->value && $left === []) {
+            if (! $row->active() && $left === [] && ! $row->cooling($conditions[$row->condition]->cooldown)) {
                 $connection->table(Monitor::TABLE)->where('id', $id)->delete();
             } else {
-                $connection->table(Monitor::TABLE)->where('id', $id)->update(['alert' => json_encode([...$alert, 'recovered' => $left])]);
+                $connection->table(Monitor::TABLE)->where('id', $id)->update(['alert' => json_encode([...$row->alert, 'recovered' => $left])]);
             }
         }, 3);
     }

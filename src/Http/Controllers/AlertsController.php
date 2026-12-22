@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
+use Keepsuit\Spyglass\Alerts\AlertRow;
 use Keepsuit\Spyglass\Alerts\AlertStatus;
 use Keepsuit\Spyglass\Alerts\Monitor;
 use Keepsuit\Spyglass\Alerts\Mutes;
@@ -20,8 +21,6 @@ use Throwable;
  * digest links to.
  *
  * @internal
- *
- * @phpstan-import-type StoredAlert from Monitor
  */
 class AlertsController extends Controller
 {
@@ -38,7 +37,9 @@ class AlertsController extends Controller
         $rows = $this->spyglass->connection()->table(Monitor::TABLE)
             ->orderBy('condition')
             ->orderBy('id')
-            ->get();
+            ->get()
+            ->map(AlertRow::from(...));
+
         try {
             $mutes = $this->mutes->active();
         } catch (Throwable $e) {
@@ -46,12 +47,13 @@ class AlertsController extends Controller
             $mutes = new Collection;
         }
 
-        $alert = fn (stdClass $row) => $this->alert($row, $mutes->has(Mutes::id($row->condition, $row->key_hash)));
-        $open = $rows->where('status', AlertStatus::Failing->value)->map($alert)->values()->all();
+        $alert = fn (AlertRow $row) => $this->alert($row, $mutes->has(Mutes::id($row->condition, $row->keyHash)));
+        $open = $rows->filter(fn (AlertRow $row) => $row->status === AlertStatus::Failing)->map($alert)->values()->all();
         $conditions = app(Modules::class)->conditions()[0];
-        $cooling = $rows->where('status', AlertStatus::Cooldown->value)->map(fn (stdClass $row) => [
+        $cooling = $rows->filter(fn (AlertRow $row) => ! $row->active() && $row->cooling($conditions[$row->condition]->cooldown ?? null))->map(fn (AlertRow $row) => [
             ...$alert($row),
-            ...$this->cooldown($row, $conditions[$row->condition]->cooldown ?? null),
+            'notified_at' => $row->notifiedAt(),
+            'cooldown_until' => Spyglass::stamp(Date::parse($row->notifiedAt(), 'UTC')->addMinutes((int) $conditions[$row->condition]->cooldown)),
         ])->values()->all();
         $resolved = $rows->flatMap($this->recoveries(...))->values()->all();
         $muted = $mutes->map(fn (stdClass $mute) => (array) $mute)->values()->all();
@@ -127,59 +129,37 @@ class AlertsController extends Controller
     }
 
     /**
-     * When a cooling down key was last notified, and until when it is not sent again.
-     *
-     * @return array{notified_at: ?string, cooldown_until: ?string}
-     */
-    protected function cooldown(stdClass $row, ?int $minutes): array
-    {
-        $notified = array_filter((array) json_decode($row->notified, true), is_string(...));
-        $last = $notified === [] ? null : max($notified);
-
-        return [
-            'notified_at' => $last,
-            'cooldown_until' => $last === null || $minutes === null ? null : Spyglass::stamp(Date::parse($last, 'UTC')->addMinutes($minutes)),
-        ];
-    }
-
-    /**
      * The recoveries of a key the digest has yet to report, even while it fails again.
      *
      * @return list<array<string, mixed>>
      */
-    protected function recoveries(stdClass $row): array
+    protected function recoveries(AlertRow $row): array
     {
-        /** @var StoredAlert $alert */
-        $alert = json_decode($row->alert, true);
-
         return array_map(fn (array $recovery) => [
             'condition' => $row->condition,
             'key' => $row->key,
-            'key_hash' => $row->key_hash,
+            'key_hash' => $row->keyHash,
             'resolved' => $recovery['resolved'],
             'resolved_link' => Widget::link($recovery['resolved'], $recovery['path'] ?? ''),
             'since' => $recovery['since'],
             'ok_since' => $recovery['ok_since'],
-        ], $alert['recovered'] ?? []);
+        ], $row->alert['recovered']);
     }
 
     /**
      * @return array<string, mixed>
      */
-    protected function alert(stdClass $row, bool $muted): array
+    protected function alert(AlertRow $row, bool $muted): array
     {
-        /** @var StoredAlert $alert */
-        $alert = json_decode($row->alert, true);
-
         return [
             'condition' => $row->condition,
             'key' => $row->key,
-            'key_hash' => $row->key_hash,
-            'subject' => $alert['subject'],
-            'link' => Widget::link($alert['subject'], $alert['path'] ?? ''),
-            'severity' => $alert['severity'] ?? 'immediate',
-            'since' => $alert['since'] ?? null,
-            'ok_since' => $alert['ok_since'] ?? null,
+            'key_hash' => $row->keyHash,
+            'subject' => $row->alert['subject'],
+            'link' => Widget::link($row->alert['subject'], $row->alert['path'] ?? ''),
+            'severity' => $row->alert['severity'],
+            'since' => $row->alert['since'],
+            'ok_since' => $row->alert['ok_since'],
             'muted' => $muted,
         ];
     }
