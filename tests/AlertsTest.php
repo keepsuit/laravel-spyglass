@@ -2009,6 +2009,20 @@ describe('live channels', function () {
         $this->spyglassErrors = [];
     });
 
+    it('sends an alert without its buttons when Telegram refuses their links', function () {
+        Http::fake(['api.telegram.org/*' => fn ($request) => isset($request['reply_markup'])
+            ? Http::response(['description' => "Bad Request: inline keyboard button URL 'http://localhost/spyglass' is invalid: Wrong HTTP URL"], 400)
+            : Http::response(['result' => ['message_id' => 7]]), 'chat.googleapis.com/*' => Http::response([])]);
+
+        monitor();
+        AlertingModule::$results = ['api' => false];
+        monitorEveryMinute(7);
+
+        expect(($this->sent)('sendMessage'))->toHaveCount(2)
+            ->and(($this->sent)('editMessageText'))->toHaveCount(2)
+            ->and(($this->sent)('editMessageText')[1])->toMatchArray(['message_id' => 7])->not->toHaveKey('reply_markup');
+    });
+
     it('gives up on a message the chat refuses to edit', function () {
         Http::fake([...$this->telegram, '*/editMessageText' => Http::response(['description' => 'Bad Request: message to edit not found'], 400), 'chat.googleapis.com/*' => Http::response([])]);
 

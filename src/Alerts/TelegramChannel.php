@@ -2,6 +2,8 @@
 
 namespace Keepsuit\Spyglass\Alerts;
 
+use RuntimeException;
+
 /**
  * Posts to a chat as a Telegram bot, and edits the message once the alert resolves. The route is the bot's `token` and
  * the `chat` id.
@@ -33,13 +35,25 @@ class TelegramChannel extends LiveChannel
             $buttons[] = ['text' => $text, 'url' => $url];
         }
 
-        return $this->post("https://api.telegram.org/bot{$route['token']}/{$method}", [
+        $url = "https://api.telegram.org/bot{$route['token']}/{$method}";
+        $payload = [
             ...$payload,
             'chat_id' => $route['chat'],
             'text' => implode("\n", $this->html($notification)),
             'parse_mode' => 'HTML',
             'link_preview_options' => ['is_disabled' => true],
-            'reply_markup' => ['inline_keyboard' => $buttons === [] ? [] : [$buttons]],
-        ]);
+        ];
+
+        try {
+            return $this->post($url, [...$payload, 'reply_markup' => ['inline_keyboard' => $buttons === [] ? [] : [$buttons]]]);
+        } catch (RuntimeException $e) {
+            // Telegram refuses the whole message for a link to `localhost`, as with no `APP_URL`: an alert without
+            // buttons beats an alert lost.
+            if ($e->getCode() === 400 && str_contains($e->getMessage(), 'button URL')) {
+                return $this->post($url, $payload);
+            }
+
+            throw $e;
+        }
     }
 }

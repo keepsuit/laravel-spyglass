@@ -373,10 +373,10 @@ Telegram and Google Chat are live channels: when an alert resolves, the message 
 **Telegram.** The message is edited once the alert resolves.
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and set its token as `SPYGLASS_ALERTS_TELEGRAM_TOKEN`.
-2. Add the bot to the group and send `/start@your_bot` there.
+2. Add the bot to a group and send `/start@your_bot` there, or send it `/start` in a private chat.
 3. Open `https://api.telegram.org/bot<token>/getUpdates` and set the `chat.id` of that message, a negative number for a group, as `SPYGLASS_ALERTS_TELEGRAM_CHAT`.
 
-Without the token or the chat the channel is skipped. A group that becomes a supergroup gets another id. Telegram may refuse the links of an application at `localhost`: test it with a public `APP_URL`.
+Without the token or the chat the channel is skipped. A group that becomes a supergroup gets another id. Telegram refuses links to `localhost`: with such an `APP_URL` the messages have no buttons.
 
 **Google Chat.** An incoming webhook cannot edit a message, so the resolution is a reply in the thread of the alert: it notifies only who follows that thread or gets every message of the space. Each alert starts a thread of its own.
 
