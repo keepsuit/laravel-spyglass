@@ -1263,11 +1263,33 @@ describe('content', function () {
 
     it('links the mail to the dashboard page and its report for a coding agent', function () {
         $mail = exceptionAlert()->toMail(new AnonymousNotifiable);
+        $html = (string) $mail->render();
 
         expect($mail->subject)->toBe('[Shop] New exception: RuntimeException')
             ->and($mail->level)->toBe('error')
-            ->and($mail->introLines)->toBe(['Boom', 'Location: app/Foo.php:1', 'Report for a coding agent: http://localhost/spyglass/api/exceptions/'.str_repeat('a', 40).'?format=agent-markdown'])
-            ->and($mail->actionUrl)->toBe('http://localhost/spyglass/exceptions/'.str_repeat('a', 40));
+            ->and($html)->toContain('New exception: RuntimeException</h1>', 'Boom', 'Location: app/Foo.php:1')
+            ->and($html)->toContain('href="http://localhost/spyglass/exceptions/'.str_repeat('a', 40).'"')
+            ->and($html)->toContain('href="http://localhost/spyglass/api/exceptions/'.str_repeat('a', 40).'?format=agent-markdown"')
+            ->and($html)->toContain('href="http://localhost/spyglass/alerts"');
+    });
+
+    it('shows a message in the mail as it is, never as markup', function () {
+        $message = 'Undefined __key__ [reset](https://evil.test) <b>now</b>';
+        $alert = new AlertNotification([...exceptionAlert()->alert, 'subject' => $message, 'lines' => [$message]], NotificationKind::Failing);
+        $digest = new DigestNotification([$message], ["Critical log: first\n\n[reset](https://evil.test)"], [$message], 0);
+
+        foreach ([$alert, $digest] as $notification) {
+            expect((string) $notification->toMail(new AnonymousNotifiable)->render())
+                ->toContain('Undefined __key__ [reset](https://evil.test) &lt;b&gt;now&lt;/b&gt;')
+                ->not->toContain('href="https://evil.test"');
+        }
+    });
+
+    it('lists the digest in the mail by section, without the empty ones', function () {
+        $html = (string) (new DigestNotification(['Queue stuck: emails'], [], ['Queue no longer stuck: default'], 1))->toMail(new AnonymousNotifiable)->render();
+
+        expect($html)->toContain('Daily digest: 1 open, 1 resolved</h1>', 'Queue stuck: emails</li>', 'Queue no longer stuck: default</li>', '1 muted key,', 'href="http://localhost/spyglass/alerts"')
+            ->not->toContain('Last 24 hours');
     });
 
     it('builds a slack message with the details and the links', function () {
@@ -1288,7 +1310,7 @@ describe('content', function () {
         monitor();
 
         Notification::assertSentOnDemand(AlertNotification::class, function (AlertNotification $notification) {
-            $sent = json_encode([$notification->toArray(new AnonymousNotifiable), $notification->toMail(new AnonymousNotifiable)->toArray()]);
+            $sent = json_encode([$notification->toArray(new AnonymousNotifiable), (string) $notification->toMail(new AnonymousNotifiable)->render()]);
 
             return str_contains($sent, 'Boom') && ! str_contains($sent, 'Secret') && ! str_contains($sent, 'secret');
         });
@@ -1317,8 +1339,8 @@ describe('custom modules', function () {
         $this->artisan('spyglass:digest')->assertSuccessful();
 
         expect(sentAlerts())->toBe(['[Shop] Deploy failed: api', '[Shop] Deploy failed: api'])
-            ->and(sentDigest()->open)->toBe(['Deploy failed: api'])
-            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (2 times, failed for ~4m in total, first from 2026-03-01 12:00:00 UTC, 1 not notified)'])
+            ->and(sentDigest()->open)->toBe(['Deploy failed: api (since Mar 1, 12:11 UTC)'])
+            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (2 times, failed for ~4m in total, first from Mar 1, 12:00 UTC, 1 not notified)'])
             ->and(alertRow('alerting.down')->status)->toBe('failing')
             ->and(json_decode(alertRow('alerting.down')->alert, true)['recovered'])->toBe([]);
     });
@@ -1346,7 +1368,7 @@ describe('custom modules', function () {
         Notification::fake();
         $this->artisan('spyglass:digest')->assertSuccessful();
 
-        expect(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~1m from 2026-03-01 12:09:00 UTC, not notified)'])
+        expect(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~1m from Mar 1, 12:09 UTC, not notified)'])
             ->and(alertRow('alerting.down'))->toBeNull();
     });
 
@@ -1371,7 +1393,7 @@ describe('custom modules', function () {
         $this->artisan('spyglass:digest')->assertSuccessful();
 
         expect(sentAlerts())->toBe(['[Shop] Deploy failed: api', '[Shop] Deploy failed: api'])
-            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~3m from 2026-03-01 12:00:00 UTC)'])
+            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~3m from Mar 1, 12:00 UTC)'])
             ->and((new Condition('down', fn () => [], cooldown: 60))->cooldown)->toBeNull();
     });
 
@@ -1514,7 +1536,7 @@ describe('custom modules', function () {
         $this->artisan('spyglass:digest')->assertSuccessful();
 
         expect(sentAlerts())->toBe(['[Shop] Deploy failed: api'])
-            ->and(sentDigest()->open)->toBe(['Deploy failed: api'])
+            ->and(sentDigest()->open)->toBe(['Deploy failed: api (since Mar 1, 12:00 UTC)'])
             ->and(collect($this->spyglassErrors)->pluck('message')->unique()->values()->all())->each->toStartWith('Spyglass could not');
         $this->spyglassErrors = [];
     });
@@ -1997,12 +2019,12 @@ describe('digest', function () {
         $this->artisan('spyglass:digest')->assertSuccessful();
         $digest = sentDigest();
 
-        expect($digest->open)->toBe(['Deploy failed: api (muted)', 'Scheduled task failed: backup:run'])
+        expect($digest->open)->toBe(['Deploy failed: api (since Mar 1, 12:00 UTC, muted)', 'Scheduled task failed: backup:run (since Mar 1, 12:00 UTC)'])
             ->and($digest->counts)->toBe(['backup:run: 1 failed run', 'App\Jobs\SendInvoice: 1 failed job'])
-            ->and($digest->resolved)->toBe(['Deploy recovered: web (failed for <1s from 2026-03-01 12:00:00 UTC)'])
+            ->and($digest->resolved)->toBe(['Deploy recovered: web (failed for <1s from Mar 1, 12:00 UTC)'])
             ->and($digest->muted)->toBe(1)
             ->and($digest->subject())->toBe('[Shop] Spyglass daily digest: 2 open, 1 resolved')
-            ->and($digest->toMail(new AnonymousNotifiable)->actionUrl)->toBe('http://localhost/spyglass/alerts')
+            ->and($digest->url())->toBe('http://localhost/spyglass/alerts')
             ->and(DB::table('spyglass_alerts')->pluck('status')->all())->toBe(['failing', 'failing']);
     });
 
@@ -2017,7 +2039,7 @@ describe('digest', function () {
         $this->artisan('spyglass:digest')->assertSuccessful();
 
         expect(sentAlerts())->toBe([])
-            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~2m from 2026-03-01 12:00:00 UTC, not notified)']);
+            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~2m from Mar 1, 12:00 UTC, not notified)']);
     });
 
     it('lists a key that recovered within its grace period after an unknown reading', function () {
@@ -2033,7 +2055,7 @@ describe('digest', function () {
         $this->artisan('spyglass:digest')->assertSuccessful();
 
         expect(sentAlerts())->toBe([])
-            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~4m from 2026-03-01 12:00:00 UTC, not notified)'])
+            ->and(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~4m from Mar 1, 12:00 UTC, not notified)'])
             ->and(alertRow('alerting.down'))->toBeNull();
     });
 
@@ -2050,7 +2072,7 @@ describe('digest', function () {
 
         $this->artisan('spyglass:digest')->assertSuccessful();
 
-        expect(sentDigest()->resolved)->toBe(['Deploy recovered: api (10 times, failed for ~10m in total, first from 2026-03-01 12:00:00 UTC, not notified)'])
+        expect(sentDigest()->resolved)->toBe(['Deploy recovered: api (10 times, failed for ~10m in total, first from Mar 1, 12:00 UTC, not notified)'])
             ->and(alertRow('alerting.down'))->toBeNull();
     });
 
@@ -2062,7 +2084,7 @@ describe('digest', function () {
 
         $this->artisan('spyglass:digest')->assertSuccessful();
 
-        expect(sentDigest()->open)->toBe(['Deploy failed: api (muted)'])
+        expect(sentDigest()->open)->toBe(['Deploy failed: api (since Mar 1, 12:00 UTC, muted)'])
             ->and(sentDigest()->counts)->toBe([])
             ->and(sentDigest()->resolved)->toBe([]);
     });
@@ -2078,7 +2100,7 @@ describe('digest', function () {
 
         $this->artisan('spyglass:digest')->assertSuccessful();
 
-        expect(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~2m from 2026-03-01 13:00:00 CET, not notified)']);
+        expect(sentDigest()->resolved)->toBe(['Deploy recovered: api (failed for ~2m from Mar 1, 13:00 CET, not notified)']);
     });
 
     it('is skipped when there is nothing to report, even with muted keys', function () {

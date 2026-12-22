@@ -35,7 +35,12 @@ class DigestNotification extends Notification
 
     public function subject(): string
     {
-        return '['.config('app.name').'] Spyglass daily digest: '.count($this->open).' open, '.count($this->resolved).' resolved';
+        return '['.config('app.name').'] Spyglass '.$this->heading();
+    }
+
+    protected function heading(): string
+    {
+        return 'daily digest: '.count($this->open).' open, '.count($this->resolved).' resolved';
     }
 
     /**
@@ -48,22 +53,11 @@ class DigestNotification extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
-        $mail = (new MailMessage)->subject($this->subject())->greeting($this->subject());
-
-        foreach (['Open alerts' => $this->open, 'Last 24 hours' => $this->counts, 'Resolved since the last digest' => $this->resolved] as $title => $lines) {
-            if ($lines !== []) {
-                $mail->line("**{$title}**")->lines($lines);
-            }
-        }
-
-        if ($this->muted > 0) {
-            $mail->line("Muted keys: {$this->muted}");
-        }
-
-        if (($url = $this->url()) !== null) {
-            $mail->action('Open the alerts', $url);
-        }
-
-        return $mail;
+        return (new MailMessage)->subject($this->subject())->markdown('spyglass::mail.digest', [
+            'heading' => ucfirst($this->heading()),
+            'sections' => array_filter(['Open alerts' => $this->open, 'Last 24 hours' => $this->counts, 'Resolved since the last digest' => $this->resolved]),
+            'muted' => $this->muted,
+            'url' => $this->url(),
+        ]);
     }
 }

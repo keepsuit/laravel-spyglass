@@ -73,7 +73,10 @@ class Digest
             $alert = json_decode($row->alert, true);
 
             if ($row->status === AlertStatus::Failing->value) {
-                $open[] = $alert['subject'].($muted->has(Mutes::id($row->condition, $row->key_hash)) ? ' (muted)' : '');
+                $open[] = self::line($alert['subject'], array_filter([
+                    ($alert['since'] ?? null) === null ? null : 'since '.self::time($alert['since']),
+                    $muted->has(Mutes::id($row->condition, $row->key_hash)) ? 'muted' : null,
+                ]));
             }
 
             if (($alert['recovered'] ?? []) !== []) {
@@ -153,8 +156,7 @@ class Digest
 
         if ($timed !== []) {
             $seconds = array_sum(array_map(fn (array $recovery) => Date::parse($recovery['since'], 'UTC')->diffInSeconds(Date::parse($recovery['ok_since'], 'UTC')), $timed));
-            $timezone = config('spyglass.alerts.digest.timezone') ?? config('app.timezone');
-            $details[] = 'failed for '.Text::interval($seconds).($times > 1 ? ' in total, first' : '').' from '.Date::parse($timed[0]['since'], 'UTC')->setTimezone((string) $timezone)->format('Y-m-d H:i:s T');
+            $details[] = 'failed for '.Text::interval($seconds).($times > 1 ? ' in total, first' : '').' from '.self::time($timed[0]['since']);
         }
 
         $unsent = count(array_filter($recoveries, fn (array $recovery) => $recovery['unsent']));
@@ -163,6 +165,21 @@ class Digest
             $details[] = $unsent === $times ? 'not notified' : "{$unsent} not notified";
         }
 
-        return $recoveries[$times - 1]['resolved'].($details === [] ? '' : ' ('.implode(', ', $details).')');
+        return self::line($recoveries[$times - 1]['resolved'], $details);
+    }
+
+    /**
+     * @param  array<string>  $details
+     */
+    protected static function line(string $text, array $details): string
+    {
+        return $text.($details === [] ? '' : ' ('.implode(', ', $details).')');
+    }
+
+    protected static function time(string $utc): string
+    {
+        $timezone = config('spyglass.alerts.digest.timezone') ?? config('app.timezone');
+
+        return Date::parse($utc, 'UTC')->setTimezone((string) $timezone)->format('M j, H:i T');
     }
 }
