@@ -1,0 +1,1 @@
+<p style="margin: 24px 0 12px; padding-bottom: 6px; border-bottom: 1px solid #e3e5e8; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #71767c;">{{ $text }}</p>

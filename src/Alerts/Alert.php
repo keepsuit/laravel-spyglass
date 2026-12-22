@@ -6,8 +6,8 @@ use Closure;
 use DateTimeInterface;
 
 /**
- * What a `Condition` reports for a failing key. Spyglass keeps only the first line of `subject`, `resolved` and each of
- * the first 10 `lines`, clipped to 200 characters: alerts end up in mailboxes and chats, never a trace. A blank subject
+ * What a `Condition` reports for a failing key. Spyglass keeps only the first line of `subject`, `resolved`, `message` and
+ * each of the first 10 `lines`, clipped to 200 characters: alerts end up in mailboxes and chats, never a trace. A blank subject
  * becomes `{module}.{condition}: {key}`. A `path` or `prompt` with whitespace or over 2,048 characters is dropped.
  *
  * @experimental
@@ -23,6 +23,7 @@ final readonly class Alert
      * @param  ?string  $episode  changes when the failure is a new one although the key never read ok in between
      * @param  ?DateTimeInterface  $activeAt  the last time the failure showed, when known: no reminder without a new one
      * @param  ?Severity  $severity  for this key, in place of its condition's
+     * @param  ?string  $message  the error's own words, such as an exception's, before the `$lines`
      */
     public function __construct(
         public string $subject,
@@ -33,6 +34,7 @@ final readonly class Alert
         public ?string $episode = null,
         public ?DateTimeInterface $activeAt = null,
         public ?Severity $severity = null,
+        public ?string $message = null,
     ) {}
 
     /**

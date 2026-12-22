@@ -18,6 +18,7 @@ use Throwable;
  *
  * @phpstan-import-type StoredAlert from Monitor
  * @phpstan-import-type Recovery from Monitor
+ * @phpstan-import-type DigestRow from DigestNotification
  */
 class Digest
 {
@@ -73,7 +74,7 @@ class Digest
             $alert = json_decode($row->alert, true);
 
             if ($row->status === AlertStatus::Failing->value) {
-                $open[] = self::line($alert['subject'], array_filter([
+                $open[] = self::row($alert['subject'], $alert['path'], array_filter([
                     ($alert['since'] ?? null) === null ? null : 'since '.self::time($alert['since']),
                     $muted->has(Mutes::id($row->condition, $row->key_hash)) ? 'muted' : null,
                 ]));
@@ -147,8 +148,9 @@ class Digest
      * recover within its grace period.
      *
      * @param  non-empty-list<Recovery>  $recoveries  oldest first
+     * @return DigestRow
      */
-    protected static function resolved(array $recoveries): string
+    protected static function resolved(array $recoveries): array
     {
         $times = count($recoveries);
         $details = $times > 1 ? ["{$times} times"] : [];
@@ -165,15 +167,16 @@ class Digest
             $details[] = $unsent === $times ? 'not notified' : "{$unsent} not notified";
         }
 
-        return self::line($recoveries[$times - 1]['resolved'], $details);
+        return self::row($recoveries[$times - 1]['resolved'], $recoveries[$times - 1]['path'] ?? null, $details);
     }
 
     /**
      * @param  array<string>  $details
+     * @return DigestRow
      */
-    protected static function line(string $text, array $details): string
+    protected static function row(string $title, ?string $path, array $details): array
     {
-        return $text.($details === [] ? '' : ' ('.implode(', ', $details).')');
+        return ['title' => $title, 'note' => $details === [] ? null : implode(', ', $details), 'path' => $path];
     }
 
     protected static function time(string $utc): string

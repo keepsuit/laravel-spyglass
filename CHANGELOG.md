@@ -40,7 +40,8 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 - **Alerts page** in the dashboard, with the open alerts, the keys recently alerted and cooling down, those resolved since the last digest and the muted keys, each with the mute actions, and the `spyglass_alerts`, `spyglass_mute_alert` and `spyglass_unmute_alert` WebMCP tools.
 - **Daily digest**, `spyglass:digest`, at `alerts.digest.at` in `alerts.digest.timezone`.
 - `queue.stuck` alerts link to the status report for a coding agent.
-- The mail of an alert links to the Alerts page, to mute its key, and shows its text as it is, without reading it as Markdown.
+- **New mails** for the alerts and the digest, with a layout of their own: the error as code, the details in a table, links to the report for a coding agent and to the Alerts page, to mute the key. Their text is shown as it is, never read as Markdown. They no longer use the application's `mail` components or theme.
+- `Alert` takes a `message`, the error's own words, shown as code in the mail.
 - `Widget::action()` takes a `menu`: the actions with the same one share a dropdown.
 
 ### Changed

@@ -431,11 +431,11 @@ class ExceptionsModule extends Module
                 subject: ($resolvedAt === null ? 'New' : 'Reopened')." exception: {$class}",
                 resolved: "Exception resolved: {$class}",
                 lines: array_values(array_filter([
-                    Text::firstLine(data_get($group, 'message')),
                     $file === null ? null : 'Location: '.$file.':'.data_get($group, 'line'),
                     'Occurrences: '.data_get($group, 'count'),
                     'Last seen: '.Text::datetime(data_get($group, 'last_seen_at')),
                 ])),
+                message: data_get($group, 'message'),
                 path: 'exceptions/'.rawurlencode($fingerprint),
                 prompt: 'exceptions/'.rawurlencode($fingerprint).'?format=agent-markdown',
                 // The resolution it reopened: another one means it was resolved and reopened again.
