@@ -11,7 +11,8 @@ use stdClass;
  * @internal
  *
  * @phpstan-type Recovery array{resolved: string, path: ?string, since: ?string, ok_since: string, closed_at: string, unsent: bool}
- * @phpstan-type StoredAlert array{subject: string, resolved: string, message: ?string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity: string, since: ?string, ok_since: ?string, recovered: list<Recovery>, messages: array<string, list<string>>, unknown?: true}
+ * @phpstan-type Closing array{resolved: string, path: ?string, since: ?string, ok_since: string, closed_at: string, messages: array<string, list<string>>}
+ * @phpstan-type StoredAlert array{subject: string, resolved: string, message: ?string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity: string, since: ?string, ok_since: ?string, recovered: list<Recovery>, messages: array<string, list<string>>, closing: list<Closing>, unknown?: true}
  */
 final readonly class AlertRow
 {
@@ -38,7 +39,7 @@ final readonly class AlertRow
         /** @var StoredAlert $alert */
         $alert = [
             ...['subject' => $fallback, 'resolved' => $fallback, 'message' => null, 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null],
-            ...['severity' => Severity::Immediate->value, 'since' => null, 'ok_since' => null, 'recovered' => [], 'messages' => []],
+            ...['severity' => Severity::Immediate->value, 'since' => null, 'ok_since' => null, 'recovered' => [], 'messages' => [], 'closing' => []],
             ...$alert,
         ];
 
@@ -69,7 +70,7 @@ final readonly class AlertRow
      */
     public function needed(?int $cooldown): bool
     {
-        return (($this->alert['recovered'] !== [] || $this->alert['messages'] !== []) && Date::parse($this->evaluatedAt, 'UTC')->gte(Date::now()->subHours(Monitor::KEEP_CLOSED)))
+        return (($this->alert['recovered'] !== [] || $this->alert['closing'] !== []) && Date::parse($this->evaluatedAt, 'UTC')->gte(Date::now()->subHours(Monitor::KEEP_CLOSED)))
             || $this->cooling($cooldown);
     }
 

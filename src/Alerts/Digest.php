@@ -107,12 +107,6 @@ class Digest
                 $this->forget($id, $closedAt, $conditions);
             } catch (Throwable $e) {
                 $this->spyglass->report('Spyglass could not forget a recovery the digest reported', $e);
-                $connection = $this->spyglass->connection();
-
-                // Laravel leaves a transaction it could not commit open, and the next key could not start its own.
-                if ($connection->transactionLevel() === 0 && $connection->getPdo()->inTransaction()) {
-                    $connection->getPdo()->rollBack();
-                }
             }
         }
 
@@ -129,8 +123,7 @@ class Digest
     {
         $connection = $this->spyglass->connection();
 
-        // Retried when the database is locked, as SQLite is by a concurrent writer.
-        $connection->transaction(function () use ($connection, $id, $closedAt, $conditions) {
+        app(Monitor::class)->transaction(function () use ($connection, $id, $closedAt, $conditions) {
             $row = $connection->table(Monitor::TABLE)->where('id', $id)->lockForUpdate()->first();
 
             if ($row === null) {
@@ -140,12 +133,12 @@ class Digest
             $row = AlertRow::from($row);
             $left = array_values(array_filter($row->alert['recovered'], fn (array $recovery) => ! in_array($recovery['closed_at'], $closedAt, true)));
 
-            if (! $row->active() && $left === [] && $row->alert['messages'] === [] && ! $row->cooling($conditions[$row->condition]->cooldown)) {
+            if (! $row->active() && $left === [] && $row->alert['closing'] === [] && ! $row->cooling($conditions[$row->condition]->cooldown)) {
                 $connection->table(Monitor::TABLE)->where('id', $id)->delete();
             } else {
                 $connection->table(Monitor::TABLE)->where('id', $id)->update(['alert' => json_encode([...$row->alert, 'recovered' => $left])]);
             }
-        }, 3);
+        });
     }
 
     /**

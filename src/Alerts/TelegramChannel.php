@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Alerts;
 
 use RuntimeException;
+use SensitiveParameter;
 
 /**
  * Posts to a chat as a Telegram bot, and edits the message once the alert resolves. The route is the bot's `token` and
@@ -12,12 +13,12 @@ use RuntimeException;
  */
 class TelegramChannel extends LiveChannel
 {
-    public function send(mixed $route, AlertNotification $notification): string
+    public function send(#[SensitiveParameter] mixed $route, AlertNotification $notification): string
     {
         return (string) data_get($this->call('sendMessage', (array) $route, $notification), 'result.message_id');
     }
 
-    public function resolve(mixed $route, string $message, AlertNotification $notification): void
+    public function resolve(#[SensitiveParameter] mixed $route, string $message, AlertNotification $notification): void
     {
         $this->call('editMessageText', (array) $route, $notification, ['message_id' => (int) $message]);
     }
@@ -27,7 +28,7 @@ class TelegramChannel extends LiveChannel
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    protected function call(string $method, array $route, AlertNotification $notification, array $payload = []): array
+    protected function call(string $method, #[SensitiveParameter] array $route, AlertNotification $notification, array $payload = []): array
     {
         $buttons = [];
 

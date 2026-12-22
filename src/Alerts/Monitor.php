@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Alerts;
 
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Database\Query\Builder;
@@ -15,6 +16,7 @@ use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
 use Keepsuit\Spyglass\Support\Text;
+use SensitiveParameter;
 use stdClass;
 use Throwable;
 
@@ -25,6 +27,7 @@ use Throwable;
  * notification: the digest reports it, and a live channel marks its message. A condition is stored as `{module}.{name}`.
  *
  * @phpstan-import-type StoredAlert from AlertRow
+ * @phpstan-import-type Closing from AlertRow
  *
  * @internal
  */
@@ -46,6 +49,9 @@ class Monitor
     /** Seconds a run sends for: the next run sends the rest. */
     protected const int SEND_FOR = 240;
 
+    /** Failures after which a channel waits for the next run: its timeouts would use up the time of the others. */
+    protected const int GIVE_UP_AFTER = 3;
+
     /** Hours after which a key its condition no longer reports is forgotten. */
     protected const int FORGET_AFTER = 24;
 
@@ -63,6 +69,9 @@ class Monitor
 
     protected ?CarbonInterface $deadline = null;
 
+    /** @var array<string, int> failures by channel, on this run */
+    protected array $failures = [];
+
     public function __construct(protected Spyglass $spyglass)
     {
         $this->muted = new Collection;
@@ -77,6 +86,7 @@ class Monitor
         }
 
         $this->deadline = Date::now()->addSeconds(self::SEND_FOR);
+        $this->failures = [];
         $lock = $this->lock();
 
         if ($lock === false) {
@@ -132,7 +142,7 @@ class Monitor
     /**
      * @param  array<string, mixed>  $channels
      */
-    protected function evaluate(array $channels): void
+    protected function evaluate(#[SensitiveParameter] array $channels): void
     {
         [$conditions, $failures] = app(Modules::class)->conditions();
         $failed = array_map(fn (string $module) => "{$module}.", array_keys($failures));
@@ -233,7 +243,7 @@ class Monitor
     public function closeLegacy(): void
     {
         // TODO: remove in 2.0.
-        foreach ($this->table()->useWritePdo()->where('status', 'resolved')->get() as $legacy) {
+        foreach ($this->table()->where('status', 'resolved')->get() as $legacy) {
             $alert = AlertRow::from($legacy)->alert;
             $at = Spyglass::stamp(Date::parse($legacy->evaluated_at, 'UTC'));
             $recovery = ['resolved' => $alert['resolved'], 'path' => $alert['path'], 'since' => null, 'ok_since' => $at, 'closed_at' => $at, 'unsent' => false];
@@ -272,7 +282,7 @@ class Monitor
      * @param  string  $id  `{module}.{name}`
      * @param  array<string, mixed>  $channels
      */
-    protected function update(string $id, Condition $condition, array $channels): void
+    protected function update(string $id, Condition $condition, #[SensitiveParameter] array $channels): void
     {
         $rows = $this->rows($id);
 
@@ -330,6 +340,7 @@ class Monitor
                 $rows->forget($key);
                 // A key failing again keeps the recoveries the digest has yet to report.
                 $alert['recovered'] = $stored['recovered'] ?? [];
+                $alert['closing'] = $stored['closing'] ?? [];
                 $alert['messages'] = $stored['messages'] ?? [];
                 $notified = $row === null || ($fresh && $condition->cooldown === null) ? [] : $row->notified;
                 // An alert stored before `since` existed started by its first notification at the latest.
@@ -368,7 +379,7 @@ class Monitor
      * @param  array<string, mixed>  $channels
      * @return array{array<string, string>, array<string, list<string>>} `$notified` and the messages of `$alert`, with the channels told
      */
-    protected function notify(string $id, string $key, Condition $condition, array $alert, array $notified, array $channels): array
+    protected function notify(string $id, string $key, Condition $condition, array $alert, array $notified, #[SensitiveParameter] array $channels): array
     {
         $messages = $alert['messages'];
         $due = array_filter(Arr::map($channels, fn (mixed $route, string $channel) => $this->due($notified[$channel] ?? null, $alert, $condition)));
@@ -459,7 +470,13 @@ class Monitor
             ]];
         }
 
-        if ($alert['recovered'] !== [] || $alert['messages'] !== [] || $row->cooling($condition->cooldown)) {
+        if ($alert['messages'] !== []) {
+            // With what they say, as the key can fail again before they are marked.
+            $alert['closing'][] = [...Arr::only($alert, ['resolved', 'path', 'since', 'messages']), 'ok_since' => $alert['ok_since'] ?? $now, 'closed_at' => $now];
+            $alert['messages'] = [];
+        }
+
+        if ($alert['recovered'] !== [] || $alert['closing'] !== [] || $row->cooling($condition->cooldown)) {
             $this->change($row, ['status' => AlertStatus::Closed, 'alert' => json_encode($alert), 'evaluated_at' => $now]);
         } else {
             $this->forget($row);
@@ -467,56 +484,109 @@ class Monitor
     }
 
     /**
-     * Marks the messages of the closed keys as resolved on their live channel, again on the next runs while it fails.
+     * Marks the messages of the closed alerts as resolved on their live channel, again on the next runs while it fails or
+     * is not configured.
      *
      * @param  list<string>  $conditions
      * @param  array<string, mixed>  $channels
      */
-    protected function resolve(array $conditions, array $channels): void
+    protected function resolve(array $conditions, #[SensitiveParameter] array $channels): void
     {
-        foreach ($this->table()->whereIn('condition', $conditions)->where('status', AlertStatus::Closed)->get()->map(AlertRow::from(...)) as $row) {
-            if ($row->alert['messages'] === []) {
+        foreach ($this->table()->whereIn('condition', $conditions)->get()->map(AlertRow::from(...)) as $row) {
+            if ($row->alert['closing'] === []) {
                 continue;
             }
 
-            $left = [];
-
-            foreach ($row->alert['messages'] as $channel => $messages) {
-                foreach ($messages as $message) {
-                    if (isset($channels[$channel]) && ! $this->resolveMessage($channel, $channels[$channel], $message, $row)) {
-                        $left[$channel][] = $message;
-                    }
-                }
+            if ($this->late()) {
+                return;
             }
 
-            // Read again: the digest can have reported its recoveries meanwhile.
-            $this->spyglass->connection()->transaction(function () use ($row, $left) {
-                $fresh = $this->table()->where('id', $row->id)->lockForUpdate()->first();
+            try {
+                // Before they are marked, else a database that then refuses the write has them marked on every run.
+                $this->close($row, []);
+                $left = [];
 
-                if ($fresh !== null) {
-                    $this->change($row, ['alert' => json_encode([...AlertRow::from($fresh)->alert, 'messages' => $left])]);
+                foreach ($row->alert['closing'] as $closing) {
+                    if (Date::parse($closing['closed_at'], 'UTC')->lt(Date::now()->subHours(self::KEEP_CLOSED))) {
+                        continue;
+                    }
+
+                    $messages = array_filter(Arr::map($closing['messages'], fn (array $messages, string $channel) => array_values(array_filter(
+                        $messages,
+                        fn (string $message) => ! isset($channels[$channel]) || ! $this->resolveMessage($channel, $channels[$channel], $message, $row->condition, [...$row->alert, ...$closing]),
+                    ))));
+
+                    if ($messages !== []) {
+                        $left[] = [...$closing, 'messages' => $messages];
+                    }
                 }
-            }, 3);
+
+                if ($left !== []) {
+                    $this->close($row, $left);
+                }
+            } catch (Throwable $e) {
+                // The next messages must still be marked.
+                $this->spyglass->report("Spyglass could not update the resolved messages of the {$row->condition} condition", $e);
+            }
+        }
+    }
+
+    /**
+     * @param  list<Closing>  $closing
+     */
+    protected function close(AlertRow $row, array $closing): void
+    {
+        $this->transaction(function () use ($row, $closing) {
+            // Read again: the digest can have reported its recoveries meanwhile.
+            $fresh = $this->table()->where('id', $row->id)->lockForUpdate()->first();
+
+            if ($fresh !== null) {
+                $this->change($row, ['alert' => json_encode([...AlertRow::from($fresh)->alert, 'closing' => $closing])]);
+            }
+        });
+    }
+
+    /**
+     * Retried when the database is locked, as SQLite is by a concurrent writer.
+     *
+     * @param  Closure(): void  $callback
+     */
+    public function transaction(Closure $callback): void
+    {
+        $connection = $this->spyglass->connection();
+
+        try {
+            $connection->transaction($callback, 3);
+        } catch (Throwable $e) {
+            // Laravel leaves a transaction it could not commit open, and the next one could not start.
+            if ($connection->transactionLevel() === 0 && $connection->getPdo()->inTransaction()) {
+                $connection->getPdo()->rollBack();
+            }
+
+            throw $e;
         }
     }
 
     /**
      * Whether it is done with, also when the chat refuses it, as for a message someone deleted.
+     *
+     * @param  StoredAlert  $alert
      */
-    protected function resolveMessage(string $channel, mixed $route, string $message, AlertRow $row): bool
+    protected function resolveMessage(string $channel, #[SensitiveParameter] mixed $route, string $message, string $condition, array $alert): bool
     {
-        if ($this->late()) {
+        if ($this->late() || $this->gaveUp($channel)) {
             return false;
         }
 
         try {
-            LiveChannel::find($channel)?->resolve($route, $message, new AlertNotification($row->condition, $row->alert, NotificationKind::Resolved));
+            LiveChannel::find($channel)?->resolve($route, $message, new AlertNotification($condition, $alert, NotificationKind::Resolved));
 
             return true;
         } catch (Throwable $e) {
+            $this->failed($channel, $e);
             $this->spyglass->report("Spyglass could not mark an alert as resolved on the [{$channel}] channel", $e);
 
-            return $e->getCode() >= 400 && $e->getCode() < 500 && $e->getCode() !== 429;
+            return $this->refused($e);
         }
     }
 
@@ -579,9 +649,9 @@ class Monitor
      * @param  StoredAlert  $alert
      * @return bool|string whether it was sent, on a live channel the message
      */
-    protected function send(string $channel, mixed $route, string $condition, array $alert, NotificationKind $kind): bool|string
+    protected function send(string $channel, #[SensitiveParameter] mixed $route, string $condition, array $alert, NotificationKind $kind): bool|string
     {
-        if ($this->late()) {
+        if ($this->late() || $this->gaveUp($channel)) {
             return false;
         }
 
@@ -596,10 +666,32 @@ class Monitor
 
             return true;
         } catch (Throwable $e) {
+            $this->failed($channel, $e);
             $this->spyglass->report("Spyglass could not send an alert on the [{$channel}] channel", $e);
 
             return false;
         }
+    }
+
+    /**
+     * Not after a refusal: the channel answers, and can accept the next message.
+     */
+    protected function failed(string $channel, Throwable $e): void
+    {
+        if (! $this->refused($e)) {
+            // A rate limit lasts past this run.
+            $this->failures[$channel] = $e->getCode() === 429 ? self::GIVE_UP_AFTER : ($this->failures[$channel] ?? 0) + 1;
+        }
+    }
+
+    protected function refused(Throwable $e): bool
+    {
+        return $e->getCode() >= 400 && $e->getCode() < 500 && $e->getCode() !== 429;
+    }
+
+    protected function gaveUp(string $channel): bool
+    {
+        return ($this->failures[$channel] ?? 0) >= self::GIVE_UP_AFTER;
     }
 
     protected function late(): bool
@@ -649,11 +741,13 @@ class Monitor
             'ok_since' => null,
             'recovered' => [],
             'messages' => [],
+            'closing' => [],
         ];
     }
 
     protected function table(): Builder
     {
-        return $this->spyglass->connection()->table(self::TABLE);
+        // On the primary: a message already marked on a stale replica would be marked again.
+        return $this->spyglass->connection()->table(self::TABLE)->useWritePdo();
     }
 }
