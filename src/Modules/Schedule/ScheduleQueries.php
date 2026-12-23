@@ -17,8 +17,8 @@ use stdClass;
 use Throwable;
 
 /**
- * Read side of the schedule module: only the tables the scheduler writes, never the console kernel.
- * Every query is bounded. Datetimes are UTC strings, as stored.
+ * Reads only the tables the scheduler writes, never the console kernel. Every query is bounded. Datetimes are UTC
+ * strings, as stored.
  *
  * @internal
  */
@@ -37,14 +37,10 @@ class ScheduleQueries
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * Tasks published by the scheduler with their next run, last run and whether a due run is missing.
-     * A task is missed when its latest slot older than its `missed_after` has neither a run nor a skip
-     * since, and passed after the task was first seen. Stale tasks are never missed. Tasks that do not run
-     * in the current environment are left out: they never fire any event here.
-     *
-     * Each task has the columns of its row, `environments` decoded, and `removed`, `next_run` (null when
-     * removed), `last_run`, `last_finished_run` (null when none did), `missed` and `recent`: the `status` and
-     * `started_at` of its latest runs, oldest first, or null for a sub-minute task, whose successful runs are not kept.
+     * A task is missed when its latest slot older than its `missed_after` has neither a run nor a skip since, and
+     * passed after the task was first seen. Stale tasks are never missed. Tasks that do not run in the current
+     * environment are left out: they never fire any event here. `recent` is null for a sub-minute task, whose
+     * successful runs are not kept.
      *
      * @return Collection<int, array<string, mixed>>
      */
@@ -71,8 +67,6 @@ class ScheduleQueries
     }
 
     /**
-     * Whether a task of `tasks()` needs attention: its last run failed or was interrupted, or a due run is missing.
-     *
      * @param  array<string, mixed>  $task
      */
     public static function failing(array $task): bool
@@ -155,9 +149,8 @@ class ScheduleQueries
     }
 
     /**
-     * Runs of a task, newest first. A run still `running` is `interrupted` when it is older than
-     * `interrupted_after` or, for a task without overlapping, when a later one started. A run is
-     * `overlapped` when it started before the previous one finished: usually a bug, such as a missing
+     * A run still `running` is `interrupted` when it is older than `interrupted_after` or, for a task without
+     * overlapping, when a later one started. An `overlapped` run is usually a bug, such as a missing
      * `withoutOverlapping()` or `onOneServer()`.
      *
      * @return Paginator<int, stdClass>
@@ -190,8 +183,8 @@ class ScheduleQueries
     }
 
     /**
-     * Whether `$run` started while `$previous`, the run before it, was still executing. A run that never
-     * finished counts until `interrupted_after`, unless the task prevents overlaps: then it was interrupted.
+     * A run that never finished counts until `interrupted_after`, unless the task prevents overlaps: then it was
+     * interrupted.
      *
      * @param  array<string, mixed>  $run
      * @param  array<string, mixed>|null  $previous
@@ -213,7 +206,7 @@ class ScheduleQueries
     }
 
     /**
-     * The newest runs of each task, newest first: one `LIMIT` index lookup per task, in a single query per chunk.
+     * One `LIMIT` index lookup per task, in a single query per chunk.
      *
      * @param  array<mixed>  $keys
      * @return array<string, list<array<string, mixed>>>
@@ -268,8 +261,6 @@ class ScheduleQueries
     }
 
     /**
-     * The nearest next run among the schedules of the task.
-     *
      * @param  array<string, mixed>  $task
      */
     protected function nextRun(array $task): ?CarbonInterface
@@ -320,7 +311,6 @@ class ScheduleQueries
         $due = Date::now()->subSeconds((int) (ScheduleModule::taskOptions($task)['missed_after'] ?? ScheduleModule::config('missed_after', 90)));
         $slot = null;
 
-        // The latest due slot among the schedules.
         foreach ($task['schedules'] as $schedule) {
             try {
                 $cron = new CronExpression($schedule['expression']);
@@ -348,8 +338,8 @@ class ScheduleQueries
     }
 
     /**
-     * The first of the slots `$nth` returns that Laravel runs: a slot in the hour skipped by a spring-forward
-     * night lands on a later wall-clock time, where Laravel, matching the wall clock, does not run the task.
+     * A slot in the hour skipped by a spring-forward night lands on a later wall-clock time, where Laravel, matching
+     * the wall clock, does not run the task.
      *
      * @param  Closure(int): DateTimeInterface  $nth
      */

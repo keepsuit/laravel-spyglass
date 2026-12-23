@@ -80,8 +80,7 @@ final class ExceptionFingerprint
     }
 
     /**
-     * `$file` relative to the base path, or null outside the application or in `vendor/`, except for the
-     * packages listed in the `application_packages` option of the exceptions module.
+     * Null outside the application or in `vendor/`, except for the `application_packages` of the exceptions module.
      */
     public static function applicationPath(string $file): ?string
     {
@@ -97,10 +96,6 @@ final class ExceptionFingerprint
         return self::isApplication($path) ? $path : null;
     }
 
-    /**
-     * Whether `$path`, relative to the base path, is application code: outside `vendor/`, or in one of the
-     * `application_packages`.
-     */
     public static function isApplication(string $path): bool
     {
         if (! str_starts_with($path, 'vendor/')) {

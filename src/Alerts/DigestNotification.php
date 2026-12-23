@@ -42,7 +42,7 @@ class DigestNotification extends Notification
     }
 
     /**
-     * The Alerts page. Null when the dashboard routes are not registered.
+     * Null when the dashboard routes are not registered.
      */
     public function url(): ?string
     {

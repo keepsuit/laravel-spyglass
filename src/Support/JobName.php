@@ -28,8 +28,6 @@ final class JobName
     }
 
     /**
-     * A job by its short class name, the full one on hover.
-     *
      * @return array{label: string, url: ?string, title?: string}|null
      */
     public static function link(?string $job, ?string $url = null): ?array

@@ -135,7 +135,6 @@ function errorMessage(status: number, body: { message?: string; errors?: Record<
     return body?.message || `The request failed with status ${status}.`;
 }
 
-/** Fills `{column}` placeholders with the row's values. */
 export function fill(template: string, row: Row): string {
     return template.replace(/\{(\w+)\}/g, (_, key: string) => encodeURIComponent(String(row[key] ?? '')));
 }
@@ -145,7 +144,6 @@ const subscribe = (callback: () => void) => {
     return () => window.removeEventListener('popstate', callback);
 };
 
-/** The dashboard path relative to the base, and the query string. */
 export function useLocation(): { path: string; search: string } {
     const href = useSyncExternalStore(subscribe, () => window.location.pathname + window.location.search);
     const url = new URL(href, window.location.origin);

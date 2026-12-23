@@ -14,7 +14,7 @@ use Keepsuit\Spyglass\Support\Sources;
 use stdClass;
 
 /**
- * Read side of the HTTP calls module. Every query is bounded. Datetimes are UTC strings, as stored.
+ * Every query is bounded. Datetimes are UTC strings, as stored.
  *
  * @internal
  *
@@ -25,7 +25,7 @@ class HttpCallQueries
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * Where the failed calls of a call group were made, most frequent first, with exact counts: entries are throttled.
+     * Exact counts: entries are throttled.
      *
      * @return array<int, stdClass> with `source_type`, `source`, `count` and `last_seen_at`
      */
@@ -34,17 +34,12 @@ class HttpCallQueries
         return app(Sources::class)->of('http-calls', $fingerprint, $limit);
     }
 
-    /**
-     * A failed call with the columns of `calls()`.
-     */
     public function call(int $id): ?object
     {
         return $this->callsTable()->where('id', $id)->first();
     }
 
     /**
-     * The id of the failed call stored with each of `$refs`, by ref.
-     *
      * @param  list<string>  $refs
      * @return array<string, int>
      */
@@ -59,8 +54,6 @@ class HttpCallQueries
     }
 
     /**
-     * Failed calls, newest first, as `HttpCallsModule::row()` reads them.
-     *
      * @param  Filters  $filters
      * @return Paginator<int, object>
      */
@@ -73,11 +66,8 @@ class HttpCallQueries
     }
 
     /**
-     * Call groups with failed calls since `$since`: those among `$fingerprints`, and up to `$limit` others, latest first,
-     * with a failed call in the last `Candidates::RECENT` minutes and kept by `$candidate`. Each with `fingerprint`,
-     * `status`, `message` (one of its calls), `minutes` with a failed call, `recent` (those of the last
-     * `Candidates::RECENT` minutes) and the `id` of its latest failed call. Calls are stored at most once a minute per call
-     * group, scope and source, so minutes are counted, not calls.
+     * Those among `$fingerprints`, and up to `$limit` others kept by `$candidate`. Calls are stored at most once a
+     * minute per call group, scope and source, so minutes are counted, not calls.
      *
      * @param  list<string>  $fingerprints
      * @param  Closure(object): bool  $candidate
@@ -106,9 +96,6 @@ class HttpCallQueries
     }
 
     /**
-     * Minutes with failed calls since `$since` per call group, most first, with `fingerprint`, `status`, `message` (one
-     * of its calls) and `minutes`.
-     *
      * @return list<object>
      */
     public function minutes(CarbonInterface $since): array
@@ -128,8 +115,7 @@ class HttpCallQueries
     }
 
     /**
-     * Recorded failed calls per hour and status since `$from`, as `Buckets::entries()`. Throttled: at most one a
-     * minute per call group, scope and source.
+     * Throttled: at most one a minute per call group, scope and source.
      *
      * @param  Filters  $filters
      * @return list<array<string, mixed>>
@@ -140,8 +126,6 @@ class HttpCallQueries
     }
 
     /**
-     * Scopes of the failed calls, for filter suggestions.
-     *
      * @return list<string>
      */
     public function scopes(int $limit = 100): array
@@ -150,8 +134,6 @@ class HttpCallQueries
     }
 
     /**
-     * Statuses of the failed calls, for filter suggestions.
-     *
      * @return list<string>
      */
     public function statuses(int $limit = 100): array

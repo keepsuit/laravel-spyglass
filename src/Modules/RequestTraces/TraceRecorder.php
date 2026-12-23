@@ -32,15 +32,13 @@ use Symfony\Component\Mime\Email;
 use Throwable;
 
 /**
- * Records the trace events of a candidate request, then keeps or discards its request trace once it terminates.
- *
  * @internal
  *
  * @phpstan-import-type Rule from TraceRules
  */
 final class TraceRecorder
 {
-    /** Uuid of the candidate request: null while the current request is not one. */
+    /** Null while the current request is not a candidate. */
     private ?string $uuid = null;
 
     private ?Request $request = null;
@@ -183,9 +181,6 @@ final class TraceRecorder
         }
     }
 
-    /**
-     * Keep or discard the request trace of the request that ends, and stop recording.
-     */
     public function terminate(): void
     {
         if ($this->uuid === null) {
@@ -270,8 +265,6 @@ final class TraceRecorder
     }
 
     /**
-     * Bindings as given, strings cut at 256 characters and binary values replaced with their size.
-     *
      * @return list<mixed>
      */
     private function bindings(QueryExecuted $event): array
@@ -286,7 +279,7 @@ final class TraceRecorder
     }
 
     /**
-     * The row of the request trace, or null to discard it.
+     * Null to discard it.
      *
      * @return array<string, mixed>|null
      */
@@ -371,9 +364,6 @@ final class TraceRecorder
         return $headers;
     }
 
-    /**
-     * The masked body, cut as text past 16 KB.
-     */
     private function body(Request $request): mixed
     {
         $input = $request->isJson() ? $request->json()->all() : $request->request->all();

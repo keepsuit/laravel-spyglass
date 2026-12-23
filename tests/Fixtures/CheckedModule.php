@@ -6,9 +6,6 @@ use Closure;
 use Keepsuit\Spyglass\Health\Check;
 use Keepsuit\Spyglass\Modules\Module;
 
-/**
- * A custom module named `$name`, with the health checks `$checks` returns.
- */
 class CheckedModule extends Module
 {
     /** @var Closure(): list<Check> */

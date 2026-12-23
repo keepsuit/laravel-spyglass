@@ -10,8 +10,8 @@ use Keepsuit\Spyglass\Facades\Spyglass;
 use Throwable;
 
 /**
- * Trace rules: stored in their table, the active ones mirrored in the cache until the next one expires, so a request
- * costs one cache read. Call it while Spyglass ignores: the cache and the queries must not be traced.
+ * The active rules are mirrored in the cache until the next one expires, so a request costs one cache read. Call it
+ * while Spyglass ignores: the cache and the queries must not be traced.
  *
  * @internal
  *
@@ -24,8 +24,7 @@ final class TraceRules
     private const string CACHE_KEY = 'spyglass:trace-rules';
 
     /**
-     * The active rules whose pattern matches the route name, the path or the route URI. A pattern starting with `/`
-     * is a path or a URI, any other a route name; `*` matches any part.
+     * A pattern starting with `/` is a path or a URI, any other a route name; `*` matches any part.
      *
      * @return list<Rule>
      */
@@ -120,7 +119,7 @@ final class TraceRules
     }
 
     /**
-     * Count a request trace kept for the rule, false once it expired or has kept its maximum.
+     * False once the rule expired or has kept its maximum.
      */
     public function take(int $id): bool
     {
@@ -137,9 +136,6 @@ final class TraceRules
         return $taken;
     }
 
-    /**
-     * Whether another request trace fits within this minute's limit, across processes through the cache.
-     */
     public function admit(int $perMinute): bool
     {
         $key = 'spyglass:request-traces:'.intdiv(Date::now()->getTimestamp(), 60);

@@ -17,8 +17,8 @@ use Keepsuit\Spyglass\Status\Summary;
 use Throwable;
 
 /**
- * The installed modules and their hooks. Each hook runs module by module: one that throws, or cannot be built, is left
- * out and returned among the failures by module name, so the caller decides what a failure means to it.
+ * Each hook runs module by module: one that throws, or cannot be built, is left out and returned among the failures by
+ * module name, so the caller decides what a failure means to it.
  *
  * @internal
  */
@@ -68,7 +68,7 @@ class Modules
     }
 
     /**
-     * The configured and the package module classes that are installed, enabled or not.
+     * Enabled or not.
      *
      * @return list<class-string<Module>>
      */
@@ -81,8 +81,7 @@ class Modules
     }
 
     /**
-     * Enabled module classes keyed by name, in config order. Read at call time: cached routes and long-running
-     * processes outlive config changes.
+     * In config order. Read at call time: cached routes and long-running processes outlive config changes.
      *
      * @return array<string, class-string<Module>>
      */
@@ -113,7 +112,7 @@ class Modules
     }
 
     /**
-     * Register the listeners of the enabled modules. A module that fails is reported and the others still boot.
+     * A module that fails is reported and the others still boot.
      */
     public function boot(): void
     {
@@ -123,8 +122,7 @@ class Modules
     }
 
     /**
-     * Register the routes of every installed module, enabled or not, inside the `spyglass.api.` route group: routes
-     * are registered once, and may be cached, while the middleware reads the config at request time. Not isolated: a
+     * Enabled or not: routes may be cached, while the middleware reads the config at request time. Not isolated: a
      * failing declaration fails on every request and in `route:cache`, so it is found before a deploy instead of
      * caching a module without routes.
      */
@@ -160,8 +158,6 @@ class Modules
     }
 
     /**
-     * The overview of each enabled module, by name.
-     *
      * @return array{array<string, array{metrics?: list<array<string, mixed>>, group?: array<string, mixed>}>, array<string, Throwable>}
      */
     public function overview(): array
@@ -170,8 +166,6 @@ class Modules
     }
 
     /**
-     * The status summary of each enabled module that has one, by name.
-     *
      * @return array{array<string, Summary>, array<string, Throwable>}
      */
     public function status(CarbonInterface $since): array
@@ -186,7 +180,7 @@ class Modules
     }
 
     /**
-     * The alert conditions turned on by the `alerts` option of their module, with its overrides, by `{module}.{name}`.
+     * By `{module}.{name}`.
      *
      * @return array{array<string, Condition>, array<string, Throwable>}
      */
@@ -221,9 +215,8 @@ class Modules
     }
 
     /**
-     * The metric families of the enabled modules, each passed to `$render` by its exposed name `spyglass_{name}`. A
-     * family whose name is already exposed, by a module or in `$reserved`, is left out, and so is one `$render` throws
-     * on, whose name stays free. Failures of a single family are keyed `{module} {exposed name}`.
+     * A family whose name is already exposed, by a module or in `$reserved`, is left out, and so is one `$render`
+     * throws on, whose name stays free. Failures of a single family are keyed `{module} {exposed name}`.
      *
      * @template T
      *
@@ -263,7 +256,7 @@ class Modules
     }
 
     /**
-     * The health checks of the enabled modules, by `{module}:{key}`.
+     * By `{module}:{key}`.
      *
      * @return array{array<string, Check>, array<string, Throwable>}
      */
@@ -290,7 +283,6 @@ class Modules
     }
 
     /**
-     * Prune the enabled modules: rows past the `retention.{key}` days of their module, then the module's own cleanup.
      * Each outcome goes to `$outcome` as it is reached, so a module that fails keeps those before its failure.
      *
      * @param  Closure(string $table, string $outcome): void  $outcome
@@ -389,7 +381,7 @@ class Modules
     }
 
     /**
-     * Options over defaults, key by key. A list or a scalar replaces the default whole.
+     * A list or a scalar replaces the default whole.
      *
      * @param  array<array-key, mixed>  $defaults
      * @param  array<array-key, mixed>  $options

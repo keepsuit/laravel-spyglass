@@ -61,9 +61,6 @@ class LogsModule extends Module
         ];
     }
 
-    /**
-     * The key of a log message among the sources: its level and its stored message.
-     */
     public static function fingerprint(string $level, string $message): string
     {
         return sha1($level.'|'.$message);
@@ -107,8 +104,6 @@ class LogsModule extends Module
     }
 
     /**
-     * Recorded entries as bars, levels folded into their tone.
-     *
      * @param  list<array<string, mixed>>  $rows  as `LogQueries::hourly()`
      * @return array<string, mixed>
      */
@@ -133,8 +128,6 @@ class LogsModule extends Module
     }
 
     /**
-     * An entry, with its scope label, as an agent report lists it.
-     *
      * @param  array<string, mixed>  $entry
      * @return array<string, mixed>
      */
@@ -159,8 +152,6 @@ class LogsModule extends Module
     }
 
     /**
-     * Log messages at `critical` or above since `$since`, by fingerprint.
-     *
      * @param  list<string>  $fingerprints  failing so far
      * @return array<string, Alert|false>
      */

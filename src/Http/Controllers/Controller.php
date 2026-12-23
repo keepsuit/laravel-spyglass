@@ -20,7 +20,6 @@ use Keepsuit\Spyglass\Spyglass;
  */
 abstract class Controller
 {
-    /** Ranges of the charts of hourly entries, in hours. */
     protected const array HOURS = ['24h' => 24, '7d' => 168];
 
     public function __construct(protected Spyglass $spyglass) {}
@@ -34,7 +33,7 @@ abstract class Controller
     }
 
     /**
-     * The non-empty filters of the request, as strings. `'0'` is a valid value.
+     * Only the non-empty ones. `'0'` is a valid value.
      *
      * @template TFilter of string
      *
@@ -49,9 +48,9 @@ abstract class Controller
     }
 
     /**
-     * With `?format=agent`, the `Reports` array of the page instead of its widgets; with `agent-markdown`, its
-     * Markdown. Null without either, for the widgets. Without the console commands of `actions` and `next`: here
-     * they would run against the reader's own copy of the application, not this site.
+     * With `?format=agent`, the `Reports` array of the page; with `agent-markdown`, its Markdown; null for the widgets.
+     * Without the console commands: here they would run against the reader's own copy of the application, not this
+     * site.
      *
      * @param  Closure(Reports): (array<string, mixed>|null)  $build  null when not found
      * @return array<string, mixed>|Response|null
@@ -82,9 +81,6 @@ abstract class Controller
         return array_map(fn ($value) => is_array($value) ? self::withoutCommands($value) : $value, array_diff_key($report, ['actions' => true, 'next' => true]));
     }
 
-    /**
-     * The `--since` of the agent commands, from the query.
-     */
     protected function since(Request $request): CarbonInterface
     {
         return $this->option('since', fn () => Reports::since($this->filters($request, ['since' => ''])['since'] ?? '24h'));
@@ -124,7 +120,7 @@ abstract class Controller
     }
 
     /**
-     * The column of `$table` the request sorts by, among `$columns`, as `[column, descending]`.
+     * As `[column, descending]`.
      *
      * @param  list<string>  $columns
      * @return array{string, bool}|null
@@ -141,8 +137,6 @@ abstract class Controller
     }
 
     /**
-     * Rows as arrays, with the label of their scope as `scope_label`.
-     *
      * @param  iterable<object|array<string, mixed>>  $rows
      * @return list<array<string, mixed>>
      */
@@ -152,8 +146,6 @@ abstract class Controller
     }
 
     /**
-     * Known values offered by a free text filter, scopes with their label.
-     *
      * @param  iterable<string>  $values
      * @return array<string, string>
      */
@@ -169,8 +161,6 @@ abstract class Controller
     }
 
     /**
-     * Where an exception group or a log message came from.
-     *
      * @param  array<int, object>  $sources
      * @return array<string, mixed>
      */
@@ -185,8 +175,6 @@ abstract class Controller
     }
 
     /**
-     * The exception class, linked to its group while the exceptions module is enabled.
-     *
      * @return array{label: string, url: ?string}|null
      */
     protected function exceptionLink(?string $class, ?string $fingerprint): ?array

@@ -7,14 +7,13 @@ use Illuminate\Support\Str;
 use SensitiveParameter;
 
 /**
- * Posts to a Google Chat space through an incoming webhook, its URL as the route. A webhook cannot edit a message: the
- * resolution is a reply in its thread, which notifies only who follows the thread or every message of the space.
+ * A webhook cannot edit a message: the resolution is a reply in its thread, which notifies only who follows the thread
+ * or every message of the space.
  *
  * @internal
  */
 class GoogleChatChannel extends LiveChannel
 {
-    /** When the last post was answered. */
     protected static float $postedAt = 0;
 
     public function send(#[SensitiveParameter] mixed $route, AlertNotification $notification): string

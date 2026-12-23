@@ -72,7 +72,7 @@ class Spyglass
     }
 
     /**
-     * `$callback`'s result, shared through the cache for `$seconds`, run live while the cache is down.
+     * Run live while the cache is down.
      *
      * @internal
      *
@@ -104,9 +104,6 @@ class Spyglass
         return $value;
     }
 
-    /**
-     * The database connection of the Spyglass tables.
-     */
     public function connectionName(): string
     {
         return $this->connection;
@@ -121,8 +118,7 @@ class Spyglass
     }
 
     /**
-     * False while the storage is known not to answer: during a health check run after its database check failed or
-     * was not run, or after a flush lost the connection. Check it before reading the Spyglass tables in a health check.
+     * False while the storage is known not to answer. Check it before reading the Spyglass tables in a health check.
      *
      * @experimental
      */
@@ -241,8 +237,6 @@ class Spyglass
     }
 
     /**
-     * Rows as arrays, with the label of their scope as `scope_label`.
-     *
      * @internal
      *
      * @param  iterable<object|array<string, mixed>>  $rows
@@ -277,7 +271,7 @@ class Spyglass
     }
 
     /**
-     * Snapshot of the whitelisted Context, or of the given values, and the scope derived from it, as `scope` and `context` columns.
+     * The configured Context keys, or the given values, with the scope derived from them.
      *
      * @experimental
      *
@@ -324,9 +318,9 @@ class Spyglass
     }
 
     /**
-     * Buffer an upsert on the unique `$key` columns. Calls with the same key are merged in memory
-     * (last `$values` win, `$increment` is summed, `$max` keeps the greatest, `$min` the smallest) and stored in one
-     * batch per table. No context is captured: merge `captureContext()` into `$values` if needed.
+     * Buffer an upsert on the unique `$key` columns. Calls with the same key are merged in memory: last `$values` win,
+     * `$increment` is summed, `$max` keeps the greatest, `$min` the smallest. No context is captured: merge
+     * `captureContext()` into `$values` if needed.
      *
      * @experimental
      *
@@ -371,10 +365,8 @@ class Spyglass
     }
 
     /**
-     * Add a custom module, from the `register()` of a service provider. The defaults go under its entry in
-     * `spyglass.modules`, where the application's own options win, `enabled` included. A module the application does
-     * not configure comes after the others. Registered once Spyglass has booted, the module has no routes or listeners:
-     * a warning is logged.
+     * Add a custom module, from the `register()` of a service provider: later it has no routes or listeners. The
+     * application's own options in `spyglass.modules` win over the defaults.
      *
      * @experimental
      *
@@ -389,8 +381,7 @@ class Spyglass
     }
 
     /**
-     * Whether the module with this name is enabled. Read at call time: cached routes and long-running
-     * processes outlive config changes.
+     * Read at call time: cached routes and long-running processes outlive config changes.
      */
     public function enabled(string $module): bool
     {
@@ -398,8 +389,8 @@ class Spyglass
     }
 
     /**
-     * A datetime to the second, in UTC as `Y-m-d H:i:s`: for the datetime columns of a module's own tables that have
-     * second precision. Use `stamp()` for the shared tables.
+     * In UTC as `Y-m-d H:i:s`, for a module's own datetime columns with second precision. Use `stamp()` for the shared
+     * tables.
      *
      * @experimental
      */
@@ -409,9 +400,8 @@ class Spyglass
     }
 
     /**
-     * A datetime with milliseconds, in UTC as `Y-m-d H:i:s.v`: required by the shared tables, whose datetime columns
-     * have millisecond precision. On SQLite, a value to the second compares as earlier than the same second with
-     * milliseconds.
+     * In UTC as `Y-m-d H:i:s.v`, required by the shared tables: on SQLite, a value to the second compares as earlier
+     * than the same second with milliseconds.
      *
      * @experimental
      */
@@ -421,9 +411,6 @@ class Spyglass
     }
 
     /**
-     * Log an internal failure at most once a minute per process, so a storage outage does not flood the log.
-     * The timestamp stays in memory because the cache may be down too.
-     *
      * @internal
      */
     public function report(string $message, Throwable $e): void

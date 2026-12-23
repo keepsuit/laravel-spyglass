@@ -7,8 +7,6 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Str;
 
 /**
- * The rows an alert condition reads: its failing keys, and the candidates to start failing.
- *
  * @internal
  */
 final class Candidates
@@ -45,8 +43,8 @@ final class Candidates
     }
 
     /**
-     * The threshold of a key: `$thresholds` is one threshold for every key, or maps a key pattern, where `*` matches any
-     * part, to its threshold. The first matching pattern other than `*` wins, then `*`, then `$default`; at least 1.
+     * `$thresholds` is one threshold for every key, or maps a key pattern, where `*` matches any part, to its
+     * threshold. The first matching pattern other than `*` wins, then `*`, then `$default`; at least 1.
      *
      * @return Closure(string $key): int
      */

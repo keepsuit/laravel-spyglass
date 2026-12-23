@@ -17,9 +17,6 @@ use stdClass;
 use Throwable;
 
 /**
- * Open alerts, keys cooling down after an alert, alerts resolved since the last digest and the muted keys: the page the
- * digest links to.
- *
  * @internal
  */
 class AlertsController extends Controller
@@ -104,9 +101,6 @@ class AlertsController extends Controller
         ]);
     }
 
-    /**
-     * Mutes a key of an open, cooling down or resolved alert, or changes how long a muted key stays muted.
-     */
     public function mute(string $condition, string $hash, string $duration): Response
     {
         abort_unless(array_key_exists($duration, Mutes::DURATIONS), 404);
@@ -129,7 +123,7 @@ class AlertsController extends Controller
     }
 
     /**
-     * The recoveries of a key the digest has yet to report, even while it fails again.
+     * The recoveries the digest has yet to report, even while the key fails again.
      *
      * @return list<array<string, mixed>>
      */

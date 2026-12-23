@@ -24,14 +24,12 @@ use Throwable;
 use WeakMap;
 
 /**
- * What an entry comes from: the job, the request or the console command running it. Shared by the modules,
- * so each of them works whichever others are enabled.
+ * Shared by the modules, so each of them works whichever others are enabled.
  *
  * @internal
  */
 final class Sources
 {
-    /** Exception occurrences, log entries and failed HTTP calls. */
     public const string ENTRIES = 'spyglass_entries';
 
     /** A total row per exception group (`source_type` ''), and a row per source of an exception group, log message or call group. */
@@ -51,8 +49,6 @@ final class Sources
     private ?array $job = null;
 
     /**
-     * File and first line of the queued closure being processed by a worker.
-     *
      * @var array{string, int}|null
      */
     private ?array $closure = null;
@@ -65,8 +61,6 @@ final class Sources
     private WeakMap $closures;
 
     /**
-     * The scheduled task running in this process.
-     *
      * @var array{source_type: string, source: string, source_id: ?string, scope: ?string, context: ?string}|null
      */
     private ?array $task = null;
@@ -149,9 +143,6 @@ final class Sources
         $this->requestTrace = $uuid;
     }
 
-    /**
-     * Until `leaveTask()`, entries come from the scheduled task run `$id`.
-     */
     public function enterTask(string $label, string $id): void
     {
         $this->task = ['source_type' => 'schedule', 'source' => $label, 'source_id' => $id, ...Spyglass::captureContext()];
@@ -180,7 +171,6 @@ final class Sources
     }
 
     /**
-     * The source of an entry recorded now, or of `$exception` when it is reported after its job or task ended.
      * `name` is the source without what varies between its entries, such as a query string: to group by.
      *
      * @return array{source_type: string, source: ?string, source_id: ?string, route: ?string, scope: ?string, context: ?string, name: string}
@@ -244,7 +234,7 @@ final class Sources
     }
 
     /**
-     * The scheduled task a background process runs for, passed on by Laravel in the Context.
+     * Passed on by Laravel in the Context.
      *
      * @return array{source_type: string, source: string, source_id: ?string, scope: ?string, context: ?string}|null
      */
@@ -258,8 +248,6 @@ final class Sources
     }
 
     /**
-     * Count `$source` for the exception group, log message or call group `$fingerprint`: the origins of each, exactly.
-     *
      * @param  'exceptions'|'logs'|'http-calls'  $kind
      * @param  array{source_type: string, name: string}  $source
      */
@@ -278,8 +266,6 @@ final class Sources
     }
 
     /**
-     * The sources of `$fingerprint`, most frequent first.
-     *
      * @param  'exceptions'|'logs'|'http-calls'  $kind
      * @return array<int, stdClass> with `source_type`, `source`, `count` and `last_seen_at`
      */

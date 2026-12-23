@@ -5,8 +5,8 @@ namespace Keepsuit\Spyglass\Agent;
 use Keepsuit\Spyglass\Support\Text;
 
 /**
- * Compact Markdown of a `Reports` array. No tables, and stored text on one line: pipes and newlines would break them.
- * Strings go in inline code so pasted classes, paths and messages are not read as Markdown; prose, enums and dates stay plain.
+ * No tables, and stored text on one line: pipes and newlines would break them. Strings go in inline code so pasted
+ * classes, paths and messages are not read as Markdown.
  *
  * @internal
  */
@@ -63,8 +63,6 @@ final class Markdown
     }
 
     /**
-     * Rendered values by key, the scope label folded into `scope`.
-     *
      * @param  array<array-key, mixed>  $data
      * @return array<array-key, string>
      */

@@ -42,11 +42,6 @@ function customer(): Customer
     return (new Customer)->forceFill(['id' => 42, 'email' => 'Mario.Rossi@example.com']);
 }
 
-/**
- * The rows of the sends table of the dashboard page, for the query.
- *
- * @return list<array<string, mixed>>
- */
 function sends(string $query = ''): array
 {
     Spyglass::flush();
@@ -55,11 +50,6 @@ function sends(string $query = ''): array
 }
 
 /**
- * A widget of an API page, those of groups included.
- */
-/**
- * The full class name behind a link cell that shows the short one.
- *
  * @param  array{label: string, title?: string}|null  $cell
  */
 function fullName(?array $cell): ?string
@@ -67,11 +57,6 @@ function fullName(?array $cell): ?string
     return $cell === null ? null : $cell['title'] ?? $cell['label'];
 }
 
-/**
- * The details page of a send, by field.
- *
- * @return array<string, mixed>
- */
 function sendDetails(int $id): array
 {
     return collect(notificationsWidget(test()->getJson("/spyglass/api/notifications/{$id}")->assertOk()->json(), 'send')['items'])->pluck('value', 'key')->all();

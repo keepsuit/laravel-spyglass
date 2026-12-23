@@ -9,8 +9,6 @@ use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
- * Serves the single page application built in `dist/`.
- *
  * @internal
  */
 class DashboardController

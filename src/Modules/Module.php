@@ -10,20 +10,20 @@ use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Status\Summary;
 
 /**
- * One area of the dashboard with its own entries, configuration and retention. Extend it to add a custom module.
+ * One area of the dashboard. Extend it to add a custom module.
  *
  * @experimental
  */
 abstract class Module
 {
     /**
-     * Key of the module in URLs, in the API and as the kind of its entries in the shared tables: renaming the class
-     * must not change it. Plural, at most 16 characters.
+     * Key of the module in URLs, in the API and as the kind of its entries: renaming the class must not change it.
+     * Plural, at most 16 characters.
      */
     abstract public static function name(): string;
 
     /**
-     * Display text of the module in the menu and on the overview, the headline of its name by default.
+     * Display text of the module, the headline of its name by default.
      */
     public static function label(): string
     {
@@ -31,7 +31,7 @@ abstract class Module
     }
 
     /**
-     * An option from this module's entry in `spyglass.modules`.
+     * An option from the module's entry in `spyglass.modules`.
      */
     public static function config(string $key, mixed $default = null): mixed
     {
@@ -39,22 +39,20 @@ abstract class Module
     }
 
     /**
-     * Register event listeners. Called at boot, only when the module is enabled.
+     * Register event listeners. Called only when the module is enabled.
      */
     public function boot(): void {}
 
     /**
-     * Register the API routes of the module with the `Route` facade, relative to `api/{name}`. Called whether or not
-     * the module is enabled: its routes answer 404 while it is disabled. Names go under `spyglass.api.{name}.`; the
-     * first unnamed GET route at the module root is named `spyglass.api.{name}`, other unnamed routes stay unnamed.
+     * Register the API routes of the module with the `Route` facade, relative to `api/{name}` and named under
+     * `spyglass.api.{name}.`. Called whether or not the module is enabled: its routes answer 404 while it is disabled.
      * Requests with unsafe methods check the CSRF token, unless the route is registered `withoutMiddleware()` the
      * framework's CSRF middleware.
      */
     public function routes(): void {}
 
     /**
-     * What needs attention in the module, on the overview: its metrics join the metric row, its group the cards,
-     * in the order of `spyglass.modules`.
+     * What needs attention, on the overview: `metrics` join the metric row, `group` the cards.
      *
      * @return array{metrics?: list<array<string, mixed>>, group?: array<string, mixed>}
      */
@@ -64,7 +62,7 @@ abstract class Module
     }
 
     /**
-     * What needs attention in the module since `$since`, for `spyglass:status`. Null to stay out of it.
+     * What needs attention since `$since`, for `spyglass:status`. Null to stay out of it.
      */
     public function status(CarbonInterface $since): ?Summary
     {
@@ -72,8 +70,8 @@ abstract class Module
     }
 
     /**
-     * Alert conditions evaluated by `spyglass:monitor` while the module is enabled, each turned on or off by the
-     * `alerts.{name}` option of the module.
+     * Alert conditions evaluated by `spyglass:monitor`, each turned on or off by the `alerts.{name}` option of the
+     * module.
      *
      * @return list<Condition>
      */
@@ -83,10 +81,9 @@ abstract class Module
     }
 
     /**
-     * Metric families of the metrics endpoint while the module is enabled, read on every scrape: keep them cheap, as a
-     * fatal error such as a timeout cannot be caught. Each is exposed as `spyglass_{name}`: start the names with a name of
-     * your own, ideally the module name. A name already exposed is left out. Label values come from a small bounded set,
-     * never ids, URLs or user input, and two samples of a family cannot have the same labels.
+     * Read on every scrape: keep them cheap, as a fatal error such as a timeout cannot be caught. Start the names with
+     * the module's: one already exposed is left out. Label values come from a small bounded set, never ids, URLs or
+     * user input.
      *
      * @return list<Family>
      */
@@ -96,8 +93,7 @@ abstract class Module
     }
 
     /**
-     * Health checks of the module, exposed as `{name}:{key}`. Called once per run of the checks, after the database and
-     * cache checks; the checks run one by one within the time budget.
+     * Keyed `{name}:{key}`. Called on every run of the checks, after the database and cache ones.
      *
      * @return list<Check>
      */
@@ -107,8 +103,8 @@ abstract class Module
     }
 
     /**
-     * Tables pruned by `spyglass:prune`: rows whose datetime column (stored in UTC) is older than
-     * `retention.{key}` days of the module config are deleted, only those of `kind` (one or a list) in a shared table.
+     * Tables pruned by `spyglass:prune`: rows whose `column`, in UTC, is older than `retention.{key}` days are deleted,
+     * only those of `kind` in a shared table.
      *
      * @return array<string, array{column: string, retention: string, kind?: string|list<string>}>
      */

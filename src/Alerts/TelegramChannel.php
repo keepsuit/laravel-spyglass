@@ -6,8 +6,7 @@ use RuntimeException;
 use SensitiveParameter;
 
 /**
- * Posts to a chat as a Telegram bot, and edits the message once the alert resolves. The route is the bot's `token` and
- * the `chat` id.
+ * The route is the bot's `token` and the `chat` id.
  *
  * @internal
  */

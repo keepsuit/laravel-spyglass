@@ -54,7 +54,7 @@ class NotificationsModule extends Module
     }
 
     /**
-     * The key of the sends of a class, '' for mails sent without a mailable.
+     * Null for mails sent without a mailable.
      */
     public static function fingerprint(?string $class): string
     {
@@ -76,7 +76,7 @@ class NotificationsModule extends Module
     }
 
     /**
-     * A send with the fields of its stored body, its recipients joined. A row already read keeps them.
+     * A row already read keeps its fields.
      *
      * @param  object|array<string, mixed>  $send  as `NotificationQueries::sends()`
      * @return array<string, mixed>
@@ -109,8 +109,7 @@ class NotificationsModule extends Module
     }
 
     /**
-     * A send, with its scope label, as an agent report lists it: never its recipients or notifiable, which stay on the
-     * dashboard.
+     * Never its recipients or notifiable, which stay on the dashboard.
      *
      * @param  array<string, mixed>  $send  as `NotificationQueries::sends()`, or `row()`
      * @return array<string, mixed>

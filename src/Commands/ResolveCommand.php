@@ -28,7 +28,6 @@ class ResolveCommand extends Command
             return self::FAILURE;
         }
 
-        // Idempotent.
         $this->option('reopen') ? $queries->unresolve($fingerprint) : $queries->resolve($fingerprint);
         $this->components->info($this->option('reopen') ? 'Reopened.' : 'Resolved.');
 

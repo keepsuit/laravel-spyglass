@@ -9,11 +9,9 @@ use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 
 /**
- * The few widget shapes the dashboard draws without code of its own for each module.
- *
- * Links and action URLs are relative to the API root, which mirrors the dashboard's own paths. In a table they
- * are templates: `{column}` is replaced with the row's value. Actions are POST requests. Datetimes are ISO 8601 UTC.
- * Each widget lists the page filters it responds to: the others do not change it.
+ * Links and action URLs are relative to the API root, which mirrors the dashboard's own paths. In a table they are
+ * templates: `{column}` is replaced with the row's value. Actions are POST requests. Datetimes are ISO 8601 UTC.
+ * `$filters` lists the page filters a widget responds to.
  *
  * @experimental
  *
@@ -43,8 +41,8 @@ final class Widget
     }
 
     /**
-     * `$link` leads to the page with the details, `$tone` (ok, info, warning, error) flags the value. `$format`
-     * `duration` reads the value as milliseconds. `$detail` is a smaller labelled value shown under it, in the same format.
+     * `$link` leads to the page with the details, `$tone` is ok, info, warning or error. `$format` `duration` reads the
+     * value as milliseconds. `$detail` is a smaller value shown under it, in the same format.
      *
      * @param  list<string>  $filters
      * @param  array{label: string, value: int|float|null}|null  $detail
@@ -71,9 +69,9 @@ final class Widget
     }
 
     /**
-     * `$more` leads to the full list of a shortened table, `$empty` replaces the generic text of an empty one,
-     * and `$width` `half` lets two tables share a row. `$expand` fields are shown under a row the user opens. `$note` says how to read the values.
-     * `$actions` act on a row, `$toolbar` actions on the table: they are shown by its heading.
+     * `$more` leads to the full list, `$empty` replaces the text of an empty table, `$width` `half` lets two tables
+     * share a row. `$expand` fields are shown under a row the user opens, `$note` says how to read the values.
+     * `$actions` act on a row, `$toolbar` ones on the table.
      *
      * @param  list<Field>  $columns
      * @param  list<Field>  $expand
@@ -124,10 +122,9 @@ final class Widget
     }
 
     /**
-     * Points share the `$x` key, a datetime, and a key per line. A line can take the colour of a tone. `$style`
-     * `bars` stacks the lines as bars, one per point. `$note` says how to read the values. With `$step`, in
-     * seconds, points are counts in buckets of that size, every bucket present: the dashboard sums neighbours
-     * into larger buckets to fit its width.
+     * Points share the `$x` key, a datetime, and a key per line. `$style` `bars` stacks the lines as bars, `$note` says
+     * how to read the values. With `$step`, in seconds, points are counts in buckets of that size, every bucket
+     * present: the dashboard sums neighbours to fit its width.
      *
      * @param  list<array{key: string, label: string, tone?: string}>  $lines
      * @param  iterable<array<string, mixed>>  $points
@@ -169,8 +166,8 @@ final class Widget
     }
 
     /**
-     * Tables, series and details about one subject, drawn as a single card. `$more` leads to its page and
-     * `$width` `half` lets two groups share a row.
+     * Widgets about one subject, drawn as a single card. `$more` leads to its page, `$width` `half` lets two groups
+     * share a row.
      *
      * @param  list<array<string, mixed>>  $widgets
      * @return array<string, mixed>
@@ -181,7 +178,7 @@ final class Widget
     }
 
     /**
-     * `$note` says how to read the values. `$prompt` is the API path of the Markdown copied by the "Copy prompt" button.
+     * `$note` says how to read the values. `$prompt` is the API path of the Markdown the "Copy prompt" button copies.
      *
      * @param  list<Field>  $fields
      * @param  array<string, mixed>  $values
@@ -206,13 +203,11 @@ final class Widget
     }
 
     /**
-     * `$type` is one of text, code (an identifier, in monospace), number, boolean, datetime, duration (milliseconds), status, tag (a status without a dot), json, link
-     * (`{label, url, title}`, url null when not linkable, an `http(s)` URL opened in a new tab) or runs (a list of `{status, started_at}`, oldest first). A status maps its values to the tones ok, info, warning and error; others are neutral.
-     *
-     * A `$sortable` column of a paginated table is sorted by the server, through the `sort` query value
-     * `{table}:{column}` or `{table}:-{column}` for descending; other tables sort their rows in the browser.
-     *
-     * `$width` caps a text column at that many characters.
+     * `$type` is text, code, number, boolean, datetime, duration (milliseconds), status, tag (a status without a dot),
+     * json, link (`{label, url, title}`, url null when not linkable) or runs (a list of `{status, started_at}`, oldest
+     * first). `$tones` maps the values of a status to ok, info, warning or error. A `$sortable` column of a paginated
+     * table is sorted by the server, through the `sort` query value `{table}:{column}`, or `{table}:-{column}` for
+     * descending. `$width` caps a text column, in characters.
      *
      * @param  array<string, string>|null  $tones
      * @return Field
@@ -237,8 +232,6 @@ final class Widget
     }
 
     /**
-     * Free text filters can suggest known values while still accepting any other.
-     *
      * @param  array<string, string>|null  $options  value => label; null for free text
      * @param  array<string, string>|null  $suggestions  value => label, for free text
      * @return Filter
@@ -257,9 +250,9 @@ final class Widget
     }
 
     /**
-     * With `$fields`, the action first opens a form in a dialog, then posts the filled fields. Fields are of type text
-     * or number, with an optional `placeholder`, and start with their `value`, or on a table row with the row's
-     * value of their key. Actions with the same `$menu` share a dropdown with that label; they cannot have `$fields`.
+     * With `$fields`, of type text or number, the action first opens a form. A field starts with its `value`, or on a
+     * table row with the row's value of its key. Actions with the same `$menu` share a dropdown: they cannot have
+     * `$fields`.
      *
      * @param  list<FormField>|null  $fields
      * @return Action

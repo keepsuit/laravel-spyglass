@@ -9,7 +9,7 @@ use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Buckets;
 
 /**
- * Read side of the Notifications module. Every query is bounded. Datetimes are UTC strings, as stored.
+ * Every query is bounded. Datetimes are UTC strings, as stored.
  *
  * @internal
  *
@@ -25,17 +25,12 @@ class NotificationQueries
 
     public function __construct(protected Spyglass $spyglass) {}
 
-    /**
-     * A send with the columns of `sends()`.
-     */
     public function send(int $id): ?object
     {
         return $this->sendsTable()->where('id', $id)->first();
     }
 
     /**
-     * Recorded sends, newest first, as `NotificationsModule::row()` reads them.
-     *
      * @param  Filters  $filters
      * @return Paginator<int, object>
      */
@@ -48,7 +43,7 @@ class NotificationQueries
     }
 
     /**
-     * Sends per hour since `$from`, with `bucket` and a count per outcome. Exact: sends past the cap are counted too.
+     * Exact: sends past the cap are counted too.
      *
      * @param  CountFilters  $filters
      * @return list<array<string, mixed>>
@@ -65,8 +60,6 @@ class NotificationQueries
     }
 
     /**
-     * The classes sent the most since `$from`, with a count per outcome and `total`.
-     *
      * @param  CountFilters  $filters
      * @return list<array<string, mixed>>
      */
@@ -85,8 +78,6 @@ class NotificationQueries
     }
 
     /**
-     * Scopes of the recorded sends, for filter suggestions.
-     *
      * @return list<string>
      */
     public function scopes(int $limit = 100): array
@@ -95,8 +86,6 @@ class NotificationQueries
     }
 
     /**
-     * Classes of the counted sends, for filter suggestions.
-     *
      * @return list<string>
      */
     public function classNames(int $limit = 100): array

@@ -23,9 +23,6 @@ function pruneEvents(?Application $app = null): array
     ));
 }
 
-/**
- * The `spyglass.modules` config key of the module with this name.
- */
 function moduleKey(string $name): string
 {
     foreach ([...array_keys((require __DIR__.'/../config/spyglass.php')['modules']), TestModule::class] as $class) {
@@ -44,8 +41,6 @@ function listens(Application $app, string $event): bool
 }
 
 /**
- * Run a scenario of `Fixtures/process.php` in a PHP process of its own.
- *
  * @param  array<string, string>  $env
  */
 function fixtureProcess(string $scenario, array $env = []): Process
@@ -93,9 +88,6 @@ function exceptionOccurrencesTable(?Connection $db = null): Builder
         ->where('kind', 'exceptions');
 }
 
-/**
- * An exception group row with its `data` as `file` and `line`.
- */
 function withLocation(object $group): object
 {
     $data = json_decode((string) $group->data, true);
@@ -106,9 +98,6 @@ function withLocation(object $group): object
     return $group;
 }
 
-/**
- * An occurrence row with its `body` as `trace` (JSON), `cause_class` and `cause_message`.
- */
 function withTrace(object $occurrence): object
 {
     $body = json_decode((string) $occurrence->body, true);
@@ -137,9 +126,6 @@ function sourcesTable(): Builder
         ->where('source_type', '!=', '');
 }
 
-/**
- * An exception group total row, with an occurrence per scope.
- */
 function seedExceptionGroup(string $fingerprint, array $group = [], array $scopes = []): void
 {
     DB::table(Sources::GROUPS)->insert([
@@ -220,7 +206,6 @@ function insertQueueAggregates(array $rows): void
  * `bucket`, `connection`, `queue`, `job`, `scope`, a column per counter, `duration_sum` and `duration_max`.
  *
  * @param  list<string>|null  $columns
- * @return list<array<string, mixed>>
  */
 function queueAggregates(?array $columns = null): array
 {

@@ -18,7 +18,7 @@ use Throwable;
 use WeakMap;
 
 /**
- * Records the failed calls of Laravel's HTTP client: never a body or a header, and the query string masked.
+ * Never a body or a header, and the query string masked.
  *
  * @internal
  */

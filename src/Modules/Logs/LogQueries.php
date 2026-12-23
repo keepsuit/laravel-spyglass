@@ -12,7 +12,7 @@ use Keepsuit\Spyglass\Support\Sources;
 use stdClass;
 
 /**
- * Read side of the logs module. Every query is bounded. Datetimes are UTC strings, as stored.
+ * Every query is bounded. Datetimes are UTC strings, as stored.
  *
  * @internal
  */
@@ -21,8 +21,7 @@ class LogQueries
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * Where a message came from, most frequent first, with exact counts: entries are throttled.
-     * `$message` is the message as stored.
+     * Exact counts: entries are throttled. `$message` is the message as stored.
      *
      * @return array<int, stdClass> with `source_type`, `source`, `count` and `last_seen_at`
      */
@@ -31,16 +30,13 @@ class LogQueries
         return app(Sources::class)->of('logs', LogsModule::fingerprint($level, $message), $limit);
     }
 
-    /**
-     * An entry with the columns of `entries()`.
-     */
     public function entry(int $id): ?object
     {
         return $this->entriesTable()->where('id', $id)->first();
     }
 
     /**
-     * Entries, newest first. `log_context` is JSON cut at 4096 characters, so it may not decode.
+     * `log_context` is JSON cut at 4096 characters, so it may not decode.
      *
      * @param  array{level?: string, levels?: list<string>, scope?: string, from?: CarbonInterface, to?: CarbonInterface}  $filters
      * @return Paginator<int, object>
@@ -59,8 +55,7 @@ class LogQueries
     }
 
     /**
-     * Messages logged at one of `$levels` since `$since`, by fingerprint: those among `$fingerprints`, and up to `$limit`
-     * others, latest first. Each with `level`, `message`, `count` and the `id` of its latest entry.
+     * Those among `$fingerprints`, and up to `$limit` others, latest first.
      *
      * @param  list<string>  $levels
      * @param  list<string>  $fingerprints
@@ -85,8 +80,7 @@ class LogQueries
     }
 
     /**
-     * Recorded entries per hour and level since `$from`, as `Buckets::entries()`. Throttled: at most one a
-     * minute per message, scope and source.
+     * Throttled: at most one a minute per message, scope and source.
      *
      * @param  array{level?: string, scope?: string}  $filters
      * @return list<array<string, mixed>>
@@ -97,8 +91,6 @@ class LogQueries
     }
 
     /**
-     * Scopes of the entries, for filter suggestions.
-     *
      * @return list<string>
      */
     public function scopes(int $limit = 100): array
@@ -115,8 +107,6 @@ class LogQueries
     }
 
     /**
-     * The `level` and `scope` filters as columns: the level is the tag.
-     *
      * @param  array<string, mixed>  $filters
      * @return array<string, mixed>
      */

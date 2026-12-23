@@ -24,8 +24,8 @@ use Symfony\Component\Mime\Email;
 use Throwable;
 
 /**
- * Records every mail and notification send: never a body, a header, an attachment or the route of an anonymous
- * notifiable, and the mail addresses masked unless configured otherwise.
+ * Never a body, a header, an attachment or the route of an anonymous notifiable, and the mail addresses masked unless
+ * configured otherwise.
  *
  * @internal
  */
@@ -220,8 +220,7 @@ class SendRecorder
     }
 
     /**
-     * A model as `Class#key`, another object as its class. Never the routes of an anonymous notifiable: webhook URLs,
-     * phone numbers and tokens are secrets or personal data.
+     * Never the routes of an anonymous notifiable: webhook URLs, phone numbers and tokens are secrets or personal data.
      */
     protected static function notifiable(?object $notifiable): ?string
     {

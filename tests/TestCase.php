@@ -111,9 +111,6 @@ class TestCase extends Orchestra
         }
     }
 
-    /**
-     * @return array<string, mixed>
-     */
     protected function migrateFreshUsing(): array
     {
         return [
@@ -123,8 +120,6 @@ class TestCase extends Orchestra
     }
 
     /**
-     * Enable a package module with its default options.
-     *
      * @param  class-string<Module>  $class
      */
     protected function enableModule(Application $app, string $class): void
@@ -137,8 +132,6 @@ class TestCase extends Orchestra
 
     /**
      * Build a separate application with config that must be in place before the provider boots.
-     *
-     * @param  array<string, mixed>  $config
      */
     public function bootApplication(array $config): Application
     {

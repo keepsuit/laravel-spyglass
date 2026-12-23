@@ -14,10 +14,7 @@ use Keepsuit\Spyglass\Status\Summary;
 use Keepsuit\Spyglass\Support\Text;
 
 /**
- * Checks run when the dashboard asks for them, through `HealthQueries`. The only thing it stores is the security
- * advisories of the installed packages, refreshed daily by `spyglass:advisories` while its `advisories.enabled` option
- * is on. Not on the overview: its checks can take seconds when a service is down, and the overview refreshes every
- * minute.
+ * Not on the overview: its checks can take seconds when a service is down, and the overview refreshes every minute.
  *
  * @internal
  */
@@ -52,8 +49,6 @@ class HealthModule extends Module
     }
 
     /**
-     * An advisory as the agent reports list it.
-     *
      * @param  array{package: string, installed_version: string, advisory_id: string, cve: ?string, title: string, affected_versions: string, severity: ?string, link: ?string, first_seen_at: string}  $advisory
      * @return array<string, mixed>
      */
@@ -94,8 +89,6 @@ class HealthModule extends Module
     }
 
     /**
-     * Each stored advisory, by fingerprint.
-     *
      * @param  list<string>  $fingerprints  failing so far
      * @return array<string, Alert|false>
      */
@@ -121,7 +114,7 @@ class HealthModule extends Module
     }
 
     /**
-     * Checks in error. A warning, such as a skipped check, is unknown.
+     * A warning, such as a skipped check, is unknown.
      *
      * @return array<string, Alert|false>
      */

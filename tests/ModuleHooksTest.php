@@ -22,9 +22,6 @@ beforeEach(function () {
     Gate::define('viewSpyglass', fn ($user = null) => true);
 });
 
-/**
- * The status of a request to an application booted with this `spyglass.middleware` and every module enabled.
- */
 function hooksStatus(Application $app, string $method, string $uri): int
 {
     $app[Spyglass::class]->auth(fn () => true);

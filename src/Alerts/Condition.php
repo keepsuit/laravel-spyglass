@@ -7,14 +7,10 @@ use Closure;
 use InvalidArgumentException;
 
 /**
- * An alert condition a module declares in `Module::alerts()`, evaluated by `spyglass:monitor` on every run while the
- * module is enabled and its `alerts.{name}` option, defaulting to `$enabledByDefault`, is on. `alerts` set to `false`
- * turns off every condition of the module. The option can also be an array, which turns it on unless its `enabled`
- * is false, and overrides `severity`, `grace` and `cooldown`.
- *
- * `$evaluate` gets the keys failing so far, the start of the last hour and the most keys it should start failing,
- * and returns each key it read as an `Alert` (failing) or `false` (ok). A key it leaves out or reports as null is
- * unknown and keeps its state. Past the limit, the other new failing keys wait for the next runs.
+ * An alert condition a module declares in `Module::alerts()`, turned on or off by its `alerts.{name}` option.
+ * `$evaluate` gets the keys failing so far, the start of the last hour and the most keys it should start failing, and
+ * returns each key it read as an `Alert` (failing) or `false` (ok). A key left out or null is unknown and keeps its
+ * state.
  *
  * @experimental
  */
@@ -49,8 +45,6 @@ final readonly class Condition
     }
 
     /**
-     * With the `severity`, `grace` and `cooldown` of its module option.
-     *
      * @param  array<string, mixed>  $options
      */
     public function configured(array $options): self

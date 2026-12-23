@@ -6,8 +6,8 @@ use Closure;
 use InvalidArgumentException;
 
 /**
- * A health check a module declares in `Module::healthChecks()`, keyed `{module}:{key}`. `check` runs on every run of the
- * checks and returns a `Result`. `unit` follows a numeric value on the Health page, such as `ms` or `pending`.
+ * A health check a module declares in `Module::healthChecks()`, keyed `{module}:{key}`. `$unit` follows a numeric value
+ * on the Health page, such as `ms`.
  *
  * @experimental
  */

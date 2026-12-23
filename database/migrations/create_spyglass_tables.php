@@ -14,15 +14,14 @@ return new class extends Migration
 
     public function up(): void
     {
-        // Single entries, such as exception occurrences and log entries, often throttled: `spyglass_groups` keeps their
-        // exact counts.
+        // Often throttled: `spyglass_groups` keeps the exact counts.
         Schema::create('spyglass_entries', function (Blueprint $table) {
             $table->id();
             // `{module}` or `{module}:{suffix}`.
             $table->string('kind', 16);
-            // The group of the entry, such as an exception fingerprint or the digest of a log level and message.
+            // Such as an exception fingerprint or the digest of a log level and message.
             $table->char('fingerprint', 40);
-            // A short category to filter on: a log level, a status, or a custom kind's own.
+            // A category to filter on: a log level, a status, or a custom kind's own.
             $table->string('tag', 64)->nullable();
             $table->dateTime('recorded_at', 3);
             $table->text('message');
@@ -32,7 +31,7 @@ return new class extends Migration
             $table->text('source')->nullable();
             // The scheduled task run, the job uuid or the request trace.
             $table->string('source_id', 64)->nullable();
-            // A ULID shared by entries recorded together, such as a failed call and the exception it raised.
+            // Shared by entries recorded together, such as a failed call and the exception it raised.
             $table->char('ref', 26)->nullable();
             $table->string('route', 255)->nullable();
             $table->string('user_id', 191)->nullable();
@@ -59,7 +58,7 @@ return new class extends Migration
             $table->text('source')->nullable();
             $table->string('tag', 255)->nullable();
             $table->text('message')->nullable();
-            // Values shown but never filtered on, such as the location of an exception group.
+            // Shown but never filtered on.
             $table->json('data')->nullable();
             $table->unsignedBigInteger('count')->default(0);
             $table->dateTime('first_seen_at', 3)->nullable();
@@ -75,7 +74,6 @@ return new class extends Migration
 
         Schema::create('spyglass_buckets', function (Blueprint $table) {
             $table->id();
-            // `{module}` or `{module}:{suffix}`.
             $table->string('kind', 16);
             // UTC. Each kind chooses its bucket size.
             $table->dateTime('bucket');
@@ -156,8 +154,8 @@ return new class extends Migration
             $table->index('started_at');
         });
 
-        // One row per alert condition that is not ok, deleted once its recovery is sent. Not in the cache: a flush
-        // would send every alert again.
+        // One row per key of an alert condition that is not ok, kept until the digest reports its recovery and its
+        // cooldown expires. Not in the cache: a flush would send every alert again.
         Schema::create('spyglass_alerts', function (Blueprint $table) {
             $table->id();
             // `{module}.{condition}`.
@@ -165,19 +163,18 @@ return new class extends Migration
             // The key, as a job class or a `connection:queue` can be longer than an index allows.
             $table->char('key_hash', 40);
             $table->text('key');
-            // `pending` until confirmed, `failing`, `resolved` until every channel told of the failure is told of it.
+            // `pending`, `failing` or `closed`.
             $table->string('status', 16);
             // The last alert, for the recovery once its source is gone.
             $table->json('alert');
-            // When each channel was last told of the failure.
+            // When each channel was last notified.
             $table->json('notified');
-            // The last run whose condition reported the key: a key no longer reported is forgotten after a day.
+            // The last run that reported the key: without one for a day, it is forgotten.
             $table->dateTime('evaluated_at', 3);
 
             $table->unique(['condition', 'key_hash']);
         });
 
-        // Which requests the request traces module traces, created from the dashboard.
         Schema::create('spyglass_trace_rules', function (Blueprint $table) {
             $table->id();
             // A route name, or a path or route URI starting with `/`; `*` matches any part.

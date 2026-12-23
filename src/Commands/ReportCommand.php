@@ -11,7 +11,7 @@ use Keepsuit\Spyglass\Spyglass;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * A read command for coding agents: Markdown by default, JSON with `--json`. Errors keep the format and exit with 1.
+ * Errors keep the format and exit with 1.
  *
  * @internal
  */
@@ -22,7 +22,6 @@ abstract class ReportCommand extends Command
      */
     abstract protected function build(Reports $reports): array;
 
-    /** Module that must be enabled. */
     protected ?string $module = null;
 
     protected string $title;

@@ -116,7 +116,7 @@ class QueueController extends Controller
     }
 
     /**
-     * Milliseconds per attempt: queued jobs have no duration.
+     * Queued jobs have no duration.
      *
      * @param  array<string, mixed>  $totals
      */

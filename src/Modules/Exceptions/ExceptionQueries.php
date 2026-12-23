@@ -13,7 +13,7 @@ use Keepsuit\Spyglass\Support\Sources;
 use stdClass;
 
 /**
- * Read side of the exceptions module. Every query is bounded. Datetimes are UTC strings, as stored.
+ * Every query is bounded. Datetimes are UTC strings, as stored.
  *
  * @internal
  */
@@ -25,11 +25,9 @@ class ExceptionQueries
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * Groups by `$sort` (column, descending), then last seen first. A group is resolved until an occurrence newer than `resolved_at`: occurrences
-     * are stored after the end of their request or job, so storing one cannot tell whether it is newer.
-     *
-     * With a scope, `count`, `first_seen_at`, `last_seen_at` and `message` come from the occurrences of that scope, which are throttled:
-     * the count is a lower bound. The status stays the group's, across scopes. `interval` and `ongoing` as `withIntervalAndOngoing()`.
+     * A group is resolved until an occurrence newer than `resolved_at`: occurrences are stored after the end of their
+     * request or job, so storing one cannot tell whether it is newer. With a scope, the count, dates and message come
+     * from its throttled occurrences: the count is a lower bound.
      *
      * @param  array{status?: 'resolved'|'unresolved', class?: string, scope?: string, from?: CarbonInterface}  $filters  `from` on the last seen
      * @param  array{string, bool}|null  $sort  only trusted columns
@@ -75,8 +73,7 @@ class ExceptionQueries
     }
 
     /**
-     * `resolved_at` is null when the group is not resolved, as in `groups()`. With a scope, as in `groups()`: a group
-     * without occurrences in it has a count of 0.
+     * `resolved_at` is null when the group is not resolved. With a scope it has no occurrences in, its count is 0.
      */
     public function group(string $fingerprint, ?string $scope = null): ?object
     {
@@ -100,9 +97,8 @@ class ExceptionQueries
     }
 
     /**
-     * Unresolved groups among `$fingerprints`, and up to `$limit` others last seen since `$since` that are new (first
-     * seen since then) or reopened since then (resolved, then seen again), last seen first. `resolved_at` is kept: set, the
-     * group was reopened.
+     * Those among `$fingerprints`, and up to `$limit` others new or reopened since `$since`. `resolved_at` is kept:
+     * set, the group was reopened.
      *
      * @param  list<string>  $fingerprints
      * @return list<object>
@@ -140,7 +136,7 @@ class ExceptionQueries
     }
 
     /**
-     * Where the group came from, most frequent first, with exact counts: occurrences are throttled.
+     * Exact counts: occurrences are throttled.
      *
      * @return array<int, stdClass>
      */
@@ -150,8 +146,7 @@ class ExceptionQueries
     }
 
     /**
-     * Stored occurrences of a group, newest first. `trace` is a JSON list of `{file, line, function}`, `cause_class` and
-     * `cause_message` those of the cause, if any.
+     * `trace` is a JSON list of `{file, line, function}`.
      *
      * @return Paginator<int, object>
      */
@@ -183,9 +178,8 @@ class ExceptionQueries
     }
 
     /**
-     * How many of the last 60 clock minutes, the current one included, have a stored occurrence of each group: a
-     * lower bound, as the throttle window starts at the stored occurrence, not at the minute. One query.
-     * Fingerprints are lowercase SHA-1: matched in any case, as MySQL does.
+     * By clock minute, over the last 60. A lower bound, as the throttle window starts at the stored occurrence, not at
+     * the minute. Fingerprints are matched in any case, as MySQL does.
      *
      * @param  list<string>  $fingerprints
      * @return array<string, int> by fingerprint as given, 0 when not seen
@@ -231,8 +225,7 @@ class ExceptionQueries
     }
 
     /**
-     * Recorded occurrences per hour since `$from`, as `Buckets::entries()`. Throttled: at most one a minute per
-     * exception and scope.
+     * Throttled: at most one a minute per exception and scope.
      *
      * @param  array{class?: string, scope?: string}  $filters
      * @return list<array<string, mixed>>
@@ -250,8 +243,6 @@ class ExceptionQueries
     }
 
     /**
-     * Exception classes of the groups, for filter suggestions.
-     *
      * @return list<string>
      */
     public function classes(int $limit = 100): array
@@ -269,8 +260,6 @@ class ExceptionQueries
     }
 
     /**
-     * Scopes of the occurrences, for filter suggestions.
-     *
      * @return list<string>
      */
     public function scopes(int $limit = 100): array
@@ -286,12 +275,6 @@ class ExceptionQueries
             ->all());
     }
 
-    /**
-     * The total row of each group: the others count its sources. Qualified, as `groups()` joins the occurrences.
-     */
-    /**
-     * The exception group of the occurrence stored with `$ref`, with its `fingerprint` and `class`.
-     */
     public function groupByRef(string $ref): ?object
     {
         $fingerprint = $this->spyglass->connection()->table(ExceptionsModule::OCCURRENCES)->where('ref', $ref)->where('kind', 'exceptions')->value('fingerprint');
@@ -299,6 +282,9 @@ class ExceptionQueries
         return $fingerprint === null ? null : $this->groupsTable()->where(ExceptionsModule::GROUPS.'.fingerprint', $fingerprint)->first();
     }
 
+    /**
+     * Only the total rows: the others count the sources of a group. Qualified, as `groups()` joins the occurrences.
+     */
     protected function groupsTable(): Builder
     {
         $columns = ['id', 'fingerprint', 'tag as class', 'message', 'data', 'count', 'first_seen_at', 'last_seen_at', 'resolved_at'];
@@ -315,8 +301,7 @@ class ExceptionQueries
     }
 
     /**
-     * Replaces the totals of the group with those of `$scope`, the message with its latest there. After `withStatus()`:
-     * the status is the group's.
+     * After `withStatus()`: the status is the group's.
      *
      * @param  array<string, mixed>  $totals  count, first_seen_at, last_seen_at
      */
@@ -354,9 +339,6 @@ class ExceptionQueries
         return $query->whereNotNull("{$groups}.resolved_at")->whereColumn("{$groups}.last_seen_at", '<=', "{$groups}.resolved_at");
     }
 
-    /**
-     * `file` and `line` of the group's location, from its `data`.
-     */
     protected function withLocation(object $group): object
     {
         $data = json_decode((string) data_get($group, 'data'), true);
@@ -380,8 +362,7 @@ class ExceptionQueries
     }
 
     /**
-     * `interval`: average seconds between occurrences, to the millisecond, null below two. `ongoing`: unresolved and
-     * last seen within twice the interval, at least `MIN_ONGOING_SECONDS`. After `withStatus()` and `withScope()`.
+     * `interval` is the average seconds between occurrences, null below two. After `withStatus()` and `withScope()`.
      */
     protected function withIntervalAndOngoing(object $group): object
     {

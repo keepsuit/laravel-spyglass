@@ -46,11 +46,9 @@ use UnitEnum;
 use WeakMap;
 
 /**
- * The scheduler publishes its task list at the end of every `schedule:run` and records one row per execution, keyed by
- * an id generated when the task starts: every write of a run is an upsert on it, so the buffered `running`
- * row (flushed at `ScheduledTaskStarting`) and its closing write are the same row. Skips are not runs: they
- * only update the task row. Neither are successful runs of sub-minute tasks: up to 86,400 a day, so only
- * the last one is kept on the task row, and only failed ones become rows.
+ * One row per execution, keyed by an id generated when the task starts: every write of a run is an upsert on it, so the
+ * buffered `running` row and its closing write are the same row. Skips and the successful runs of sub-minute tasks, up
+ * to 86,400 a day, only update the task row.
  *
  * @internal
  */
@@ -242,10 +240,8 @@ class ScheduleModule extends Module
     }
 
     /**
-     * The key digests the command or description and, for a job, its constructor arguments, never the cron
-     * expression: the history survives a frequency change and the same task registered at several times
-     * shares one row. Closures without a description use `file:line`. Never throws on odd jobs: the
-     * arguments are then left out.
+     * The key never includes the cron expression: the history survives a frequency change and the same task registered
+     * at several times shares one row. Never throws on odd jobs: the arguments are then left out.
      *
      * @return array{key: string, label: string, type: 'job'|'closure'|'command'|'exec', detail: ?string}
      */
@@ -272,16 +268,13 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Fully qualified class names in `$name` by their short name: `tenants:App\Jobs\Sync` is `tenants:Sync`.
+     * `tenants:App\Jobs\Sync` is `tenants:Sync`.
      */
     protected static function shortenClasses(string $name): string
     {
         return (string) preg_replace_callback('/(?<![\\w\\\\])\\\\?[A-Za-z_]\\w*(?:\\\\[A-Za-z_]\\w*)+(?![\\w\\\\])/', fn (array $class) => class_basename($class[0]), $name);
     }
 
-    /**
-     * The job a `Schedule::job()` task dispatches, as given: a class name or an instance.
-     */
     protected static function job(Task $task): object|string|null
     {
         if (! $task instanceof CallbackEvent) {
@@ -311,8 +304,8 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Constructor arguments kept in a property of the same name, as [for the key, for display]. An object
-     * counts only by its class, so a value built at boot, such as a date, does not change the key.
+     * As [for the key, for display]. An object counts only by its class, so a value built at boot, such as a date, does
+     * not change the key.
      *
      * @return list<array{string, string}>
      */
@@ -416,10 +409,6 @@ class ScheduleModule extends Module
         };
     }
 
-    /**
-     * Upsert every task of the schedule as seen at `$tick`, keeping `first_seen_at`, with the last skip of
-     * each task skipped in this tick: one statement for the skipped tasks and one for the others.
-     */
     protected function publish(CarbonInterface $tick): void
     {
         $this->guard('Spyglass failed to publish the schedule', function () use ($tick) {
@@ -574,7 +563,7 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Close the run that the background process was started for, whose id Laravel passes on in the Context.
+     * Laravel passes the run id on to the background process in the Context.
      */
     protected function finishInBackground(Task $task): void
     {
@@ -605,7 +594,7 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Record the last successful run of a sub-minute task on its row. The tick publication writes the last one in any case.
+     * The tick publication writes the last one in any case.
      */
     protected function recordLastRun(string $key, string $startedAt, int $duration): void
     {
@@ -628,7 +617,7 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Record a skip on the task row. The tick publication writes the last one in any case.
+     * The tick publication writes the last one in any case.
      */
     protected function skip(Task $task, ?string $reason): void
     {
@@ -661,7 +650,7 @@ class ScheduleModule extends Module
     }
 
     /**
-     * A listener whose failures are reported, never thrown into the scheduler or the task.
+     * Failures are reported, never thrown into the scheduler or the task.
      *
      * @param  class-string  $event
      */
@@ -671,7 +660,7 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Direct writes, not recorded by Spyglass. Buffered writes are dropped inside: use `safely()` for them.
+     * Buffered writes are dropped inside: use `safely()` for them.
      *
      * @param  Closure(): mixed  $callback
      */
@@ -724,9 +713,6 @@ class ScheduleModule extends Module
         return $size !== false ? $size : throw new RuntimeException("Cannot read the size of [{$path}]");
     }
 
-    /**
-     * What the run wrote to the output file, only when the task already writes one: its last bytes when longer.
-     */
     protected function output(Task $task, ?int $offset): ?string
     {
         $path = $this->outputPath($task);
@@ -806,8 +792,6 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Tasks still in the schedule and failing, as `ScheduleQueries::failing()`.
-     *
      * @return array<int, array<string, mixed>>
      */
     protected static function failing(): array
@@ -852,8 +836,6 @@ class ScheduleModule extends Module
     }
 
     /**
-     * A task as an agent report lists it.
-     *
      * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
      * @return array<string, mixed>
      */
@@ -880,8 +862,6 @@ class ScheduleModule extends Module
     }
 
     /**
-     * The options of a task under `tasks`, by its label.
-     *
      * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
      * @return array<string, mixed>
      */
@@ -893,7 +873,7 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Failed runs since `$since`, by task. Missed and interrupted tasks show as alerts instead: they leave no failed run.
+     * Missed and interrupted tasks show as alerts instead: they leave no failed run.
      *
      * @return list<string>
      */
@@ -913,8 +893,8 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Tasks whose last run failed or was interrupted, or missed. A task no longer listed is ok. One still running is
-     * read by its last finished run, unknown without one or once removed.
+     * A task no longer listed is ok. One still running is read by its last finished run, unknown without one or once
+     * removed.
      *
      * @param  list<string>  $tasks  failing so far
      * @return array<string, Alert|false>
@@ -961,8 +941,8 @@ class ScheduleModule extends Module
     }
 
     /**
-     * Its description, else never the command line, which can hold secrets: an Artisan command's name up to the first
-     * character a name cannot hold, such as a redirection.
+     * Never the command line, which can hold secrets: an Artisan command's name up to the first character a name cannot
+     * hold, such as a redirection.
      *
      * @param  array<string, mixed>  $task  as `ScheduleQueries::tasks()`
      */

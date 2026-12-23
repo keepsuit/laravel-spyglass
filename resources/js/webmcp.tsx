@@ -19,7 +19,6 @@ function params(input: object, params = new URLSearchParams()): URLSearchParams 
     return params;
 }
 
-/** `path` with the input as its query. */
 const query = (path: string, input: object) => `${path}?${params(input, new URLSearchParams({ format: 'agent' }))}`;
 
 const segment = (value: string) => encodeURIComponent(value);
@@ -32,7 +31,6 @@ const attempt = (run: () => Promise<unknown>) => run().catch((error: Error) => (
 type Tool<S extends ToolInputSchema> = Pick<WebMCPConfig<S>, 'name' | 'title' | 'description'> & { inputSchema: S };
 
 type Read<S extends ToolInputSchema> = Tool<S> & {
-    /** The API path and query of a call. */
     path: (input: InferToolInput<S>) => [string, object];
 };
 
@@ -51,7 +49,6 @@ type Write<S extends ToolInputSchema> = Tool<S> & {
     question: (input: InferToolInput<S>, signal?: AbortSignal) => string | Promise<string>;
     action: string;
     path: (input: InferToolInput<S>) => string;
-    /** Form values posted with the call. */
     body?: (input: InferToolInput<S>) => object;
 };
 

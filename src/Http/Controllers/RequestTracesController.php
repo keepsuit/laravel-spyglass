@@ -30,7 +30,6 @@ class RequestTracesController extends Controller
 
     public const array TYPES = ['query' => 'Query', 'log' => 'Log', 'exception' => 'Exception', 'http' => 'HTTP call', 'mail' => 'Mail', 'job' => 'Queued job'];
 
-    /** The label of each kind of entry, whose module's page shows it. */
     protected const array ENTRY_PAGES = [
         'exceptions' => 'Occurrence',
         'logs' => 'Log entry',
@@ -86,8 +85,6 @@ class RequestTracesController extends Controller
     }
 
     /**
-     * The fields of a new rule, or of a rule being edited, which start with its values.
-     *
      * @return list<array{key: string, label: string, type: string, placeholder?: string}>
      */
     protected static function ruleFields(bool $edit): array
@@ -104,8 +101,7 @@ class RequestTracesController extends Controller
     }
 
     /**
-     * The rule that chose the request trace, by number, its pattern on hover: the pattern was saved with the trace,
-     * so it outlives the rule.
+     * The pattern was saved with the trace, so it outlives the rule.
      *
      * @param  array<string, mixed>  $trace
      * @return array{label: string, url: null, title: ?string}
@@ -235,8 +231,7 @@ class RequestTracesController extends Controller
     }
 
     /**
-     * Replaces the pattern, user and scope; `minutes` restarts the expiry from now and `max_traces` changes the
-     * maximum, both kept when left out.
+     * `minutes` restarts the expiry from now. The expiry and the maximum are kept when left out.
      */
     public function updateRule(Request $request, string $id): Response
     {

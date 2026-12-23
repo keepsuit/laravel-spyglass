@@ -138,8 +138,6 @@ class ExceptionsController extends Controller
     }
 
     /**
-     * Occurrences of a request with a request trace link to it.
-     *
      * @param  list<array<string, mixed>>  $occurrences
      * @return list<array<string, mixed>>
      */
@@ -155,8 +153,6 @@ class ExceptionsController extends Controller
     }
 
     /**
-     * Occurrences thrown for a stored failed call link to it.
-     *
      * @param  list<array<string, mixed>>  $occurrences
      * @return list<array<string, mixed>>
      */
@@ -185,9 +181,6 @@ class ExceptionsController extends Controller
         return $this->setResolved($fingerprint, false);
     }
 
-    /**
-     * Idempotent: a group already in that state is left as it is.
-     */
     protected function setResolved(string $fingerprint, bool $resolved): Response
     {
         abort_if($this->queries->group($fingerprint) === null, 404);
