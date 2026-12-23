@@ -63,8 +63,6 @@ beforeEach(function () {
 });
 
 /**
- * Subjects of the alerts sent on `$channel`, in order.
- *
  * @return list<string>
  */
 function sentAlerts(string $channel = 'mail'): array
@@ -127,9 +125,6 @@ function monitor(): void
     test()->artisan('spyglass:monitor')->assertSuccessful();
 }
 
-/**
- * `spyglass:monitor` once a minute, `$runs` times, the clock a minute later after each.
- */
 function monitorEveryMinute(int $runs): void
 {
     foreach (range(1, $runs) as $run) {
@@ -143,11 +138,6 @@ function alertRow(string $condition): ?stdClass
     return DB::table('spyglass_alerts')->where('condition', $condition)->first();
 }
 
-/**
- * An exception group first seen a minute ago.
- *
- * @param  array<string, mixed>  $group
- */
 function newExceptionGroup(string $fingerprint, array $group = [], array $scopes = []): void
 {
     seedExceptionGroup($fingerprint, ['first_seen_at' => '2026-03-01 11:59:00', 'last_seen_at' => '2026-03-01 11:59:00', ...$group], $scopes);
@@ -2524,7 +2514,6 @@ describe('digest', function () {
 
         expect($events)->toHaveCount(1)
             ->and($events[0]->expression)->toBe('0 8 * * *')
-            // `app.timezone`.
             ->and($events[0]->timezone)->toBe('UTC')
             ->and($events[0]->onOneServer)->toBeTrue()
             ->and($events[0]->evenInMaintenanceMode)->toBeTrue()

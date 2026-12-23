@@ -12,8 +12,6 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
- * The endpoints for external monitoring: the health endpoint for uptime monitors and the metrics endpoint for Prometheus.
- *
  * @internal
  */
 class MonitoringController
@@ -21,7 +19,7 @@ class MonitoringController
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * Whether the endpoint is on: enabled, and its token unset or a string. Any other token keeps it off, never open.
+     * An invalid token keeps the endpoint off, never open.
      */
     public static function enabled(string $endpoint): bool
     {
@@ -31,7 +29,7 @@ class MonitoringController
     }
 
     /**
-     * The token the endpoint requires, null when it is open.
+     * Null when the endpoint is open.
      */
     protected static function token(string $endpoint): ?string
     {
@@ -47,8 +45,7 @@ class MonitoringController
     }
 
     /**
-     * 200 when everything is fine, 503 with the failing checks: only their key and status, as it is reachable from the
-     * internet.
+     * Only the key and status of the failing checks: it is reachable from the internet.
      */
     public function health(Request $request): Response
     {
@@ -109,8 +106,8 @@ class MonitoringController
     }
 
     /**
-     * Every metric family read live: the scheduler heartbeat, then those of the enabled modules. A module that cannot be
-     * read is left out, as a gauge must not read 0 when its value is unknown, and so is a name already exposed.
+     * A module that cannot be read is left out, as a gauge must not read 0 when its value is unknown, and so is a name
+     * already exposed.
      */
     protected function render(): string
     {
@@ -141,7 +138,7 @@ class MonitoringController
     }
 
     /**
-     * A gauge in the Prometheus text exposition format.
+     * In the Prometheus text exposition format.
      */
     protected function family(Family $family): string
     {
@@ -166,7 +163,7 @@ class MonitoringController
     }
 
     /**
-     * One report for the failures seen here: reports are throttled to one a minute, so a second one would be lost.
+     * One report for all: reports are throttled to one a minute, so a second one would be lost.
      *
      * @param  array<string, Throwable>  $failures
      */

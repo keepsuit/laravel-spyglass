@@ -56,17 +56,14 @@ final readonly class AlertRow
         );
     }
 
-    /**
-     * Pending or failing: its condition is asked about it.
-     */
     public function active(): bool
     {
         return $this->status !== AlertStatus::Closed;
     }
 
     /**
-     * Whether a closed key is still needed: for the recoveries the digest has yet to report and the messages still to
-     * mark as resolved, at most `Monitor::KEEP_CLOSED` hours, or for its cooldown.
+     * For the recoveries the digest has yet to report, the messages still to mark as resolved, at most
+     * `Monitor::KEEP_CLOSED` hours, or its cooldown.
      */
     public function needed(?int $cooldown): bool
     {
@@ -74,9 +71,6 @@ final readonly class AlertRow
             || $this->cooling($cooldown);
     }
 
-    /**
-     * Whether a channel was notified of the key within `$cooldown` minutes.
-     */
     public function cooling(?int $cooldown): bool
     {
         $last = $this->notifiedAt();

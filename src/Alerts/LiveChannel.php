@@ -36,7 +36,7 @@ abstract class LiveChannel
     abstract public function resolve(#[SensitiveParameter] mixed $route, string $message, AlertNotification $notification): void;
 
     /**
-     * The message as lines of HTML, in the tags both chats support.
+     * In the tags both chats support.
      *
      * @return list<string>
      */

@@ -11,8 +11,6 @@ const SPYGLASS_TABLES = [
 
 /**
  * Columns and indexes of the Spyglass tables, in an order that does not depend on how they were built.
- *
- * @return array<string, mixed>
  */
 function spyglassSchema(): array
 {

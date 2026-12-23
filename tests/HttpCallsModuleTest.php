@@ -27,9 +27,6 @@ use Keepsuit\Spyglass\Tests\Fixtures\WithHttpCallsModule;
 
 uses(WithHttpCallsModule::class);
 
-/**
- * @return list<array<string, mixed>>
- */
 function failedCalls(): array
 {
     return DB::table(Sources::ENTRIES)->where('kind', 'http-calls')->orderBy('id')->get()
@@ -462,9 +459,6 @@ it('prunes the failed calls and their sources past the retention, and no other k
         ->and(DB::table(Sources::ENTRIES)->where('kind', 'logs')->count())->toBe(1);
 });
 
-/**
- * A widget of an API page, those of groups included.
- */
 function httpCallsWidget(array $page, string $key): array
 {
     return collect($page['widgets'])->flatMap(fn (array $widget) => [$widget, ...($widget['widgets'] ?? [])])->firstWhere('key', $key)

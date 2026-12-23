@@ -32,9 +32,6 @@ class ForwardingExceptionHandler implements ExceptionHandler
         $this->handler->renderForConsole($output, $e);
     }
 
-    /**
-     * @param  array<mixed>  $parameters
-     */
     public function __call(string $method, array $parameters): mixed
     {
         return $this->handler->{$method}(...$parameters);

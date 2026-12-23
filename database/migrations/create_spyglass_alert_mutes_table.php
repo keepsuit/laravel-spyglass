@@ -14,7 +14,7 @@ return new class extends Migration
 
     public function up(): void
     {
-        // Apart from `spyglass_alerts`, whose rows go once a key recovers or is no longer reported: a mute outlives them.
+        // Apart from `spyglass_alerts`: a mute outlives its rows.
         Schema::create('spyglass_alert_mutes', function (Blueprint $table) {
             $table->id();
             // `{module}.{condition}`.

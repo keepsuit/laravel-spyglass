@@ -18,7 +18,7 @@ use Keepsuit\Spyglass\Support\QueueName;
 use Throwable;
 
 /**
- * Read side of the queue module. Every query is bounded, except the queue list of the heartbeats.
+ * Every query is bounded, except the queue list of the heartbeats.
  *
  * @phpstan-type QueueSize array{connection: string, queue: string, pending: ?int, running: ?int, delayed: ?int, oldest_pending_seconds: ?int, stuck_after_seconds: int, stuck: ?bool}
  * @phpstan-type QueueHeartbeat array{connection: string, queue: string, pending: ?int, oldest_pending_seconds: ?int, stuck_after_seconds: int, stuck: ?bool}
@@ -38,7 +38,7 @@ class QueueQueries
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * Counters per stored 5-minute bucket, oldest first, with buckets in UTC; only buckets with counts. Beyond the row limit the oldest buckets are left out.
+     * Only buckets with counts, in UTC. Beyond the row limit the oldest buckets are left out.
      *
      * @param  list<'queue'|'job'>  $groupBy
      * @param  array{connection?: string, queue?: string, job?: string, scope?: string}  $filters
@@ -61,8 +61,6 @@ class QueueQueries
     }
 
     /**
-     * Counters over the whole range, busiest first.
-     *
      * @param  list<'queue'|'job'>  $groupBy
      * @param  array{connection?: string, queue?: string, job?: string, scope?: string}  $filters
      * @return Collection<int, array<string, mixed>>
@@ -77,7 +75,7 @@ class QueueQueries
     }
 
     /**
-     * Failed jobs index, newest first. The payload and the stack trace stay in the failer: see `failedJob()`.
+     * The payload and the stack trace stay in the failer: see `failedJob()`.
      *
      * @param  array{uuid?: string, connection?: string, queue?: string, job?: string, scope?: string, from?: CarbonInterface}  $filters
      * @return LengthAwarePaginator<int, object>
@@ -98,9 +96,7 @@ class QueueQueries
     }
 
     /**
-     * Job classes with failed jobs since `$since`: those among `$jobs`, and up to `$limit` others, latest failure first,
-     * with a failure in the last `Candidates::RECENT` minutes and kept by `$candidate`. Each with `count`, `recent` (those
-     * of the last `Candidates::RECENT` minutes), `last_failed_at` and the `uuid` of its latest failed job.
+     * Those among `$jobs`, and up to `$limit` others kept by `$candidate`, latest failure first.
      *
      * @param  list<string>  $jobs
      * @param  Closure(object): bool  $candidate
@@ -130,8 +126,6 @@ class QueueQueries
     }
 
     /**
-     * Failed jobs since `$since` per job class, most first, with `job` and `count`.
-     *
      * @return list<object>
      */
     public function failedJobCounts(CarbonInterface $since): array
@@ -148,10 +142,8 @@ class QueueQueries
     }
 
     /**
-     * The queue heartbeats of every queue seen within the counters retention and of the default queue, with the age
-     * in seconds of their oldest pending job (0 without one) and whether it waited longer than their `stuck_after`.
-     * `oldest_pending_seconds` and `stuck` are null when the driver cannot report them. Empty when the queue module is
-     * disabled. On redis the age counts from when the job was queued, delay and releases included.
+     * `oldest_pending_seconds` and `stuck` are null when the driver cannot report them. On redis the age counts from
+     * when the job was queued, delay and releases included.
      *
      * @return list<QueueHeartbeat>
      */
@@ -188,8 +180,6 @@ class QueueQueries
     }
 
     /**
-     * Scopes of the failed jobs, for filter suggestions.
-     *
      * @return list<string>
      */
     public function scopes(int $limit = 100): array
@@ -205,8 +195,7 @@ class QueueQueries
     }
 
     /**
-     * The failer record (connection, queue, payload, exception) with the index columns, `uuid` and `failed_at`
-     * as a UTC string. Null when it is gone from the failer, and the index row is removed.
+     * Null when it is gone from the failer, and the index row is removed.
      *
      * @return array<string, mixed>|null
      */
@@ -232,8 +221,7 @@ class QueueQueries
     }
 
     /**
-     * Current sizes of the first `$limit` queues seen since `$since`, for the dashboard, with their queue heartbeat. A
-     * value is null when the driver cannot report it.
+     * A value is null when the driver cannot report it.
      *
      * @return Collection<int, QueueSize>
      */
@@ -254,7 +242,7 @@ class QueueQueries
     }
 
     /**
-     * Queues seen since `$since`, at most `$limit` of them (null: all).
+     * No limit when `$limit` is null.
      *
      * @return Collection<int, array{connection: string, queue: string}>
      */
@@ -272,7 +260,7 @@ class QueueQueries
     }
 
     /**
-     * The connection and queue of a `connection:queue` tag, split at the first `:` as Laravel splits `connection:queue`.
+     * Split at the first `:` as Laravel splits `connection:queue`.
      *
      * @return array{connection: string, queue: string}
      */
@@ -326,8 +314,8 @@ class QueueQueries
     }
 
     /**
-     * Seconds since the oldest pending job was created, 0 when the queue has none. Null when the driver cannot report
-     * it, including a pending job without a creation time, such as a raw redis payload.
+     * 0 when the queue has none. Null when the driver cannot report it, including a pending job without a creation
+     * time, such as a raw redis payload.
      */
     protected function oldestPending(string $connection, string $queue, ?int $pending): ?int
     {
@@ -357,7 +345,7 @@ class QueueQueries
     }
 
     /**
-     * The connection that stores the jobs: a failover connection pushes to its first connection while it works.
+     * A failover connection pushes to its first connection while it works.
      */
     protected function backendConnection(string $connection): string
     {
@@ -365,7 +353,7 @@ class QueueQueries
     }
 
     /**
-     * Every connection that can store the jobs of a failover connection: a job moves to a later one when the first fails.
+     * A failover connection moves a job to a later connection when the first fails.
      *
      * @return list<string>
      */
@@ -384,7 +372,7 @@ class QueueQueries
     }
 
     /**
-     * The failover connections that reach `$connection`, whose `stuck_after` keys apply to it too.
+     * Their `stuck_after` keys apply to `$connection` too.
      *
      * @return Collection<int, string>
      */
@@ -472,7 +460,6 @@ class QueueQueries
 
         return $this->spyglass->connection()->table(Buckets::TABLE)
             ->select($groups)
-            // A column per counter, as the dashboard reads them.
             ->selectRaw("sum(case when kind = 'queue:queued' then count else 0 end) as queued, "
                 ."sum(case when kind = 'queue:processed' then count else 0 end) as processed, "
                 ."sum(case when kind = 'queue:failed' then count else 0 end) as failed, "
@@ -490,8 +477,7 @@ class QueueQueries
     }
 
     /**
-     * The connection (before the first `:` of the tag) or the queue (after it), in SQL: the column's collation decides
-     * case, as for the failed jobs filter.
+     * In SQL: the column's collation decides case, as for the failed jobs filter.
      *
      * @return literal-string
      */
@@ -505,7 +491,7 @@ class QueueQueries
     }
 
     /**
-     * The tag holds the connection and the queue: queue names are only unique within a connection.
+     * Queue names are only unique within a connection.
      *
      * @param  list<'queue'|'job'>  $groupBy
      * @return list<string>
@@ -525,7 +511,7 @@ class QueueQueries
     }
 
     /**
-     * Sums come back as strings on some drivers. The tag and subject become `connection`, `queue` and `job`.
+     * Sums come back as strings on some drivers.
      *
      * @return array<string, mixed>
      */

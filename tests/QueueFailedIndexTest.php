@@ -15,8 +15,6 @@ uses(WithQueueModule::class);
 
 /**
  * A failed job that reached the failer while Spyglass was not recording.
- *
- * @param  array<string, mixed>  $payload
  */
 function failerLog(string $uuid = 'job-1', array $payload = [], ?Throwable $exception = null): string
 {
@@ -31,9 +29,6 @@ function failerLog(string $uuid = 'job-1', array $payload = [], ?Throwable $exce
     return app('queue.failer')->log('database', 'emails', $payload, $exception ?? new RuntimeException('Boom'));
 }
 
-/**
- * @return array<string, mixed>
- */
 function failedJobsReport(array $parameters = []): array
 {
     expect(Artisan::call('spyglass:jobs', ['--failed' => true, '--json' => true, ...$parameters]))->toBe(0);

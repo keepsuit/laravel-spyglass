@@ -14,9 +14,6 @@ beforeEach(function () {
     Gate::define('viewSpyglass', fn ($user = null) => true);
 });
 
-/**
- * @return array<string, mixed>
- */
 function pageWidget(array $page, string $key): array
 {
     return collect($page['widgets'])->firstWhere('key', $key);

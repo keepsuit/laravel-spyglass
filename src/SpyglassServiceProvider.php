@@ -194,8 +194,8 @@ class SpyglassServiceProvider extends PackageServiceProvider
     }
 
     /**
-     * Flush at the end of each request, job, console command, scheduled task and worker loop, and at the
-     * start of each job, scheduled task and Octane request so nothing is carried over from a previous lifecycle.
+     * Also at the start of each job, scheduled task and Octane request, so nothing is carried over from a previous
+     * lifecycle.
      */
     protected function registerLifecycle(Spyglass $spyglass): void
     {

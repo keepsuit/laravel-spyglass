@@ -499,7 +499,6 @@ it('resolves and reopens an exception in every scope', function () {
     expect(agentCommand('spyglass:resolve', ['fingerprint' => $fingerprint])[0])->toBe(0)
         ->and(agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint])['status'])->toBe('resolved')
         ->and(agentJson('spyglass:exceptions', ['--scope' => 'tenant:acme', '--unresolved' => true])['items'])->toBe([])
-        // Idempotent.
         ->and(agentCommand('spyglass:resolve', ['fingerprint' => $fingerprint])[0])->toBe(0)
         ->and(agentCommand('spyglass:resolve', ['fingerprint' => $fingerprint, '--reopen' => true])[0])->toBe(0)
         ->and(agentJson('spyglass:exceptions', ['fingerprint' => $fingerprint])['status'])->toBe('unresolved');

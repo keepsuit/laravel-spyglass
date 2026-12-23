@@ -5,8 +5,7 @@ namespace Keepsuit\Spyglass\Metrics;
 use InvalidArgumentException;
 
 /**
- * A gauge a module declares in `Module::metrics()`, exposed by the metrics endpoint as `spyglass_{name}`. Its samples
- * are read on every scrape.
+ * A gauge a module declares in `Module::metrics()`, exposed as `spyglass_{name}` and read on every scrape.
  *
  * @experimental
  */

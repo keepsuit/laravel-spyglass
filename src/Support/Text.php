@@ -55,24 +55,18 @@ final class Text
         return $line === '' ? null : (mb_strlen($line, 'UTF-8') > $length ? self::clip($line, $length).'…' : $line);
     }
 
-    /**
-     * The whole minutes from `$since` to now, as `60 minutes`.
-     */
     public static function minutesSince(CarbonInterface $since): string
     {
         return (int) round($since->diffInMinutes(Date::now())).' minutes';
     }
 
-    /**
-     * A stored UTC datetime, to the second, as `Y-m-d H:i:s UTC`.
-     */
     public static function datetime(mixed $value): string
     {
         return Date::parse((string) $value, 'UTC')->format('Y-m-d H:i:s').' UTC';
     }
 
     /**
-     * ISO 8601 in UTC, to the second: drivers return stored datetimes with or without milliseconds.
+     * To the second: drivers return stored datetimes with or without milliseconds.
      */
     public static function iso(mixed $value): ?string
     {
@@ -83,9 +77,6 @@ final class Text
         };
     }
 
-    /**
-     * At most `$length` characters, `…` past them.
-     */
     public static function excerpt(mixed $value, int $length = 1000): ?string
     {
         if ($value === null) {

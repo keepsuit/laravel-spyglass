@@ -203,7 +203,6 @@ const frame = 'min-w-0 overflow-hidden rounded-[1.25rem] border';
 
 export const card = `${frame} border-line/70 bg-surface`;
 
-/** The list a filter or a menu button opens, and one of its choices. */
 export const popup = 'min-w-[var(--anchor-width)] rounded-xl border border-line bg-surface p-1 text-ink shadow-lg shadow-ink/10 outline-none';
 export const choice = 'cursor-default rounded-lg px-3 py-1.5 outline-none select-none data-highlighted:bg-bg pointer-coarse:py-3';
 
@@ -243,7 +242,6 @@ function ViewAll({ to }: { to: string }) {
     );
 }
 
-/** The widgets of one subject in a single card. */
 export function Group({ widget, children }: { widget: GroupWidget; children: ReactNode }) {
     return (
         <section className={`${card} h-full`}>
@@ -449,7 +447,6 @@ function FormDialog({ action, fields, row, onClose }: { action: Action; fields: 
 
 const PROMPT = 'Analyse this error in this repository, find the root cause and propose a fix.';
 
-/** Copies an instruction and the Markdown report of the page, for a coding agent. */
 function CopyPrompt({ path }: { path: string }) {
     const notify = useContext(NoticeContext);
     const [copying, setCopying] = useState(false);
@@ -691,7 +688,6 @@ export function Details({ widget, ignored = [] }: { widget: DetailsWidget; ignor
     );
 }
 
-/** Posts the filled fields, and clears them once the server accepts them. */
 type Datum = { time: Date; end: Date; series: string; value: number };
 
 const chartHeight = 220;
@@ -729,7 +725,6 @@ const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute:
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const day = 86_400_000;
 
-/** The span of a bucket, as the tooltip heading. */
 function span(start: Date, end: Date): string {
     const last = new Date(end.getTime() - 1);
     return start.toDateString() === last.toDateString() ? `${formatShort(start.getTime())} – ${timeFormat.format(end)}` : `${formatShort(start.getTime())} – ${formatShort(end.getTime())}`;

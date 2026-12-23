@@ -10,7 +10,7 @@ use Keepsuit\Spyglass\Spyglass;
 use stdClass;
 
 /**
- * Read side of the request traces module. Every query is bounded. Datetimes are UTC strings, as stored.
+ * Every query is bounded. Datetimes are UTC strings, as stored.
  *
  * @internal
  */
@@ -22,7 +22,7 @@ class RequestTraceQueries
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * Request traces, newest first, with the start of their body as `head`, read by `row()`. The timeline is never read.
+     * `head` is the start of the body, for `row()`: the timeline is never read.
      *
      * @return Paginator<int, object>
      */
@@ -40,8 +40,6 @@ class RequestTraceQueries
     }
 
     /**
-     * A request trace with its whole body decoded.
-     *
      * @return array<string, mixed>|null
      */
     public function trace(string $uuid): ?array
@@ -63,8 +61,6 @@ class RequestTraceQueries
     }
 
     /**
-     * The other entries recorded during the traced request: occurrences, log entries, failed calls, sends.
-     *
      * @return list<stdClass>
      */
     public function entries(string $uuid, int $limit = 100): array
@@ -82,8 +78,6 @@ class RequestTraceQueries
     }
 
     /**
-     * Those of `$uuids` that have a request trace.
-     *
      * @param  list<string>  $uuids
      * @return list<string>
      */
@@ -99,7 +93,7 @@ class RequestTraceQueries
     }
 
     /**
-     * The trace rules, newest first, with their `status`: active, expired or full.
+     * With their `status`: active, expired or full.
      *
      * @return list<array<string, mixed>>
      */
@@ -121,8 +115,7 @@ class RequestTraceQueries
     }
 
     /**
-     * A request trace of `traces()` with the summary at the start of its body, read without decoding the rest:
-     * `duration_ms`, `events`, `dropped`, `rule_id` and `rule`.
+     * The summary at the start of the body, read without decoding the rest.
      *
      * @return array<string, mixed>
      */

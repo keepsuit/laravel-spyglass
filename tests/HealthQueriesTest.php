@@ -46,9 +46,6 @@ function stallingServer(): array
     return [$server, (int) substr((string) strrchr((string) stream_socket_get_name($server, false), ':'), 1)];
 }
 
-/**
- * @return array<string, mixed>
- */
 function stallingPgsql(int $port): array
 {
     return ['driver' => 'pgsql', 'host' => '127.0.0.1', 'port' => $port, 'database' => 'x', 'username' => 'x', 'password' => 'x'];

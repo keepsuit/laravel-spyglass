@@ -20,9 +20,6 @@ beforeEach(function () {
     Date::setTestNow('2026-01-01 12:00:30');
 });
 
-/**
- * @param  array<string, mixed>  $attributes
- */
 function insertTask(string $label, string|array $expression = '* * * * *', array $attributes = []): void
 {
     $schedules = array_map(fn (string $expression) => [

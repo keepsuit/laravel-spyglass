@@ -5,14 +5,13 @@ use Keepsuit\Spyglass\Modules;
 return [
 
     /*
-     * Master switch. When disabled Spyglass registers no listeners, routes or schedules.
+     * When disabled Spyglass registers no listeners, routes or schedules.
      */
     'enabled' => env('SPYGLASS_ENABLED', true),
 
     /*
-     * Dashboard domain (null = any), URI prefix and route middleware. Access is always checked with the
-     * `viewSpyglass` gate or the `Spyglass::auth()` callback. The middleware must start the session (`web`):
-     * the actions check the CSRF token.
+     * Domain (null = any), URI prefix and middleware of the dashboard. The middleware must start the session: the
+     * actions check the CSRF token. Access is checked with the `viewSpyglass` gate or the `Spyglass::auth()` callback.
      */
     'domain' => env('SPYGLASS_DOMAIN'),
 
@@ -44,24 +43,21 @@ return [
     'schedule_prune' => true,
 
     /*
-     * Register `spyglass:monitor` in the application schedule (every minute), and `spyglass:digest` (daily at
-     * `alerts.digest.at`). The monitor's last run is the scheduler heartbeat, and it sends the alerts: without it, the
-     * heartbeat is unknown and no alert is sent.
+     * Register `spyglass:monitor` (every minute) and `spyglass:digest` (daily) in the application schedule. The monitor
+     * sends the alerts and records the scheduler heartbeat.
      */
     'schedule_monitor' => true,
 
     /*
-     * Endpoints for external monitoring, under `{path}/monitoring` on any domain, outside the dashboard middleware:
-     * each runs its own `middleware` instead, e.g. `throttle:60,1` or an IP allowlist. Each endpoint is registered
-     * only once enabled. With a token it requires it, else it is open. `metrics`: Prometheus text format, with the
-     * token as a bearer token. `health`: 200 or 503, with the token as a bearer token or the `token` query parameter.
+     * Endpoints for external monitoring, under `{path}/monitoring` on any domain: `health` answers 200 or 503,
+     * `metrics` in the Prometheus text format. They skip the dashboard middleware, and are open without a token.
      */
     'monitoring' => [
         'health' => [
             'enabled' => env('SPYGLASS_MONITORING_HEALTH_ENABLED', false),
             'token' => env('SPYGLASS_MONITORING_HEALTH_TOKEN'),
             'middleware' => [],
-            // Seconds since the last scheduler heartbeat before the health endpoint fails. Unknown always fails.
+            // Seconds since the last scheduler heartbeat before the health endpoint fails.
             'scheduler_late_after' => 300,
         ],
 
@@ -73,29 +69,26 @@ return [
     ],
 
     /*
-     * Alerts evaluated by `spyglass:monitor`. An immediate alert is sent to every channel once its key has failed for
-     * its grace period; the others, and every recovery, go to the daily digest, mailed to the `mail` route. `channels`
-     * maps each Laravel notification channel to its route, as `Notification::route()`; a channel without a route is
-     * skipped, and without any no alert is evaluated. Slack needs `laravel/slack-notification-channel`. Each module
-     * turns its own conditions on or off under its `alerts` option: `true`, `false`, or an array that turns it on
-     * unless its `enabled` is false and overrides its `severity` (`immediate` or `digest`), `grace` (minutes) and, for
-     * a condition counting events, `cooldown` (minutes): a condition with a state, such as `queue.stuck`, ignores it.
+     * Alerts evaluated by `spyglass:monitor`. An immediate alert goes to every channel, the others to the daily digest,
+     * mailed to the `mail` route. `channels` maps each Laravel notification channel to its route: one without a route
+     * is skipped. Slack needs `laravel/slack-notification-channel`. The `alerts` option of each module turns its
+     * conditions on or off: `true`, `false`, or an array overriding their `severity` (`immediate` or `digest`), `grace`
+     * and `cooldown` (in minutes).
      */
     'alerts' => [
         'channels' => [
             // Comma-separated.
             'mail' => array_values(array_filter(array_map('trim', explode(',', (string) env('SPYGLASS_ALERTS_MAIL', ''))))),
             'slack' => env('SPYGLASS_ALERTS_SLACK'),
-            // Live channels: the message is marked as resolved with the alert. With one of them the mail gets only the
-            // digest. Telegram needs both the token of the bot and the id of the chat.
+            // Live channels: the message is marked once the alert resolves, and the mail gets only the digest.
             'telegram' => [
                 'token' => env('SPYGLASS_ALERTS_TELEGRAM_TOKEN'),
                 'chat' => env('SPYGLASS_ALERTS_TELEGRAM_CHAT'),
             ],
-            // The URL of an incoming webhook of the space.
+            // The URL of an incoming webhook.
             'google_chat' => env('SPYGLASS_ALERTS_GOOGLE_CHAT'),
         ],
-        // Hours between reminders while an immediate alert is still failing. Null: no reminder.
+        // Hours between reminders of an immediate alert still failing. Null: no reminder.
         'remind_after' => null,
         // Sent only when there is something to report. Timezone null: `app.timezone`.
         'digest' => [
@@ -113,23 +106,22 @@ return [
             'retention' => [
                 'runs' => 30,
             ],
-            // Runs kept per task, newest first, within the retention. Not successful: failed or interrupted.
+            // Runs kept per task, within the retention. Failed includes interrupted.
             'keep_per_task' => [
                 'successful' => 10,
                 'failed' => 100,
             ],
-            // Seconds after a due time before a task without a run or a skip is reported as missed.
-            // Keep it above 60: skips of sub-minute tasks are written at most every 30 seconds.
+            // Seconds after a due time before a task that did not run is reported as missed. Keep it above 60: skips of
+            // sub-minute tasks are written at most every 30 seconds.
             'missed_after' => 90,
-            // Options per task, by its label as the dashboard shows it: `missed_after`, and `immediate` to send its
-            // `failing` alerts right away instead of in the digest.
+            // Options by task label: `missed_after`, and `immediate` to send its `failing` alerts right away.
             'tasks' => [
                 // 'backup:run' => ['missed_after' => 600, 'immediate' => true],
             ],
-            // Seconds after which a run that never reported an outcome is shown as interrupted.
+            // Seconds after which a run without an outcome is shown as interrupted.
             'interrupted_after' => 86400,
             'alerts' => [
-                // A scheduled task failed, interrupted or missed: in the digest.
+                // A task failed, interrupted or missed: in the digest.
                 'failing' => true,
             ],
         ],
@@ -140,19 +132,19 @@ return [
                 'counters' => 7,
                 'failed_jobs' => 30,
             ],
-            // Also keep the counters per scope, next to the totals. Adds a row per active scope.
+            // Also keep the counters per scope: adds a row per active scope.
             'counters_by_scope' => false,
-            // Seconds the oldest pending job of a queue can wait before the queue is stuck, by `connection:queue`;
-            // `*` for the others. Behind a `failover` connection, the backend's key wins over the failover's.
+            // Seconds the oldest pending job can wait before its queue is stuck, by `connection:queue`, `*` for the
+            // others.
             'stuck_after' => [
                 '*' => 600,
             ],
             'alerts' => [
                 // A queue stuck for 15 minutes.
                 'stuck' => true,
-                // A job failed after its last attempt, sent at most once a day per job class (`cooldown`, in minutes);
-                // each failed job is counted in the digest. A threshold of failed jobs within 15 minutes, per job class:
-                // ['threshold' => ['*' => 1, App\Jobs\Sync::class => 5]], where `*` matches any part.
+                // A failed job, at most once a day per job class. To alert from a number of failed jobs within 15
+                // minutes:
+                // ['threshold' => ['*' => 1, App\Jobs\Sync::class => 5]]
                 'failed_jobs' => true,
             ],
         ],
@@ -165,8 +157,8 @@ return [
             ],
             // Query string keys stored with their value. Every other value is stored as `***`.
             'query_allowlist' => [],
-            // Composer packages whose files count as application code, for the location and the grouping of
-            // exceptions: `*` matches any part of a name (`acme/*`).
+            // Composer packages whose files count as application code, such as `acme/*`, to locate and group
+            // exceptions.
             'application_packages' => [],
             'alerts' => [
                 // A new exception group, or one reopened by a new occurrence.
@@ -183,8 +175,7 @@ return [
             // Lowest level stored.
             'level' => 'warning',
             'alerts' => [
-                // A log message at `critical` and above, sent at most once a day per message (`cooldown`, in minutes);
-                // each message is counted in the digest.
+                // A log message at `critical` or above, at most once a day per message.
                 'critical' => false,
             ],
         ],
@@ -195,49 +186,48 @@ return [
             'retention' => [
                 'calls' => 7,
             ],
-            // Lowest response status recorded: 400 includes the client errors.
+            // Lowest status recorded: 400 includes the client errors.
             'min_status' => 500,
             // Query string keys stored with their value. Every other value is stored as `***`.
             'query_allowlist' => [],
             'alerts' => [
-                // Failed calls of a call group in 3 distinct minutes within 15 minutes, sent at most once a day per call
-                // group (`cooldown`, in minutes); the minutes with failed calls are counted in the digest. Minutes per
-                // call group: ['threshold' => ['*' => 3, 'POST api.example.com *' => 1]], matching `{method} {host} {status}`.
+                // Failed calls of a call group in 3 distinct minutes within 15, at most once a day per group. To change
+                // the minutes, by `{method} {host} {status}`:
+                // ['threshold' => ['*' => 3, 'POST api.example.com *' => 1]]
                 'failing' => true,
             ],
         ],
 
-        // Records everything that happens in the HTTP requests chosen by a trace rule of the dashboard or by
-        // `Spyglass::traceWhen()`, query bindings included. Rules are read from the cache: share it between servers.
+        // Records everything that happens in the HTTP requests chosen by a trace rule or by `Spyglass::traceWhen()`,
+        // query bindings included. Rules are read from the cache: share it between servers.
         Modules\RequestTraces\RequestTracesModule::class => [
             'enabled' => env('SPYGLASS_REQUEST_TRACES_ENABLED', false),
             // Trace rules of the dashboard, read from the cache on every request. Off: only `Spyglass::traceWhen()`
-            // chooses the requests to trace, and a request that it does not choose costs nothing more.
+            // applies.
             'rules' => env('SPYGLASS_REQUEST_TRACES_RULES', true),
             'retention' => [
                 'traces' => 1,
             ],
             // Request traces kept per minute, across processes.
             'per_minute' => 10,
-            // Trace events kept per request trace: the others are only counted.
+            // Trace events kept per request trace.
             'max_events' => 500,
-            // Request headers stored as `***`, matched case-insensitively.
+            // Request headers stored as `***`.
             'mask_headers' => ['authorization', 'cookie', 'set-cookie', 'x-csrf-token', 'x-xsrf-token', 'php-auth-pw'],
-            // Store the request body, at most 16 KB, with the values of `mask_keys` stored as `***` at any depth and
-            // files reduced to their name, type and size. Turning it on is a privacy decision of the application.
+            // Store the request body, at most 16 KB, with the values of `mask_keys` as `***`. Turning it on is a
+            // privacy decision of the application.
             'capture_body' => false,
             'mask_keys' => ['password', 'password_confirmation', 'current_password', 'token', 'secret', '_token'],
         ],
 
-        // Records every mail and notification sent, failed or skipped, to debug sending: never a body or a
-        // header. `Spyglass::recordSendWhen()` chooses the sends recorded.
+        // Records every mail and notification sent, failed or skipped, or those `Spyglass::recordSendWhen()` chooses:
+        // never a body or a header.
         Modules\Notifications\NotificationsModule::class => [
             'enabled' => env('SPYGLASS_NOTIFICATIONS_ENABLED', false),
             'retention' => [
                 'sends' => 7,
             ],
-            // Mail addresses: `masked` (m***@example.com) or `full`, which allows searching a recipient. Storing them
-            // in full is a privacy decision of the application.
+            // Mail addresses: `masked` (m***@example.com) or `full`, a privacy decision of the application.
             'recipients' => env('SPYGLASS_NOTIFICATIONS_RECIPIENTS', 'masked'),
         ],
 
@@ -250,7 +240,6 @@ return [
                 'Spyglass' => 'keepsuit/laravel-spyglass',
             ],
             // Database connections and cache stores checked. Null: the application default and the one Spyglass uses.
-            // A Spyglass connection left out is still connected to, without a check, for the checks of the modules.
             'connections' => null,
             'cache_stores' => null,
             // Security advisories of the installed packages, refreshed daily by `spyglass:advisories`.
@@ -263,7 +252,7 @@ return [
             'alerts' => [
                 // A health check in error for a minute.
                 'error' => true,
-                // A security advisory affecting an installed package, while `advisories.enabled` is on: in the digest.
+                // A security advisory affecting an installed package: in the digest.
                 'advisories' => true,
             ],
         ],

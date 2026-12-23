@@ -31,8 +31,7 @@ use Keepsuit\Spyglass\Support\Text;
 use Throwable;
 
 /**
- * Spyglass data as plain arrays. Only what the dashboard shows: of a job payload, only its retry and timeout settings.
- * Datetimes are UTC.
+ * Only what the dashboard shows: of a job payload, only its retry and timeout settings. Datetimes are UTC.
  *
  * @internal
  */
@@ -46,10 +45,8 @@ class Reports
 
     public const int OCCURRENCES = 5;
 
-    /** Frames of a trace always shown from the throw site. */
     protected const int THROW_SITE_FRAMES = 5;
 
-    /** Items listed per module by `status()`. */
     public const int LISTED = Summary::LISTED;
 
     /** Runs searched for the last failed one of a task. */
@@ -58,7 +55,7 @@ class Reports
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * A duration (`30m`, `24h`, `7d`) or a date, in UTC when it has no timezone. `$name` names the option in errors.
+     * A duration (`30m`, `24h`, `7d`) or a date, in UTC when it has no timezone.
      */
     public static function since(string $since, string $name = 'since'): CarbonInterface
     {
@@ -83,8 +80,6 @@ class Reports
     }
 
     /**
-     * What needs attention in each enabled module: lists since `$since`, current state for tasks and checks.
-     *
      * @return array<string, mixed>
      */
     public function status(CarbonInterface $since): array
@@ -104,8 +99,6 @@ class Reports
     }
 
     /**
-     * The health checks, run now, and the stored security advisories while they are enabled.
-     *
      * @return array<string, mixed>
      */
     public function health(): array
@@ -120,8 +113,8 @@ class Reports
     }
 
     /**
-     * Exception groups last seen since `$since`, last seen first. With a scope, counts and dates are those of
-     * its throttled occurrences, and the status is the group's across scopes.
+     * With a scope, counts and dates are those of its throttled occurrences, and the status is the group's across
+     * scopes.
      *
      * @return array<string, mixed>
      */
@@ -143,10 +136,8 @@ class Reports
     }
 
     /**
-     * A group with its sources, its latest occurrences and the trace of the latest one, as `trace()` with `$full`.
-     * With a scope, as the dashboard page: totals and occurrences of that scope, sources across scopes. An
-     * occurrence message is null when it repeats the group's.
-     * `occurrences_sampling` says they are throttled. Null when unknown.
+     * With a scope, totals and occurrences are of that scope, sources across scopes. An occurrence message is null when
+     * it repeats the group's.
      *
      * @return array<string, mixed>|null
      */
@@ -185,7 +176,7 @@ class Reports
     }
 
     /**
-     * Failed jobs since `$since`, newest first, from the index: the payload stays in the failer.
+     * From the index: the payload stays in the failer.
      *
      * @return array<string, mixed>
      */
@@ -204,8 +195,7 @@ class Reports
     }
 
     /**
-     * A failed job from the index, with its context, the retry and timeout settings of its payload and its
-     * exception group. Null when not in the index or gone from the failer.
+     * Null when not in the index or gone from the failer.
      *
      * @return array<string, mixed>|null
      */
@@ -238,9 +228,6 @@ class Reports
     }
 
     /**
-     * Scheduled tasks still in the schedule, by label. Failing as `ScheduleQueries::failing()`: current state,
-     * so a weekly task can still be failing.
-     *
      * @return array<string, mixed>
      */
     public function schedule(bool $failed = false, int $limit = self::LIMIT): array
@@ -258,9 +245,6 @@ class Reports
     }
 
     /**
-     * A scheduled task with its last failed or interrupted run among the latest ones, with the end of its
-     * output and its exception group. Null when unknown.
-     *
      * @return array<string, mixed>|null
      */
     public function scheduledTask(string $key): ?array
@@ -294,8 +278,6 @@ class Reports
     }
 
     /**
-     * Log entries at `$level` or above since `$since`, newest first.
-     *
      * @param  value-of<LogsModule::LEVELS>  $level
      * @return array<string, mixed>
      */
@@ -315,8 +297,6 @@ class Reports
     }
 
     /**
-     * Failed HTTP calls since `$since`, newest first.
-     *
      * @return array<string, mixed>
      */
     public function httpCalls(CarbonInterface $since, ?string $status = null, ?string $host = null, ?string $scope = null, int $limit = self::LIMIT): array
@@ -334,8 +314,6 @@ class Reports
     }
 
     /**
-     * A failed HTTP call with its context, the sources of its call group and the group's latest failed calls.
-     *
      * @return array<string, mixed>|null
      */
     public function httpCall(int $id, int $limit = self::OCCURRENCES): ?array
@@ -360,7 +338,7 @@ class Reports
     }
 
     /**
-     * Mail and notification sends since `$since`, newest first, without their recipients.
+     * Without the recipients: they are personal data, so they stay on the dashboard.
      *
      * @return array<string, mixed>
      */
@@ -381,7 +359,7 @@ class Reports
     }
 
     /**
-     * A mail or notification send with its context, without its recipients.
+     * Without the recipients: they are personal data, so they stay on the dashboard.
      *
      * @return array<string, mixed>|null
      */
@@ -404,8 +382,6 @@ class Reports
     }
 
     /**
-     * Request traces since `$since`, newest first.
-     *
      * @return array<string, mixed>
      */
     public function requestTraces(CarbonInterface $since, ?string $scope = null, int $limit = self::LIMIT): array
@@ -431,8 +407,8 @@ class Reports
     }
 
     /**
-     * A request trace with its timeline and the entries recorded during it. Without the query bindings, request
-     * headers and body, and mail recipients: they can hold personal data, so they stay on the dashboard.
+     * Without the query bindings, request headers and body, and mail recipients: they can hold personal data, so they
+     * stay on the dashboard.
      *
      * @return array<string, mixed>|null
      */
@@ -471,8 +447,6 @@ class Reports
     }
 
     /**
-     * Where an exception group or a call group came from, most frequent first.
-     *
      * @param  array<int, object>  $sources
      * @return list<array<string, mixed>>
      */
@@ -499,9 +473,6 @@ class Reports
     }
 
     /**
-     * The exception group of a failed job or run, as `exception` with the trace of its latest occurrence, while
-     * the exceptions module is enabled.
-     *
      * @return array<string, mixed>
      */
     protected function exceptionOf(?string $fingerprint, ?string $class = null): array
@@ -524,8 +495,8 @@ class Reports
     }
 
     /**
-     * The first frames from the throw site as they are, vendor included, then application frames with
-     * consecutive vendor frames folded into their count. All frames with `$full`.
+     * The first frames as they are, vendor included, then application frames with consecutive vendor frames folded into
+     * their count.
      *
      * @return list<array<string, mixed>>
      */
@@ -558,7 +529,7 @@ class Reports
     }
 
     /**
-     * The end of a command output, where errors usually are.
+     * The end, where errors usually are.
      */
     protected function tail(mixed $value): ?string
     {

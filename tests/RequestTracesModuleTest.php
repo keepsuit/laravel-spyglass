@@ -23,19 +23,11 @@ beforeEach(function () {
     Gate::define('viewSpyglass', fn ($user = null) => true);
 });
 
-/**
- * Create a trace rule from the dashboard.
- *
- * @param  array<string, mixed>  $rule
- */
 function traceRule(array $rule): int
 {
     return test()->postJson('/spyglass/api/request-traces/rules', $rule)->assertCreated()->json('id');
 }
 
-/**
- * @return list<array<string, mixed>>
- */
 function requestTraces(): array
 {
     return DB::table(Sources::ENTRIES)->where('kind', 'request-traces')->orderBy('id')->get()
@@ -43,9 +35,6 @@ function requestTraces(): array
         ->all();
 }
 
-/**
- * @return list<array<string, mixed>>
- */
 function traceEvents(string $type, ?array $trace = null): array
 {
     return array_values(array_filter(($trace ?? requestTraces()[0])['body']['timeline'], fn (array $event) => $event['type'] === $type));

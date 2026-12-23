@@ -62,8 +62,6 @@ class QueueModule extends Module
     }
 
     /**
-     * The kinds of the counters in `spyglass_buckets`, by counter.
-     *
      * @return array<string, string>
      */
     public static function kinds(): array
@@ -242,7 +240,7 @@ class QueueModule extends Module
     }
 
     /**
-     * Index the failed jobs of the failer that the index lacks, except those the retention would prune.
+     * Except those the retention would prune.
      *
      * @param  array<string, int>  $ids
      */
@@ -276,7 +274,7 @@ class QueueModule extends Module
     }
 
     /**
-     * An index row from a failer record. The fingerprint needs the exception object, so it stays null.
+     * The fingerprint needs the exception object, so it stays null.
      *
      * @return array<string, mixed>|null
      */
@@ -323,8 +321,8 @@ class QueueModule extends Module
     }
 
     /**
-     * The configured context keys of the Laravel Context dehydrated in the payload at dispatch. Null when the
-     * payload has none, or when a configured value cannot be read: the scope would be derived from a partial context.
+     * Null when the payload has none, or when a configured value cannot be read: the scope would be derived from a
+     * partial context.
      *
      * @param  array<array-key, mixed>  $payload
      * @return array<string, mixed>|null
@@ -354,8 +352,8 @@ class QueueModule extends Module
     }
 
     /**
-     * The value of a serialized Context entry, wrapped to tell a `null` value from a failure. Null for what cannot be
-     * restored here without side effects: objects (models, dates) at any depth, and anything unreadable.
+     * Wrapped to tell a `null` value from a failure. Null for what cannot be restored here without side effects:
+     * objects (models, dates) at any depth, and anything unreadable.
      *
      * @return array{mixed}|null
      */
@@ -528,8 +526,6 @@ class QueueModule extends Module
     }
 
     /**
-     * Counters over time, in buckets of `$step` seconds.
-     *
      * @param  iterable<array<string, mixed>>  $rows  as `QueueQueries::series()`
      * @param  list<string>  $keys
      * @param  list<string>  $filters
@@ -543,8 +539,6 @@ class QueueModule extends Module
     }
 
     /**
-     * A failed job from the index, with its scope label, as an agent report lists it.
-     *
      * @param  array<string, mixed>  $job
      * @return array<string, mixed>
      */
@@ -604,9 +598,6 @@ class QueueModule extends Module
         return $families;
     }
 
-    /**
-     * Pending jobs of the queues seen in the last day, or of the default queue.
-     */
     public function healthChecks(): array
     {
         $queues = [];
@@ -657,7 +648,7 @@ class QueueModule extends Module
     }
 
     /**
-     * Stuck queues, by `connection:queue`. A queue whose age is unavailable is unknown, never ok.
+     * A queue whose age is unavailable is unknown, never ok.
      *
      * @return array<string, Alert|false>
      */
@@ -689,7 +680,7 @@ class QueueModule extends Module
     }
 
     /**
-     * Job classes with failed jobs at their threshold within the last minutes, failing until none failed since `$since`.
+     * Failing until none failed since `$since`.
      *
      * @param  list<string>  $jobs  failing so far
      * @return array<string, Alert|false>

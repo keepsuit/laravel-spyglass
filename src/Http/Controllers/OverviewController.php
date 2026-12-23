@@ -9,8 +9,6 @@ use Keepsuit\Spyglass\Dashboard\Widget;
 use Keepsuit\Spyglass\Modules\Modules;
 
 /**
- * The home page: what needs attention in each enabled module.
- *
  * @internal
  */
 class OverviewController extends Controller

@@ -17,7 +17,6 @@ use Keepsuit\Spyglass\Support\Buckets;
  */
 class HttpCallsController extends Controller
 {
-    /** Failed calls of the call group listed on the page of one of them. */
     protected const int RECENT = 20;
 
     public function __construct(Spyglass $spyglass, protected HttpCallQueries $queries)

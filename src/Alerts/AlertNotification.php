@@ -46,8 +46,6 @@ class AlertNotification extends Notification
     }
 
     /**
-     * Details of the failure, or how long it lasted once resolved.
-     *
      * @return list<string>
      */
     public function lines(): array
@@ -64,7 +62,7 @@ class AlertNotification extends Notification
     }
 
     /**
-     * The dashboard page, the dashboard itself without one. Null when the dashboard routes are not registered.
+     * Null when the dashboard routes are not registered.
      */
     public function url(): ?string
     {
@@ -77,9 +75,6 @@ class AlertNotification extends Notification
         return $this->alert['path'] === null ? $url : $url.'/'.$this->alert['path'];
     }
 
-    /**
-     * The Markdown report the "Copy prompt" button of the page copies.
-     */
     public function promptUrl(): ?string
     {
         return $this->alert['prompt'] === null || ! Route::has('spyglass.index')
@@ -87,9 +82,6 @@ class AlertNotification extends Notification
             : rtrim(route('spyglass.index'), '/').'/api/'.$this->alert['prompt'];
     }
 
-    /**
-     * The Alerts page, where a key is muted.
-     */
     public function alertsUrl(): ?string
     {
         return Route::has('spyglass.index') ? rtrim(route('spyglass.index'), '/').'/alerts' : null;

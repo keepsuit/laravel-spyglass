@@ -50,7 +50,7 @@ class HttpCallsModule extends Module
     }
 
     /**
-     * The key of a call group: its method, host and status (`connection` for a connection failure).
+     * The status is `connection` for a connection failure.
      */
     public static function fingerprint(string $method, string $host, string $status): string
     {
@@ -104,8 +104,6 @@ class HttpCallsModule extends Module
     }
 
     /**
-     * Recorded failed calls as bars: server errors and connection failures, and client errors.
-     *
      * @param  list<array<string, mixed>>  $rows  as `HttpCallQueries::hourly()`
      * @return array<string, mixed>
      */
@@ -128,8 +126,7 @@ class HttpCallsModule extends Module
     }
 
     /**
-     * A failed call with the fields of its stored body: `method`, `host`, `path`, `query` and `duration_ms`. A row
-     * already read keeps them.
+     * A row already read keeps its fields.
      *
      * @param  object|array<string, mixed>  $call  as `HttpCallQueries::calls()`
      * @return array<string, mixed>
@@ -148,8 +145,6 @@ class HttpCallsModule extends Module
     }
 
     /**
-     * The tone of each status among `$rows`, for a `tag` field.
-     *
      * @param  list<array<string, mixed>>  $rows
      * @return array<string, string>
      */
@@ -166,8 +161,6 @@ class HttpCallsModule extends Module
     }
 
     /**
-     * A failed call, with its scope label, as an agent report lists it.
-     *
      * @param  array<string, mixed>  $call  as `HttpCallQueries::calls()`, or `row()`
      * @return array<string, mixed>
      */
@@ -197,8 +190,7 @@ class HttpCallsModule extends Module
     }
 
     /**
-     * Call groups with failed calls in their threshold of distinct minutes within the last minutes, by fingerprint,
-     * failing until none failed since `$since`. Thresholds are matched against the group's `{method} {host} {status}`.
+     * Failing until none failed since `$since`. Thresholds are matched against the group's `{method} {host} {status}`.
      *
      * @param  list<string>  $fingerprints  failing so far
      * @return array<string, Alert|false>

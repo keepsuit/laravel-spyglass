@@ -6,9 +6,9 @@ use Closure;
 use DateTimeInterface;
 
 /**
- * What a `Condition` reports for a failing key. Spyglass keeps only the first line of `subject`, `resolved`, `message` and
- * each of the first 10 `lines`, clipped to 200 characters: alerts end up in mailboxes and chats, never a trace. A blank subject
- * becomes `{module}.{condition}: {key}`. A `path` or `prompt` with whitespace or over 2,048 characters is dropped.
+ * Spyglass keeps only the first line of `subject`, `resolved`, `message` and each of the first 10 `lines`, clipped to
+ * 200 characters, so no trace reaches a mailbox or a chat. A blank subject becomes `{module}.{condition}: {key}`. A
+ * `path` or `prompt` with whitespace or over 2,048 characters is dropped.
  *
  * @experimental
  */
@@ -38,8 +38,7 @@ final readonly class Alert
     ) {}
 
     /**
-     * The results of a condition reading `$rows`, the keys failing now: each of `$keys`, such as those failing so far,
-     * ok, unless one of `$rows` reads it failing.
+     * Each of `$keys` is ok unless one of `$rows` reads it failing.
      *
      * @template TRow of object
      *

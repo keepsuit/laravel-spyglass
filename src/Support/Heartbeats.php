@@ -24,7 +24,7 @@ class Heartbeats
     }
 
     /**
-     * Seconds since the last run of `spyglass:monitor`. Null when it never ran.
+     * Null when it never ran.
      */
     public function schedulerAge(): ?int
     {
@@ -37,7 +37,7 @@ class Heartbeats
     }
 
     /**
-     * Seconds since the alerts were last evaluated. Null when never.
+     * Null when never evaluated.
      */
     public function alertsAge(): ?int
     {
@@ -50,7 +50,7 @@ class Heartbeats
     }
 
     /**
-     * Seconds since the advisories were last refreshed successfully. Null when never.
+     * Null when never refreshed.
      */
     public function advisoriesAge(): ?int
     {

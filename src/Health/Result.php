@@ -3,8 +3,8 @@
 namespace Keepsuit\Spyglass\Health;
 
 /**
- * What a `Check` closure returns: its status, a value shown on the Health page, followed by the check's unit when it
- * is a number, and optionally a message.
+ * What a `Check` closure returns. The value is shown on the Health page, followed by the check's unit when it is a
+ * number.
  *
  * @experimental
  */
@@ -30,7 +30,7 @@ final readonly class Result
     }
 
     /**
-     * Shown, alerted by no condition and never failing the health endpoint.
+     * Shown only: it starts no alert and does not fail the health endpoint.
      */
     public static function warning(mixed $value = null, ?string $message = null): self
     {

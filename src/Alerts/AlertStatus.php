@@ -3,8 +3,6 @@
 namespace Keepsuit\Spyglass\Alerts;
 
 /**
- * The stored state of a key of an alert condition.
- *
  * @internal
  */
 enum AlertStatus: string

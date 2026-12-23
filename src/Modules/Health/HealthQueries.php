@@ -19,8 +19,7 @@ use Throwable;
 use UnexpectedValueException;
 
 /**
- * Checks of the application's services, run on demand: nothing is stored or cached. The security advisories check
- * reads what `spyglass:advisories` stored.
+ * Run on demand: nothing is stored or cached.
  *
  * @internal
  *
@@ -40,7 +39,6 @@ class HealthQueries
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * Environment and versions first, then databases, caches, the security advisories and the checks of the modules.
      * Database and cache values are latencies in milliseconds.
      *
      * @return list<CheckResult>
@@ -135,9 +133,8 @@ class HealthQueries
 
     /**
      * Each check with whether it uses an application database connection. The modules get their checks once
-     * `$storageAnswers` is final, so they can read the Spyglass tables only when the storage answered: its connection
-     * is connected to here when no checked connection is on its server. `$databaseFailed` is read by reference as the
-     * generator resumes, after the database checks ran.
+     * `$storageAnswers` is final, so they can read the Spyglass tables only when the storage answered.
+     * `$databaseFailed` is read by reference as the generator resumes, after the database checks ran.
      *
      * @return Generator<string, array{Check, bool}>
      */

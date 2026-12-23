@@ -21,10 +21,8 @@ use stdClass;
 use Throwable;
 
 /**
- * Evaluates the alert conditions of the enabled modules and notifies the `alerts.channels` of an immediate alert once
- * its key has failed for its grace period, and again after `alerts.remind_after` hours, unless the key is muted or, for a
- * condition counting events, cooling down. A key is resolved after reading ok for `SETTLE` minutes, without a
- * notification: the digest reports it, and a live channel marks its message. A condition is stored as `{module}.{name}`.
+ * A key is resolved after reading ok for `SETTLE` minutes, without a notification: the digest reports it, and a live
+ * channel marks its message.
  *
  * @phpstan-import-type StoredAlert from AlertRow
  * @phpstan-import-type Closing from AlertRow
@@ -108,8 +106,8 @@ class Monitor
     }
 
     /**
-     * The configured channels with a route, which every immediate alert goes to: `env()` leaves the unset ones, or the
-     * unset parts of a route, null. A live channel replaces the mail, which is left to the digest.
+     * `env()` leaves the unset ones, or the unset parts of a route, null. A live channel replaces the mail, which is
+     * left to the digest.
      *
      * @return array<string, mixed>
      */
@@ -121,8 +119,7 @@ class Monitor
     }
 
     /**
-     * The lock against an overlapping run, which would send the same alerts. Null without one, false when another run
-     * holds it.
+     * Null to run without a lock, false when another run holds it.
      */
     protected function lock(): Lock|false|null
     {
@@ -211,9 +208,9 @@ class Monitor
     }
 
     /**
-     * Before the evaluation, so a key back on this run is a new failure. After an outage longer than `FORGET_AFTER`
-     * the keys are restamped instead: they are still open, and their retention restarts from this run. The closed keys
-     * are forgotten by `update()`, which knows their cooldown.
+     * Before the evaluation, so a key back on this run is a new failure. After an outage longer than `FORGET_AFTER` the
+     * keys are restamped instead: they are still open. The closed keys are forgotten by `update()`, which knows their
+     * cooldown.
      *
      * @param  list<string>  $conditions  enabled
      */
@@ -237,8 +234,7 @@ class Monitor
     }
 
     /**
-     * Closes the keys 1.0 kept as `resolved`, with a recovery still owed to a channel: the digest reports it instead.
-     * Called by the monitor and the digest, whichever runs first after the upgrade.
+     * 1.0 kept keys as `resolved` with a recovery still owed to a channel: the digest reports it instead.
      */
     public function closeLegacy(): void
     {
@@ -252,8 +248,6 @@ class Monitor
     }
 
     /**
-     * Keys read as unknown: see `interruptKey()`.
-     *
      * @param  list<string>  $conditions
      */
     protected function interrupt(array $conditions): void
@@ -326,7 +320,6 @@ class Monitor
                 $alert = $this->stored($alert, $severity, $id, $key);
                 $stored = $row?->alert;
                 $episode = $alert['episode'];
-                // A closed key failing again is a new alert.
                 $fresh = $row === null || ! $row->active()
                     || ($row->status === AlertStatus::Pending && (isset($row->alert['unknown']) || $this->gap($row)))
                     // Not to null: that is a resolution undone, with no occurrence since.
@@ -372,8 +365,6 @@ class Monitor
     }
 
     /**
-     * Sends an open alert to the channels it is due on.
-     *
      * @param  StoredAlert  $alert
      * @param  array<string, string>  $notified
      * @param  array<string, mixed>  $channels
@@ -427,7 +418,7 @@ class Monitor
     }
 
     /**
-     * Whether the run before this one skipped the key: a grace period or a settling never spans a gap.
+     * A grace period or a settling never spans a run that skipped the key.
      */
     protected function gap(AlertRow $row): bool
     {
@@ -435,8 +426,7 @@ class Monitor
     }
 
     /**
-     * A failing key settles for `SETTLE` minutes first, a pending one closes at once. A closed key is kept while needed,
-     * else forgotten.
+     * A failing key settles for `SETTLE` minutes first, a pending one closes at once.
      */
     protected function recover(AlertRow $row, Condition $condition): void
     {
@@ -484,8 +474,7 @@ class Monitor
     }
 
     /**
-     * Marks the messages of the closed alerts as resolved on their live channel, again on the next runs while it fails or
-     * is not configured.
+     * Retried on the next runs while the channel fails or is not configured.
      *
      * @param  list<string>  $conditions
      * @param  array<string, mixed>  $channels
@@ -568,7 +557,7 @@ class Monitor
     }
 
     /**
-     * Whether it is done with, also when the chat refuses it, as for a message someone deleted.
+     * True also when the chat refuses it, as for a message someone deleted.
      *
      * @param  StoredAlert  $alert
      */
@@ -643,8 +632,8 @@ class Monitor
     }
 
     /**
-     * One channel at a time: a channel that throws must not keep the others from being told. Past the deadline, the
-     * next run sends instead: the lock would run out first.
+     * A channel that throws must not keep the others from being told. Past the deadline, the next run sends instead:
+     * the lock would run out first.
      *
      * @param  StoredAlert  $alert
      * @return bool|string whether it was sent, on a live channel the message
@@ -717,8 +706,8 @@ class Monitor
     }
 
     /**
-     * As stored and sent, whatever the module did: only the first line of each text, so no trace reaches a channel, and
-     * only a path and a prompt that fit in a URL.
+     * Whatever the module did: only the first line of each text, so no trace reaches a channel, and only a path and a
+     * prompt that fit in a URL.
      *
      * @return StoredAlert
      */

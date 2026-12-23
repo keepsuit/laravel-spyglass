@@ -37,11 +37,6 @@ beforeEach(function () {
 
 afterEach(fn () => InstalledVersions::reload($this->installed));
 
-/**
- * A Packagist advisory of `acme/shop`, as the API returns it.
- *
- * @return array<string, mixed>
- */
 function packagistAdvisory(string $id, string $affected = '>=2.0.0,<2.2.0', array $attributes = []): array
 {
     return [
@@ -217,7 +212,7 @@ it('leaves a stored advisory untouched when a copy of it is unreadable, and logs
 });
 
 /**
- * Install 600 more packages, `zzz/p001` to `zzz/p600`, sorted after every other.
+ * Sorted after every other.
  */
 function installManyPackages(): void
 {
@@ -310,9 +305,6 @@ it('is scheduled daily only while the health module and the option are on', func
         ->and($events(['enabled' => false, 'advisories' => ['enabled' => true]]))->toBeEmpty();
 });
 
-/**
- * @return array<string, mixed>|null
- */
 function advisoriesCheck(): ?array
 {
     return collect(app(HealthQueries::class)->checks())->keyBy('key')->get('advisories');

@@ -6,9 +6,6 @@ use Closure;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Module;
 
-/**
- * A custom module named `$name`, exposing the families `$families` returns.
- */
 class MeteredModule extends Module
 {
     /** @var Closure(): list<Family> */

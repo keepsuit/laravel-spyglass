@@ -37,7 +37,7 @@ final class EntryCap
     }
 
     /**
-     * Call `$restart` whenever a worker or an Octane server starts a new lifecycle. Sync jobs belong to the dispatching one.
+     * Sync jobs belong to the dispatching lifecycle.
      */
     public static function onLifecycle(Closure $restart): void
     {
@@ -78,7 +78,7 @@ final class EntryCap
     }
 
     /**
-     * True to store an entry, without the per-key throttle: only the cap per lifecycle or minute applies.
+     * Without the per-key throttle: only the cap per lifecycle or minute applies.
      */
     public function take(): bool
     {

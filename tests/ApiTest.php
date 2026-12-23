@@ -65,8 +65,6 @@ function apiWidget(array $page, string $key): array
 }
 
 /**
- * Every widget of a page, those of groups included.
- *
  * @return Collection<int, array<string, mixed>>
  */
 function apiWidgets(array $page): Collection
@@ -208,7 +206,6 @@ it('describes the overview of the enabled modules', function () {
         ->and(array_column(array_column(apiWidget($page, 'tasks')['rows'], 'name'), 'text'))->toBe(['inspire', 'zeta', 'archive'])
         ->and(apiWidget($page, 'throughput')['type'])->toBe('series');
 
-    // Every link and "more" leads to a page of the API.
     foreach (apiWidgets($page)->flatMap(fn (array $widget) => array_filter([$widget['link'] ?? null, $widget['more'] ?? null])) as $link) {
         $path = preg_replace('/\{(\w+)\}/', '1', $link);
         expect(collect(apiRoutes())->contains(fn (Route $route) => $route->matches(Request::create('/spyglass/api/'.strtok($path, '?')), false)))->toBeTrue();
@@ -718,8 +715,6 @@ it('shows jobs by their short class name', function () {
 });
 
 /**
- * The read routes that answer `?format=agent`.
- *
  * @return list<Route>
  */
 function agentRoutes(): array

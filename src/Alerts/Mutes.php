@@ -9,7 +9,7 @@ use Keepsuit\Spyglass\Spyglass;
 use stdClass;
 
 /**
- * Alert keys muted from the dashboard: still evaluated and listed, never sent on a channel.
+ * Muted keys are still evaluated and listed, never sent on a channel.
  *
  * @internal
  */
@@ -23,7 +23,7 @@ class Mutes
     public function __construct(protected Spyglass $spyglass) {}
 
     /**
-     * The mutes not expired, keyed `{condition} {key_hash}`.
+     * Keyed `{condition} {key_hash}`.
      *
      * @return Collection<string, stdClass>
      */

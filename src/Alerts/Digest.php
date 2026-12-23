@@ -11,9 +11,6 @@ use Keepsuit\Spyglass\Support\Text;
 use Throwable;
 
 /**
- * The daily digest, mailed to the `mail` route of `alerts.channels` when there is something to report: the alerts still
- * open, the events of the last 24 hours, the alerts resolved since the last digest and the number of muted keys.
- *
  * @internal
  *
  * @phpstan-import-type Recovery from AlertRow
@@ -114,7 +111,7 @@ class Digest
     }
 
     /**
-     * Removes the recoveries reported, not one closed since the digest read them, and then a closed key left with none.
+     * Only the recoveries reported, not one closed since the digest read them.
      *
      * @param  list<string>  $closedAt
      * @param  array<string, Condition>  $conditions
@@ -142,8 +139,7 @@ class Digest
     }
 
     /**
-     * One line per key, however many times it recovered: how long it failed, and whether it was never sent, as a key can
-     * recover within its grace period.
+     * A key can recover within its grace period: then its alert was never sent.
      *
      * @param  non-empty-list<Recovery>  $recoveries  oldest first
      * @return DigestRow

@@ -66,9 +66,6 @@ class ExceptionsModule extends Module
         $this->throttle = new Throttle;
     }
 
-    /**
-     * Whether the exception was recorded in this process, so its log entry can be left out.
-     */
     public static function recorded(Throwable $e): bool
     {
         return isset(static::$recorded[$e]);
@@ -203,8 +200,7 @@ class ExceptionsModule extends Module
     }
 
     /**
-     * Location and callee of each frame, starting with the throw site, which `getTrace()` leaves out: its function
-     * is the one containing it. Arguments are left out: they can hold anything.
+     * Starts with the throw site, which `getTrace()` leaves out. Arguments are left out: they can hold anything.
      *
      * @return list<array{file: ?string, line: ?int, function: ?string}>
      */
@@ -266,9 +262,6 @@ class ExceptionsModule extends Module
         ];
     }
 
-    /**
-     * Groups resolved longer ago than the `resolved_groups` retention, with no occurrence since, and their sources.
-     */
     public function prune(): array
     {
         $days = static::config('retention.resolved_groups');
@@ -350,8 +343,6 @@ class ExceptionsModule extends Module
     }
 
     /**
-     * Recorded occurrences as bars.
-     *
      * @param  list<array<string, mixed>>  $rows  as `ExceptionQueries::hourly()`
      * @return array<string, mixed>
      */
@@ -362,8 +353,6 @@ class ExceptionsModule extends Module
     }
 
     /**
-     * A group as the dashboard lists it.
-     *
      * @param  array<string, mixed>  $group
      * @return array<string, mixed>
      */
@@ -379,8 +368,6 @@ class ExceptionsModule extends Module
     }
 
     /**
-     * A group as an agent report lists it.
-     *
      * @param  int|null  $activeMinutes  as `ExceptionQueries::activeMinutes()`, null when not read
      * @return array<string, mixed>
      */
@@ -415,8 +402,6 @@ class ExceptionsModule extends Module
     }
 
     /**
-     * New or reopened exception groups, failing until resolved.
-     *
      * @param  list<string>  $fingerprints  failing so far
      * @return array<string, Alert|false>
      */

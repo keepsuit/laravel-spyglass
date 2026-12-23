@@ -18,8 +18,7 @@ use Throwable;
 use UnexpectedValueException;
 
 /**
- * The advisories of the installed packages, read from Packagist by `refresh()` and stored as `health` rows of
- * `spyglass_groups`, which survive a cache flush. Everything else reads the stored rows, never Packagist.
+ * Stored as `health` rows of `spyglass_groups`, which survive a cache flush. Only `refresh()` asks Packagist.
  *
  * @internal
  *
@@ -32,7 +31,6 @@ class Advisories
 {
     public const string URL = 'https://packagist.org/api/security-advisories/';
 
-    /** What the reports say of advisories that cannot be read. */
     public const string UNREADABLE = 'could not be read: see the advisories check';
 
     /** Days after the last successful refresh before the check warns. */
@@ -54,9 +52,8 @@ class Advisories
     }
 
     /**
-     * Replace the stored advisories with those Packagist reports for the installed versions, asked in batches. Throws,
-     * storing nothing, when Packagist cannot be reached or answers any batch with something else. An advisory whose
-     * affected versions cannot be read is discarded and logged, and a stored one is left as it is.
+     * Throws, storing nothing, when Packagist cannot be reached or answers any batch with something else. An advisory
+     * whose affected versions cannot be read is discarded and logged, and a stored one is left as it is.
      *
      * @return list<Advisory>
      */
@@ -144,8 +141,7 @@ class Advisories
     }
 
     /**
-     * Warning with advisories or a refresh older than `STALE_AFTER` days, never error: an advisory must not fail the
-     * health endpoint. The value is the number of advisories.
+     * Never error: an advisory must not fail the health endpoint.
      */
     public function check(): Result
     {
@@ -171,9 +167,8 @@ class Advisories
     }
 
     /**
-     * The stored advisories to show next to a run of the health checks. Null when they cannot be read: that run's
-     * `advisories` check skipped the storage or failed to read it, or the read fails. A storage that did not answer
-     * is never read: its connection has no timeout of the checks.
+     * Null when they cannot be read. A storage that did not answer is never read: its connection has none of the
+     * timeouts of the checks.
      *
      * @param  list<CheckResult>  $checks
      * @return list<Advisory>|null
@@ -195,8 +190,6 @@ class Advisories
     }
 
     /**
-     * The stored advisories, by package.
-     *
      * @return list<Advisory>
      */
     public function all(): array
@@ -234,8 +227,6 @@ class Advisories
     }
 
     /**
-     * The installed packages that are neither dev requirements nor metapackages, the root package left out.
-     *
      * @return array<string, array{pretty: string, version: string}> by name, `version` normalized
      */
     protected function installed(): array

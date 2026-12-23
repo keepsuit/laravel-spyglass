@@ -37,7 +37,6 @@ class RequestTracesModule extends Module
         return parent::config($key, $default ?? data_get(self::DEFAULTS, $key));
     }
 
-    /** Whether trace rules choose requests to trace, besides `Spyglass::traceWhen()`. */
     public static function rules(): bool
     {
         return (bool) self::config('rules');
@@ -66,8 +65,6 @@ class RequestTracesModule extends Module
     }
 
     /**
-     * A request trace, with its scope label, as an agent report lists it.
-     *
      * @param  array<string, mixed>  $trace  as `RequestTraceQueries::row()` or `trace()`
      * @return array<string, mixed>
      */

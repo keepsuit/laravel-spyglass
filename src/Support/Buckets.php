@@ -10,8 +10,7 @@ use Keepsuit\Spyglass\Facades\Spyglass;
 use RuntimeException;
 
 /**
- * Counts in time buckets for the charts: every bucket present, oldest first, so the dashboard can merge
- * neighbours to fit its width.
+ * Every bucket present, oldest first, so the dashboard can merge neighbours to fit its width.
  *
  * @internal
  */
@@ -23,7 +22,7 @@ final class Buckets
     public const int HOUR = 3600;
 
     /**
-     * The start of the `$step`-second bucket holding the moment `$hours` ago, so a range never cuts its oldest bucket.
+     * Aligned to `$step`, so a range never cuts its oldest bucket.
      */
     public static function start(int $hours, int $step): CarbonInterface
     {
@@ -33,7 +32,6 @@ final class Buckets
     }
 
     /**
-     * `$rows` summed into `$step`-second buckets from `$from` to now, with `bucket` (UTC) and each of `$keys`,
      * 0 where nothing was recorded.
      *
      * @param  iterable<array<string, mixed>|object>  $rows  with `bucket`, a UTC datetime string, and counts by key
@@ -64,8 +62,6 @@ final class Buckets
     }
 
     /**
-     * SQL for `$column` cut to the start of its hour or minute, as a `Y-m-d H:i:s` string.
-     *
      * @param  literal-string  $column
      * @param  'hour'|'minute'  $unit
      * @return literal-string
@@ -84,8 +80,7 @@ final class Buckets
     }
 
     /**
-     * Exception occurrences or log entries per hour since `$from`, for `fill()`: `bucket` and a count per value
-     * of `$by`, or `count` without it. Entries are throttled, so these count recorded entries.
+     * Entries are throttled, so these count recorded entries.
      *
      * @param  (Closure(Builder): mixed)|null  $where
      * @return list<array<string, mixed>>

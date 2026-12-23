@@ -14,8 +14,6 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Rows recorded during a lifecycle, kept in memory and written in batches when it ends.
- *
  * @internal
  */
 class Buffer
@@ -55,17 +53,12 @@ class Buffer
         $this->unavailable = ! $available;
     }
 
-    /**
-     * Whether rows are buffered now: Spyglass is enabled and not storing or logging on its own behalf.
-     */
     public function accepting(): bool
     {
         return $this->enabled && ! $this->ignoring;
     }
 
     /**
-     * Buffer a row as given.
-     *
      * @param  array<string, mixed>  $row
      */
     public function insert(string $table, array $row): void
@@ -79,9 +72,8 @@ class Buffer
     }
 
     /**
-     * Buffer an upsert on the unique `$key` columns. Calls with the same key are merged in memory
-     * (last `$values` win, `$increment` is summed, `$max` keeps the greatest, `$min` the smallest) and stored in one
-     * batch per table. No context is captured.
+     * Calls with the same key are merged in memory: last `$values` win, `$increment` is summed, `$max` keeps the
+     * greatest, `$min` the smallest.
      *
      * @param  non-empty-array<non-empty-string, mixed>  $key
      * @param  array<string, mixed>  $values
@@ -126,7 +118,7 @@ class Buffer
     }
 
     /**
-     * Write and clear the buffer. Storage errors are logged at most once a minute and never thrown.
+     * Storage errors are logged at most once a minute and never thrown.
      */
     public function flush(): void
     {
@@ -162,7 +154,7 @@ class Buffer
     }
 
     /**
-     * Run the callback without recording, so storage and logging done by Spyglass itself never feed back into it.
+     * So storage and logging done by Spyglass itself never feed back into it.
      *
      * @template T
      *
@@ -187,8 +179,8 @@ class Buffer
     }
 
     /**
-     * Log an internal failure at most once a minute per process, so a storage outage does not flood the log.
-     * The timestamp stays in memory because the cache may be down too.
+     * At most once a minute per process, so a storage outage does not flood the log. The timestamp stays in memory
+     * because the cache may be down too.
      */
     public function report(string $message, Throwable $e): void
     {

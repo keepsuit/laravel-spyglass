@@ -5,8 +5,8 @@ namespace Keepsuit\Spyglass\Status;
 use Keepsuit\Spyglass\Support\Text;
 
 /**
- * What a module reports as needing attention since a given time, for `spyglass:status`: a line such as
- * `3 failed deploys`, the count, the first items and the console command that lists the rest.
+ * What a module reports as needing attention, for `spyglass:status`: a line such as `3 failed deploys`, the count, the
+ * first items and the console command that lists the rest.
  *
  * @experimental
  */
@@ -36,7 +36,7 @@ final readonly class Summary
     }
 
     /**
-     * A summary that reads `{count} {label}`, or `{count}+ {label}` when there are more than counted.
+     * Reads `{count} {label}`, or `{count}+ {label}` with `$hasMore`.
      *
      * @param  array<array-key, array<string, mixed>>  $items
      */
