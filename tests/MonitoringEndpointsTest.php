@@ -97,6 +97,19 @@ describe('health', function () {
         $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
     });
 
+    it('waits for two runs of a monitor scheduled less often', function () {
+        config()->set('spyglass.schedule_monitor', 10);
+        $this->freezeSecond();
+        $this->artisan('spyglass:monitor')->assertSuccessful();
+        $this->travel(1230)->seconds();
+
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertOk();
+
+        $this->travel(1)->seconds();
+
+        $this->getJson('/spyglass/monitoring/health?token=health-secret')->assertStatus(503);
+    });
+
     it('does not fail for security advisories', function () {
         config()->set('spyglass.modules.'.HealthModule::class.'.advisories.enabled', true);
         config()->set('spyglass.modules.'.HealthModule::class.'.connections', null);

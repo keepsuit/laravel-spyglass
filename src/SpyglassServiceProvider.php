@@ -27,6 +27,7 @@ use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
+use Keepsuit\Spyglass\Alerts\Monitor;
 use Keepsuit\Spyglass\Commands\AdvisoriesCommand;
 use Keepsuit\Spyglass\Commands\DigestCommand;
 use Keepsuit\Spyglass\Commands\ExceptionsCommand;
@@ -170,12 +171,13 @@ class SpyglassServiceProvider extends PackageServiceProvider
         });
 
         if (config('spyglass.schedule_monitor')) {
+            $monitorCron = Monitor::cron();
             $digestAt = (string) config('spyglass.alerts.digest.at', '08:00');
             $digestTimezone = config('spyglass.alerts.digest.timezone') ?? config('app.timezone');
 
-            $this->callAfterResolving(Schedule::class, function (Schedule $schedule) use ($digestAt, $digestTimezone) {
+            $this->callAfterResolving(Schedule::class, function (Schedule $schedule) use ($monitorCron, $digestAt, $digestTimezone) {
                 // The scheduler still runs in maintenance mode; in the background, not to delay the minute's other tasks.
-                $schedule->command(MonitorCommand::class)->everyMinute()->evenInMaintenanceMode()->runInBackground();
+                $schedule->command(MonitorCommand::class)->cron($monitorCron)->evenInMaintenanceMode()->runInBackground();
                 $schedule->command(DigestCommand::class)->dailyAt($digestAt)->timezone($digestTimezone)->onOneServer()->evenInMaintenanceMode()->runInBackground();
             });
         }

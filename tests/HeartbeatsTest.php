@@ -54,6 +54,14 @@ it('schedules spyglass:monitor every minute in the background, even in maintenan
         ->and($events[0]->runInBackground)->toBeTrue();
 });
 
+it('schedules spyglass:monitor at the interval set', function (int|string $minutes, string $expression) {
+    expect(monitorEvents($this->bootApplication(['spyglass.schedule_monitor' => $minutes]))[0]->expression)->toBe($expression);
+})->with([
+    [1, '* * * * *'],
+    ['5', '*/5 * * * *'],
+    [90, '*/30 * * * *'],
+]);
+
 it('can disable the monitor schedule', function () {
     expect(monitorEvents($this->bootApplication(['spyglass.schedule_monitor' => false])))->toBeEmpty();
 });

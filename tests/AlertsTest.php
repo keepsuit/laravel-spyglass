@@ -1131,6 +1131,22 @@ describe('state', function () {
         expect(sentAlerts())->toBe(['[Shop] Queue stuck: database / default']);
     });
 
+    it('settles a key when the monitor runs less often', function () {
+        config()->set('spyglass.schedule_monitor', 5);
+        config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]);
+        AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];
+        monitor();
+        AlertingModule::$results = ['api' => false];
+        monitor();
+
+        expect(alertRow('alerting.down')->status)->toBe('failing');
+
+        $this->travel(5)->minutes();
+        monitor();
+
+        expect(alertRow('alerting.down')->status)->toBe('closed');
+    });
+
     it('restarts the settling of a key across an outage', function () {
         config()->set('spyglass.modules.'.AlertingModule::class, ['enabled' => true]);
         AlertingModule::$results = ['api' => new Alert('Deploy failed: api', 'Deploy recovered: api')];

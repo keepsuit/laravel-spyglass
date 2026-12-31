@@ -56,9 +56,6 @@ class Monitor
     /** Hours a closed key is kept for its recoveries when no digest reports them. */
     public const int KEEP_CLOSED = 48;
 
-    /** The longest gap between two runs, in seconds, that a grace period or a settling spans. */
-    protected const int MAX_GAP = 150;
-
     /** Minutes a failing key reads ok before it is resolved: a key flapping meanwhile stays one alert. */
     public const int SETTLE = 5;
 
@@ -73,6 +70,31 @@ class Monitor
     public function __construct(protected Spyglass $spyglass)
     {
         $this->muted = new Collection;
+    }
+
+    /**
+     * Minutes between two scheduled runs. An application that schedules the monitor itself runs it every minute.
+     */
+    protected static function interval(): int
+    {
+        $minutes = config('spyglass.schedule_monitor');
+
+        return is_numeric($minutes) ? min(max((int) $minutes, 1), 30) : 1;
+    }
+
+    public static function cron(): string
+    {
+        $minutes = self::interval();
+
+        return $minutes === 1 ? '* * * * *' : "*/{$minutes} * * * *";
+    }
+
+    /**
+     * The longest gap between two runs, in seconds, that a grace period or a settling spans: one run can be missed.
+     */
+    public static function maxGap(): int
+    {
+        return self::interval() * 120 + 30;
     }
 
     public function run(): void
@@ -185,7 +207,7 @@ class Monitor
             try {
                 $this->update($id, $condition, $channels);
             } catch (Throwable $e) {
-                // If this fails too, `MAX_GAP` restarts them.
+                // If this fails too, `maxGap()` restarts them.
                 try {
                     $this->interrupt([$id]);
                 } catch (Throwable) {
@@ -422,7 +444,7 @@ class Monitor
      */
     protected function gap(AlertRow $row): bool
     {
-        return Date::parse($row->evaluatedAt, 'UTC')->lt(Date::now()->subSeconds(self::MAX_GAP));
+        return Date::parse($row->evaluatedAt, 'UTC')->lt(Date::now()->subSeconds(self::maxGap()));
     }
 
     /**

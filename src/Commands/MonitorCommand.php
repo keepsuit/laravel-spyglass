@@ -12,7 +12,7 @@ class MonitorCommand extends Command
 {
     protected $signature = 'spyglass:monitor';
 
-    protected $description = 'Record the Spyglass scheduler heartbeat and send the alerts (scheduled every minute)';
+    protected $description = 'Record the Spyglass scheduler heartbeat and send the alerts (scheduled every minute by default)';
 
     public function handle(Spyglass $spyglass, Heartbeats $heartbeats, Monitor $monitor): int
     {

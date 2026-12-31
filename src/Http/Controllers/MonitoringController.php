@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Keepsuit\Spyglass\Alerts\Monitor;
 use Keepsuit\Spyglass\Metrics\Family;
 use Keepsuit\Spyglass\Modules\Health\SharedChecks;
 use Keepsuit\Spyglass\Modules\Modules;
@@ -62,8 +63,14 @@ class MonitoringController
         try {
             $age = app(Heartbeats::class)->schedulerAge();
             $late = config('spyglass.monitoring.health.scheduler_late_after');
+            $late = is_numeric($late) ? (int) $late : 300;
 
-            if ($age === null || $age > (is_numeric($late) ? (int) $late : 300)) {
+            if (is_numeric(config('spyglass.schedule_monitor'))) {
+                // A monitor that runs less often than that would read late between two runs.
+                $late = max($late, Monitor::maxGap());
+            }
+
+            if ($age === null || $age > $late) {
                 $failing[] = ['key' => 'scheduler', 'status' => $age === null ? 'unknown' : 'late'];
             }
         } catch (Throwable $e) {
