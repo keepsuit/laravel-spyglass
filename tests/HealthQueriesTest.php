@@ -199,8 +199,9 @@ it('gives up on a redis cache that does not answer after the timeout', function 
     $start = microtime(true);
     $check = healthChecks()['cache:stalled'];
 
+    // From 13.50 Laravel retries the write once as a lost connection.
     expect($check['status'])->toBe('error')
-        ->and(microtime(true) - $start)->toBeGreaterThan(1.5)->toBeLessThan(3);
+        ->and(microtime(true) - $start)->toBeGreaterThan(1.5)->toBeLessThan(5);
 })->skip(! extension_loaded('redis'), 'phpredis is not installed.');
 
 it('skips the database cache once a database check failed, not the module checks', function () {

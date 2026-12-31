@@ -248,6 +248,7 @@ class HealthQueries
         $key = 'spyglass:health:'.Str::random(16);
 
         $start = hrtime(true);
+        // ponytail: Laravel retries a Redis write that loses the connection, so Redis can take twice the timeout.
         $cache->put($key, $key, 10);
         $read = $cache->get($key);
         $elapsed = $this->elapsed($start);
