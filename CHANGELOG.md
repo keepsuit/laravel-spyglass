@@ -43,6 +43,7 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 - **New mails** for the alerts and the digest, with a layout of their own: the error as code, the details in a table, links to the report for a coding agent and to the Alerts page, to mute the key. Their text is shown as it is, never read as Markdown. They no longer use the application's `mail` components or theme.
 - `Alert` takes a `message`, the error's own words, shown as code in the mail.
 - **Live channels**, `telegram` and `google_chat`: an alert is posted to the chat, and its message is marked as resolved with it, edited on Telegram and with a reply in its thread on Google Chat, without another notification. With one of them, immediate alerts are no longer mailed: the mail gets only the digest. Set `SPYGLASS_ALERTS_TELEGRAM_TOKEN` and `SPYGLASS_ALERTS_TELEGRAM_CHAT`, or `SPYGLASS_ALERTS_GOOGLE_CHAT`; a published config file needs the two new `alerts.channels`.
+- `schedule_monitor` accepts a number of minutes, up to 30, to run `spyglass:monitor` less often. It still runs every minute by default.
 - `Widget::action()` takes a `menu`: the actions with the same one share a dropdown.
 
 ### Changed
