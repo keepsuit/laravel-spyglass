@@ -20,6 +20,9 @@ class Buffer
 {
     use DetectsConcurrencyErrors, DetectsLostConnections;
 
+    /** Seconds without storing after a failed connection. */
+    protected const int PAUSE = 5;
+
     /** @var array<string, list<array<string, mixed>>> */
     protected array $inserts = [];
 
@@ -34,6 +37,9 @@ class Buffer
     protected bool $unavailable = false;
 
     protected ?int $reportedAt = null;
+
+    /** Until then nothing is stored, so a worker does not wait for a connect timeout on every job of an outage. */
+    protected int $pausedUntil = 0;
 
     public function __construct(
         protected string $connection,
@@ -130,6 +136,10 @@ class Buffer
         $this->inserts = $this->upserts = [];
         $this->buffered = 0;
 
+        if (now()->getTimestamp() < $this->pausedUntil) {
+            return;
+        }
+
         $this->unavailable = false;
 
         $this->ignore(function () use ($inserts, $upserts) {
@@ -138,6 +148,7 @@ class Buffer
                 // Connect once, so an unreachable server costs one timeout per flush instead of one per table.
                 $db->getPdo();
             } catch (Throwable $e) {
+                $this->pausedUntil = now()->getTimestamp() + static::PAUSE;
                 $this->report('Spyglass failed to store entries', $e);
 
                 return;

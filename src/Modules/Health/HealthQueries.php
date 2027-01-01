@@ -162,7 +162,7 @@ class HealthQueries
             }
         }
 
-        // The storage connection has none of the timeouts of the checks: it must have just answered.
+        // The storage connection has no read timeout, and no time budget: it must have just answered.
         $this->spyglass->setStorageAvailable($storageAnswers);
 
         if (Advisories::enabled()) {
@@ -205,7 +205,14 @@ class HealthQueries
 
     protected function server(string $connection): string
     {
-        return (string) json_encode(config("database.connections.{$connection}") ?? $connection);
+        $config = config("database.connections.{$connection}");
+
+        if (is_array($config)) {
+            // The storage connection adds a connect timeout to its copy.
+            $config['options'] = array_diff_key($config['options'] ?? [], [PDO::ATTR_TIMEOUT => true]);
+        }
+
+        return (string) json_encode($config ?? $connection);
     }
 
     /**

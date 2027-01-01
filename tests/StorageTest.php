@@ -73,6 +73,52 @@ it('keeps the application working when the storage server is unreachable', funct
     DB::connection($name)->setPdo($pdo);
 });
 
+it('gives its own connection a connect timeout, unless the application sets one', function (string $driver, array $options, array $expected) {
+    $app = $this->bootApplication([
+        'spyglass.storage.connection' => 'remote',
+        'database.connections.remote' => ['driver' => $driver, 'host' => '127.0.0.1', 'options' => $options],
+    ]);
+
+    expect($app['config']->get('database.connections.spyglass.options'))->toBe($expected)
+        ->and($app['config']->get('database.connections.remote.options'))->toBe($options);
+})->with([
+    'mysql' => ['mysql', [], [PDO::ATTR_TIMEOUT => 2]],
+    'mariadb' => ['mariadb', [], [PDO::ATTR_TIMEOUT => 2]],
+    'pgsql' => ['pgsql', [], [PDO::ATTR_TIMEOUT => 2]],
+    'the option of the application' => ['mysql', [PDO::ATTR_TIMEOUT => 10], [PDO::ATTR_TIMEOUT => 10]],
+    'a driver that may not accept it' => ['sqlsrv', [], []],
+]);
+
+it('stores nothing for a few seconds after a failed connection', function () {
+    $this->freezeSecond();
+    $name = Spyglass::connection()->getName();
+    $pdo = Spyglass::connection()->getPdo();
+    $connects = 0;
+    $store = function (string $entry) {
+        Spyglass::insert('spyglass_test_entries', ['name' => $entry]);
+        Spyglass::flush();
+    };
+
+    Spyglass::connection()->setPdo(function () use (&$connects) {
+        $connects++;
+
+        throw new PDOException('Connection refused');
+    });
+
+    $store('a');
+    $store('b');
+
+    expect($connects)->toBe(1)
+        ->and($this->spyglassErrors)->toHaveCount(1);
+    $this->spyglassErrors = [];
+
+    DB::connection($name)->setPdo($pdo);
+    $this->travel(5)->seconds();
+    $store('c');
+
+    expect(DB::table('spyglass_test_entries')->pluck('name')->all())->toBe(['c']);
+});
+
 it('publishes the migrations in order, and each one once', function () {
     $this->artisan('vendor:publish', ['--tag' => 'spyglass-migrations'])->assertSuccessful();
     $this->travel(1)->minutes();

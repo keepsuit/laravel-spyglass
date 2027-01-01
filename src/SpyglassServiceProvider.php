@@ -58,11 +58,15 @@ use Keepsuit\Spyglass\Modules\Modules;
 use Keepsuit\Spyglass\Support\Sources;
 use Monolog\Handler\NoopHandler;
 use Monolog\Logger;
+use PDO;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
 class SpyglassServiceProvider extends PackageServiceProvider
 {
+    /** Connect timeout of the storage, in seconds: without one a server that does not answer holds the process for 30. */
+    protected const int STORAGE_TIMEOUT = 2;
+
     public function configurePackage(Package $package): void
     {
         $package
@@ -110,7 +114,14 @@ class SpyglassServiceProvider extends PackageServiceProvider
             // or a deadlock on either side must not affect the other. SQLite allows a single writer,
             // so a second connection would wait on the application's own locks.
             if ($config->get("database.connections.{$connection}.driver") !== 'sqlite') {
-                $config->set('database.connections.spyglass', $config->get("database.connections.{$connection}"));
+                $storage = $config->get("database.connections.{$connection}");
+
+                // Only the drivers known to accept it: an unsupported attribute fails the connection.
+                if (in_array($storage['driver'] ?? null, ['mysql', 'mariadb', 'pgsql'], true)) {
+                    $storage['options'] = ($storage['options'] ?? []) + [PDO::ATTR_TIMEOUT => static::STORAGE_TIMEOUT];
+                }
+
+                $config->set('database.connections.spyglass', $storage);
                 $connection = 'spyglass';
             }
 
