@@ -125,7 +125,7 @@ The state of a **Task** that is no longer in the application's schedule, still l
 _Avoid_: Stale, deleted
 
 **Scheduler heartbeat**:
-The last run of `spyglass:monitor`, which the package schedules every minute unless told not to: its age tells whether the scheduler still runs.
+The last run of `spyglass:monitor`, which the package schedules every minute, in the process of `schedule:run`, unless told not to: its age tells whether the scheduler still runs.
 _Avoid_: Ping, scheduler check
 
 **Sub-minute task**:

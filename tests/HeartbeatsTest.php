@@ -42,16 +42,16 @@ it('records the scheduler heartbeat when spyglass:monitor runs', function () {
 
 function monitorEvents(Application $app): array
 {
-    return array_values(array_filter($app->make(Schedule::class)->events(), fn (Event $event) => str_contains($event->command ?? '', 'spyglass:monitor')));
+    return array_values(array_filter($app->make(Schedule::class)->events(), fn (Event $event) => $event->description === 'spyglass:monitor'));
 }
 
-it('schedules spyglass:monitor every minute in the background, even in maintenance mode', function () {
+it('schedules spyglass:monitor every minute in the process of the scheduler, even in maintenance mode', function () {
     $events = monitorEvents($this->bootApplication(['spyglass.schedule_monitor' => true]));
 
     expect($events)->toHaveCount(1)
         ->and($events[0]->expression)->toBe('* * * * *')
         ->and($events[0]->evenInMaintenanceMode)->toBeTrue()
-        ->and($events[0]->runInBackground)->toBeTrue();
+        ->and($events[0]->runInBackground)->toBeFalse();
 });
 
 it('schedules spyglass:monitor at the interval set', function (int|string $minutes, string $expression) {

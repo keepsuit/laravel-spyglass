@@ -44,6 +44,7 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 - `Alert` takes a `message`, the error's own words, shown as code in the mail.
 - **Live channels**, `telegram` and `google_chat`: an alert is posted to the chat, and its message is marked as resolved with it, edited on Telegram and with a reply in its thread on Google Chat, without another notification. With one of them, immediate alerts are no longer mailed: the mail gets only the digest. Set `SPYGLASS_ALERTS_TELEGRAM_TOKEN` and `SPYGLASS_ALERTS_TELEGRAM_CHAT`, or `SPYGLASS_ALERTS_GOOGLE_CHAT`; a published config file needs the two new `alerts.channels`.
 - `schedule_monitor` accepts a number of minutes, up to 30, to run `spyglass:monitor` less often. It still runs every minute by default.
+- The scheduled `spyglass:monitor` no longer boots the application on its own: it runs in the process of `schedule:run`, which evaluates the alerts after the other due tasks and starts a second process only when there is something to send. On the Schedule page it becomes a new task, whose duration covers only the heartbeat; the previous one shows as Removed until its retention ends. The command run by hand is unchanged (#98).
 - `Widget::action()` takes a `menu`: the actions with the same one share a dropdown.
 
 ### Changed

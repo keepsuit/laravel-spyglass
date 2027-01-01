@@ -47,6 +47,12 @@ class Monitor
     /** Seconds a run sends for: the next run sends the rest. */
     protected const int SEND_FOR = 240;
 
+    /**
+     * Seconds after which `prepare()` leaves the next conditions to a full run: a scheduler that does not overlap its
+     * runs would skip the tasks of the next minute.
+     */
+    protected const int PREPARE_FOR = 10;
+
     /** Failures after which a channel waits for the next run: its timeouts would use up the time of the others. */
     protected const int GIVE_UP_AFTER = 3;
 
@@ -63,6 +69,15 @@ class Monitor
     protected Collection $muted;
 
     protected ?CarbonInterface $deadline = null;
+
+    /** False in `prepare()`. */
+    protected bool $sends = true;
+
+    /** Whether `prepare()` left something to a full run. */
+    protected bool $left = false;
+
+    /** @var array<string, int> keys that started failing by condition, also in the `prepare()` before this run */
+    protected array $started = [];
 
     /** @var array<string, int> failures by channel, on this run */
     protected array $failures = [];
@@ -97,15 +112,41 @@ class Monitor
         return self::interval() * 120 + 30;
     }
 
-    public function run(): void
+    /**
+     * @param  array<string, int>  $started  what `prepare()` returned, for the run it left something to
+     */
+    public function run(array $started = []): void
     {
+        $this->start(true, $started);
+    }
+
+    /**
+     * Evaluate and store the alerts without sending them: a run right after it sends them.
+     *
+     * @return array<string, int>|null the keys that started failing by condition, null when nothing is left to a run
+     */
+    public function prepare(): ?array
+    {
+        $this->start(false, []);
+
+        return $this->left ? $this->started : null;
+    }
+
+    /**
+     * @param  array<string, int>  $started
+     */
+    protected function start(bool $sends, array $started): void
+    {
+        $this->sends = $sends;
+        $this->left = false;
+        $this->started = $started;
         $channels = $this->channels();
 
         if ($channels === []) {
             return;
         }
 
-        $this->deadline = Date::now()->addSeconds(self::SEND_FOR);
+        $this->deadline = Date::now()->addSeconds($sends ? self::SEND_FOR : self::PREPARE_FOR);
         $this->failures = [];
         $lock = $this->lock();
 
@@ -204,6 +245,13 @@ class Monitor
         }
 
         foreach ($conditions as $id => $condition) {
+            // Left as they are, not interrupted: the run that follows evaluates them.
+            if (! $this->sends && $this->late()) {
+                $this->left = true;
+
+                break;
+            }
+
             try {
                 $this->update($id, $condition, $channels);
             } catch (Throwable $e) {
@@ -316,7 +364,6 @@ class Monitor
 
         $open = array_values($rows->filter(fn (AlertRow $row) => $row->active())->keys()->map(strval(...))->all());
         $results = ($condition->evaluate)($open, Date::now()->subMinutes(self::WINDOW), self::LIMIT);
-        $started = 0;
 
         foreach ($results as $key => $alert) {
             // Unknown, as a key left out.
@@ -348,8 +395,12 @@ class Monitor
                     || ($episode !== null && $episode !== $row->alert['episode']);
 
                 // Past the limit it stays unknown: a later run starts it.
-                if ($fresh && ++$started > self::LIMIT) {
+                if ($fresh && ($this->started[$id] ?? 0) >= self::LIMIT) {
                     continue;
+                }
+
+                if ($fresh) {
+                    $this->started[$id] = ($this->started[$id] ?? 0) + 1;
                 }
 
                 $rows->forget($key);
@@ -509,6 +560,8 @@ class Monitor
             }
 
             if ($this->late()) {
+                $this->left = true;
+
                 return;
             }
 
@@ -585,7 +638,7 @@ class Monitor
      */
     protected function resolveMessage(string $channel, #[SensitiveParameter] mixed $route, string $message, string $condition, array $alert): bool
     {
-        if ($this->late() || $this->gaveUp($channel)) {
+        if ($this->held() || $this->gaveUp($channel)) {
             return false;
         }
 
@@ -662,7 +715,7 @@ class Monitor
      */
     protected function send(string $channel, #[SensitiveParameter] mixed $route, string $condition, array $alert, NotificationKind $kind): bool|string
     {
-        if ($this->late() || $this->gaveUp($channel)) {
+        if ($this->held() || $this->gaveUp($channel)) {
             return false;
         }
 
@@ -703,6 +756,18 @@ class Monitor
     protected function gaveUp(string $channel): bool
     {
         return ($this->failures[$channel] ?? 0) >= self::GIVE_UP_AFTER;
+    }
+
+    /**
+     * Whether the message waits for a later run.
+     */
+    protected function held(): bool
+    {
+        if ($this->sends) {
+            return $this->late();
+        }
+
+        return $this->left = true;
     }
 
     protected function late(): bool
