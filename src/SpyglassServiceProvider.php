@@ -197,13 +197,13 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
         if (config('spyglass.schedule_prune')) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
-                $schedule->command(PruneCommand::class)->daily();
+                $schedule->command(PruneCommand::class)->daily()->onOneServer()->runInBackground();
             });
         }
 
         if (Advisories::enabled()) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
-                $schedule->command(AdvisoriesCommand::class)->daily();
+                $schedule->command(AdvisoriesCommand::class)->daily()->onOneServer()->runInBackground();
             });
         }
     }

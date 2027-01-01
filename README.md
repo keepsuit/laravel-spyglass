@@ -234,7 +234,7 @@ The Health module can show the security advisories published on Packagist for th
 SPYGLASS_HEALTH_ADVISORIES_ENABLED=true
 ```
 
-`spyglass:advisories` reads the installed packages from Composer's `InstalledVersions`, leaving out the dev requirements and the metapackages, and posts their names, never their versions, to `https://packagist.org/api/security-advisories/`, 500 per request. The versions are matched locally against each advisory's affected versions, as `composer audit` does: neither the Composer binary nor `composer.lock` is needed in production, only outbound access to packagist.org. The command is scheduled daily while the Health module and the option are on; run it by hand to refresh right away, for example after a deploy. A failed refresh, such as Packagist unreachable or an answer it cannot read, keeps the advisories already stored and the time of the last successful refresh, is logged, and exits non-zero. An advisory whose affected versions constraint cannot be read is discarded, and the refresh still succeeds: it is listed in one warning of the application's log, and an advisory already stored keeps its row as it was, so its alert does not recover.
+`spyglass:advisories` reads the installed packages from Composer's `InstalledVersions`, leaving out the dev requirements and the metapackages, and posts their names, never their versions, to `https://packagist.org/api/security-advisories/`, 500 per request. The versions are matched locally against each advisory's affected versions, as `composer audit` does: neither the Composer binary nor `composer.lock` is needed in production, only outbound access to packagist.org. The command is scheduled daily, in the background and on one server, while the Health module and the option are on; run it by hand to refresh right away, for example after a deploy. A failed refresh, such as Packagist unreachable or an answer it cannot read, keeps the advisories already stored and the time of the last successful refresh, is logged, and exits non-zero. An advisory whose affected versions constraint cannot be read is discarded, and the refresh still succeeds: it is listed in one warning of the application's log, and an advisory already stored keeps its row as it was, so its alert does not recover.
 
 ```php
 Modules\Health\HealthModule::class => [
@@ -259,10 +259,10 @@ With stancl/tenancy, set `SPYGLASS_CACHE_STORE` to a store that its `CacheTenanc
 
 ### Pruning
 
-`spyglass:prune` deletes the entries older than each module's retention, and is scheduled daily. It also reconciles the failed jobs index with the failer: it removes the jobs no longer there and adds the ones missing from the index. To run it on your own schedule, set `schedule_prune` to `false` and schedule the command yourself:
+`spyglass:prune` deletes the entries older than each module's retention, and is scheduled daily, in the background and on one server: with several scheduler hosts, use a cache store they share, as Laravel's `onOneServer()` requires. It also reconciles the failed jobs index with the failer: it removes the jobs no longer there and adds the ones missing from the index. To run it on your own schedule, set `schedule_prune` to `false` and schedule the command yourself:
 
 ```php
-Schedule::command('spyglass:prune')->dailyAt('03:00');
+Schedule::command('spyglass:prune')->dailyAt('03:00')->onOneServer()->runInBackground();
 ```
 
 ### Heartbeats
