@@ -22,10 +22,10 @@ class Buffer
     use DetectsConcurrencyErrors, DetectsLostConnections;
 
     /** Seconds the counters of a worker can wait in memory. */
-    protected const int COUNTERS_DELAY = 5;
+    public const int COUNTERS_DELAY = 5;
 
     /** Seconds without storing after a failed connection. */
-    protected const int PAUSE = 5;
+    protected const int STORE_RETRY_DELAY = 5;
 
     /** @var array<string, list<array<string, mixed>>> */
     protected array $inserts = [];
@@ -38,6 +38,9 @@ class Buffer
     /** Timestamp of the first entry in the buffer. */
     protected int $bufferedSince = 0;
 
+    /** Process that recorded the entries in the buffer: a fork inherits them, and its parent stores them. */
+    protected int|false $bufferedBy = false;
+
     protected bool $ignoring = false;
 
     /** Set when the storage stops answering, so the rest of the flush does not wait on it statement by statement. */
@@ -45,8 +48,8 @@ class Buffer
 
     protected ?int $reportedAt = null;
 
-    /** Until then nothing is stored, so a worker does not wait for a connect timeout on every job of an outage. */
-    protected int $pausedUntil = 0;
+    /** Nothing is stored right after it, so a worker does not wait for a connect timeout on every job of an outage. */
+    protected ?int $connectionFailedAt = null;
 
     public function __construct(
         protected string $connection,
@@ -80,6 +83,7 @@ class Buffer
             return;
         }
 
+        $this->discardInherited();
         $this->inserts[$table][] = $row;
         $this->trackBufferSize();
     }
@@ -100,6 +104,7 @@ class Buffer
             return;
         }
 
+        $this->discardInherited();
         ksort($key);
         // 1, '1' and true are the same row in the database, and one batch must not touch a row twice.
         $id = serialize(array_map(fn ($value) => is_scalar($value) ? (string) (is_bool($value) ? (int) $value : $value) : $value, $key));
@@ -135,15 +140,17 @@ class Buffer
      */
     public function flush(): void
     {
+        $this->discardInherited();
+
         if ($this->inserts === [] && $this->upserts === []) {
             return;
         }
 
         [$inserts, $upserts] = [$this->inserts, $this->upserts];
-        $this->inserts = $this->upserts = [];
-        $this->buffered = 0;
+        $this->clear();
 
-        if (now()->getTimestamp() < $this->pausedUntil) {
+        // Absolute, here and for the counters: a clock set back must not stretch the delay.
+        if ($this->connectionFailedAt !== null && abs(now()->getTimestamp() - $this->connectionFailedAt) < static::STORE_RETRY_DELAY) {
             return;
         }
 
@@ -155,7 +162,7 @@ class Buffer
                 // Connect once, so an unreachable server costs one timeout per flush instead of one per table.
                 $db->getPdo();
             } catch (Throwable $e) {
-                $this->pausedUntil = now()->getTimestamp() + static::PAUSE;
+                $this->connectionFailedAt = now()->getTimestamp();
                 $this->report('Spyglass failed to store entries', $e);
 
                 return;
@@ -175,9 +182,9 @@ class Buffer
      * Between the jobs of a worker: a write for each job costs more than a short job itself, and the workers of a
      * job class wait for each other on its counter row.
      */
-    public function flushExceptRecentCounters(): void
+    public function flushUnlessOnlyRecentCounters(): void
     {
-        if (array_keys($this->upserts) === [Buckets::TABLE] && $this->inserts === [] && now()->getTimestamp() - $this->bufferedSince < static::COUNTERS_DELAY) {
+        if (array_keys($this->upserts) === [Buckets::TABLE] && $this->inserts === [] && abs(now()->getTimestamp() - $this->bufferedSince) < static::COUNTERS_DELAY) {
             return;
         }
 
@@ -231,6 +238,19 @@ class Buffer
         });
     }
 
+    protected function discardInherited(): void
+    {
+        if ($this->buffered > 0 && $this->bufferedBy !== getmypid()) {
+            $this->clear();
+        }
+    }
+
+    protected function clear(): void
+    {
+        $this->inserts = $this->upserts = [];
+        $this->buffered = 0;
+    }
+
     /**
      * Bounds memory in long-running processes that never end a lifecycle, such as `schedule:work` or daemons.
      */
@@ -238,6 +258,7 @@ class Buffer
     {
         if ($this->buffered === 0) {
             $this->bufferedSince = now()->getTimestamp();
+            $this->bufferedBy = getmypid();
         }
 
         if (++$this->buffered > 1000) {

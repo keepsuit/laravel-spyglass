@@ -89,7 +89,30 @@ it('gives its own connection a connect timeout, unless the application sets one'
     'a driver that may not accept it' => ['sqlsrv', [], []],
 ]);
 
-it('stores nothing for a few seconds after a failed connection', function () {
+it('reads the driver of a connection configured by url', function (string $url, string $connection, ?array $options) {
+    $app = $this->bootApplication([
+        'spyglass.storage.connection' => 'remote',
+        'database.connections.remote' => ['url' => $url],
+    ]);
+
+    expect($app->make(Keepsuit\Spyglass\Spyglass::class)->connectionName())->toBe($connection)
+        ->and($app['config']->get('database.connections.spyglass'))->toBe($options === null ? null : ['url' => $url, 'options' => $options]);
+})->with([
+    'mysql' => ['mysql://root@127.0.0.1/app', 'spyglass', [PDO::ATTR_TIMEOUT => 2]],
+    'an alias of pgsql' => ['postgres://root@127.0.0.1/app', 'spyglass', [PDO::ATTR_TIMEOUT => 2]],
+    'sqlite' => ['sqlite:///:memory:', 'remote', null],
+]);
+
+it('boots with a malformed storage url', function () {
+    $app = $this->bootApplication([
+        'spyglass.storage.connection' => 'remote',
+        'database.connections.remote' => ['url' => 'mysql://root@:port'],
+    ]);
+
+    expect($app->make(Keepsuit\Spyglass\Spyglass::class)->connectionName())->toBe('spyglass');
+});
+
+it('stores nothing for a few seconds after a failed connection', function (int $secondsToRetry) {
     $this->freezeSecond();
     $name = Spyglass::connection()->getName();
     $pdo = Spyglass::connection()->getPdo();
@@ -113,11 +136,11 @@ it('stores nothing for a few seconds after a failed connection', function () {
     $this->spyglassErrors = [];
 
     DB::connection($name)->setPdo($pdo);
-    $this->travel(5)->seconds();
+    $this->travel($secondsToRetry)->seconds();
     $store('c');
 
     expect(DB::table('spyglass_test_entries')->pluck('name')->all())->toBe(['c']);
-});
+})->with(['once they pass' => 5, 'when the clock is set back' => -3600]);
 
 it('publishes the migrations in order, and each one once', function () {
     $this->artisan('vendor:publish', ['--tag' => 'spyglass-migrations'])->assertSuccessful();

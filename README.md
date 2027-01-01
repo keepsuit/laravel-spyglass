@@ -6,7 +6,7 @@
 
 Spyglass is one dashboard for a Laravel application in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls, request traces, mail and notification sends and health checks. It is meant to replace Telescope, Horizon's dashboard and Pulse with something that is safe to keep enabled in production.
 
-- **Low overhead.** Entries are buffered in memory and written in one batch at the end of each request, job or command. Queue workers write the job counters every 5 seconds instead of after each job. Nothing is pushed to the queue, and a storage failure never breaks the application.
+- **Low overhead.** Entries are buffered in memory and written in one batch at the end of each request, job or command. Between jobs, a queue worker writes the job counters at most every 5 seconds. Nothing is pushed to the queue, and a storage failure never breaks the application.
 - **Driver agnostic.** Data comes from Laravel events, so queue metrics are the same with `queue:work` and with Horizon. Redis is not required.
 - **Multi-tenant aware.** Chosen [Context](https://laravel.com/docs/context) keys are stored with every entry, and a resolver turns them into a scope to filter by, for example the current tenant.
 - **Everything optional.** Each module can be turned off.
@@ -234,7 +234,7 @@ The Health module can show the security advisories published on Packagist for th
 SPYGLASS_HEALTH_ADVISORIES_ENABLED=true
 ```
 
-`spyglass:advisories` reads the installed packages from Composer's `InstalledVersions`, leaving out the dev requirements and the metapackages, and posts their names, never their versions, to `https://packagist.org/api/security-advisories/`, 500 per request. The versions are matched locally against each advisory's affected versions, as `composer audit` does: neither the Composer binary nor `composer.lock` is needed in production, only outbound access to packagist.org. The command is scheduled daily, in the background and on one server, while the Health module and the option are on; run it by hand to refresh right away, for example after a deploy. A failed refresh, such as Packagist unreachable or an answer it cannot read, keeps the advisories already stored and the time of the last successful refresh, is logged, and exits non-zero. An advisory whose affected versions constraint cannot be read is discarded, and the refresh still succeeds: it is listed in one warning of the application's log, and an advisory already stored keeps its row as it was, so its alert does not recover.
+`spyglass:advisories` reads the installed packages from Composer's `InstalledVersions`, leaving out the dev requirements and the metapackages, and posts their names, never their versions, to `https://packagist.org/api/security-advisories/`, 500 per request. The versions are matched locally against each advisory's affected versions, as `composer audit` does: neither the Composer binary nor `composer.lock` is needed in production, only outbound access to packagist.org. The command is scheduled daily, in the background, while the Health module and the option are on; run it by hand to refresh right away, for example after a deploy. A failed refresh, such as Packagist unreachable or an answer it cannot read, keeps the advisories already stored and the time of the last successful refresh, is logged, and exits non-zero. An advisory whose affected versions constraint cannot be read is discarded, and the refresh still succeeds: it is listed in one warning of the application's log, and an advisory already stored keeps its row as it was, so its alert does not recover.
 
 ```php
 Modules\Health\HealthModule::class => [
@@ -253,7 +253,7 @@ The advisories are stored in `spyglass_groups` (kind `health`), so a cache flush
 
 Entries are written through a copy of the storage connection, registered as `spyglass`, so they stay outside the application's transactions: a rollback or a deadlock on either side does not affect the other. On SQLite, which allows a single writer, the connection itself is used. The connection and the cache store are resolved once at boot, so switching the defaults at runtime (for example to per-tenant databases) does not affect them.
 
-On MySQL, MariaDB and PostgreSQL the copy has a 2 second connect timeout, so a storage server that does not answer does not hold a request or a job for long. Set `PDO::ATTR_TIMEOUT` in the `options` of the storage connection to change it. After a failed connection a process stores nothing for 5 seconds: the entries recorded meanwhile are lost.
+On MySQL, MariaDB and PostgreSQL the copy has a 2 second connect timeout, so a storage server that does not accept the connection does not hold a request or a job for long. On MySQL, a server that accepts it and then stays silent still holds the process. Set `PDO::ATTR_TIMEOUT` in the `options` of the storage connection to change the timeout, or in those of its `read` or `write` when they have `options` of their own. After a failed connection, what the process would write in the next 5 seconds is lost.
 
 The cache throttles repeated exceptions, log messages and failed HTTP calls across processes, holds queue sizes for a few seconds, and holds the active trace rules and the minute's count of request traces. Set `SPYGLASS_CACHE_STORE=array` to keep it per process. `SPYGLASS_CACHE_STORE=null` does not disable it: `env()` reads it as `null`, which selects the application's default store.
 
@@ -261,10 +261,12 @@ With stancl/tenancy, set `SPYGLASS_CACHE_STORE` to a store that its `CacheTenanc
 
 ### Pruning
 
-`spyglass:prune` deletes the entries older than each module's retention, and is scheduled daily, in the background and on one server: with several scheduler hosts, use a cache store they share, as Laravel's `onOneServer()` requires. It also reconciles the failed jobs index with the failer: it removes the jobs no longer there and adds the ones missing from the index. To run it on your own schedule, set `schedule_prune` to `false` and schedule the command yourself:
+`spyglass:prune` deletes the entries older than each module's retention, and is scheduled daily, in the background. It also reconciles the failed jobs index with the failer: it removes the jobs no longer there and adds the ones missing from the index. To run it on your own schedule, set `schedule_prune` to `false` and schedule the command yourself.
+
+Where the container ends with `schedule:run`, such as a Kubernetes CronJob, a command in the background can be cut short, and the tables grow. Set `schedule_prune` to `false` there and schedule the prune without `runInBackground()`:
 
 ```php
-Schedule::command('spyglass:prune')->dailyAt('03:00')->onOneServer()->runInBackground();
+Schedule::command('spyglass:prune')->dailyAt('03:00');
 ```
 
 ### Heartbeats
@@ -809,7 +811,7 @@ The same reports are available from the browser, behind the same authorization:
 - Exceptions with their own `report()` method, or stopped by an application `reportable` callback registered earlier (returning `false` or calling `stop()`), are not recorded.
 - With a `database` cache store, occurrences, log entries and failed HTTP calls are throttled per process only, so several processes can store the same one in a minute, and a cache query inside an open transaction could abort it on PostgreSQL. With stancl/tenancy this is often the store in use: see [Storage and cache](#storage-and-cache).
 - A console command stopped by a signal (Ctrl+C, the `SIGTERM` of a Kubernetes pod) loses the entries still in memory. Queue workers and the scheduler are not affected: they finish the current job or task first. To try Spyglass from tinker, run `php artisan tinker --execute="..."` or leave the session with `exit`.
-- A queue worker killed with `SIGKILL`, such as by the out-of-memory killer, loses the job counters of its last 5 seconds, or of the time since its current job started if longer. Failed jobs, exceptions, logs and timed out attempts are stored right away, and a worker stopped with `SIGTERM` stores everything.
+- A queue worker killed with `SIGKILL`, such as by the out-of-memory killer, loses the job counters not yet written: they are written between jobs, at most every 5 seconds, so those of the jobs before a long one wait for its end. A worker whose queue connection has a `block_for` of `0` or above 5 writes them after each job. Failed jobs, exceptions, logs and timed out attempts are stored right away, and a worker stopped with `SIGTERM` stores everything.
 - With a scope filter, exception counts are approximate (a lower bound), and resolving or reopening an exception applies to every scope.
 - Custom modules have no `?format=agent` report, no range or scope filter and no WebMCP tools of their own.
 - Request traces start when the route is matched: queries of global middleware are not in them. Trace rules are read from the cache, so several servers need a shared cache store.

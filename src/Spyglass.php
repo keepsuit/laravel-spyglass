@@ -346,9 +346,9 @@ class Spyglass
     /**
      * @internal
      */
-    public function flushExceptRecentCounters(): void
+    public function flushUnlessOnlyRecentCounters(): void
     {
-        $this->buffer->flushExceptRecentCounters();
+        $this->buffer->flushUnlessOnlyRecentCounters();
     }
 
     /**

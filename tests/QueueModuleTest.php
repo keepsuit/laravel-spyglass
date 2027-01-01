@@ -132,6 +132,33 @@ it('keeps the counters of a worker in memory for a few seconds at most', functio
     expect(queueCounters()['queued'])->toBe(2);
 });
 
+it('keeps the counters of a worker in memory only if its connection does not block for longer', function (mixed $blockFor, int $stored) {
+    $this->freezeSecond();
+    config()->set('queue.connections.redis.block_for', $blockFor);
+    event(new WorkerStarting('redis', 'default', new WorkerOptions));
+    QueueJob::dispatch();
+
+    event(new Looping('redis', 'default'));
+
+    expect(queueCounters()['queued'])->toBe($stored);
+})->with([
+    'no blocking' => [null, 0],
+    'up to the delay' => [5, 0],
+    'longer than the delay' => [6, 1],
+    'forever' => [0, 1],
+]);
+
+it('stores the counters of a worker when the clock is set back', function () {
+    $this->freezeSecond();
+    event(new WorkerStarting('database', 'default', new WorkerOptions));
+    QueueJob::dispatch();
+
+    $this->travel(-1)->hours();
+    event(new Looping('database', 'default'));
+
+    expect(queueCounters()['queued'])->toBe(1);
+});
+
 it('stores a failed job of a worker right away, with the counters before it', function () {
     $this->freezeSecond();
     QueueJob::dispatch();

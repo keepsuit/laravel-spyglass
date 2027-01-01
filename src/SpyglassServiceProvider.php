@@ -26,6 +26,7 @@ use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
@@ -56,6 +57,7 @@ use Keepsuit\Spyglass\Http\Middleware\Authorize;
 use Keepsuit\Spyglass\Http\Middleware\CheckCsrfToken;
 use Keepsuit\Spyglass\Modules\Health\Advisories;
 use Keepsuit\Spyglass\Modules\Modules;
+use Keepsuit\Spyglass\Storage\Buffer;
 use Keepsuit\Spyglass\Support\Sources;
 use Monolog\Handler\NoopHandler;
 use Monolog\Logger;
@@ -111,14 +113,16 @@ class SpyglassServiceProvider extends PackageServiceProvider
             $config = $app['config'];
             $connection = $config->get('spyglass.storage.connection') ?? $config->get('database.default');
 
+            $storage = $config->get("database.connections.{$connection}");
+            // A malformed url must fail the connection, not the boot of the application.
+            $driver = rescue(fn () => (new ConfigurationUrlParser)->parseConfiguration($storage)['driver'] ?? null, $storage['driver'] ?? null, report: false);
+
             // A connection of its own keeps writes out of the application's transactions: a rollback
             // or a deadlock on either side must not affect the other. SQLite allows a single writer,
             // so a second connection would wait on the application's own locks.
-            if ($config->get("database.connections.{$connection}.driver") !== 'sqlite') {
-                $storage = $config->get("database.connections.{$connection}");
-
+            if ($driver !== 'sqlite') {
                 // Only the drivers known to accept it: an unsupported attribute fails the connection.
-                if (in_array($storage['driver'] ?? null, ['mysql', 'mariadb', 'pgsql'], true)) {
+                if (in_array($driver, ['mysql', 'mariadb', 'pgsql'], true)) {
                     $storage['options'] = ($storage['options'] ?? []) + [PDO::ATTR_TIMEOUT => static::STORAGE_TIMEOUT];
                 }
 
@@ -209,13 +213,13 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
         if (config('spyglass.schedule_prune')) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
-                $schedule->command(PruneCommand::class)->daily()->onOneServer()->runInBackground();
+                $schedule->command(PruneCommand::class)->daily()->runInBackground();
             });
         }
 
         if (Advisories::enabled()) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
-                $schedule->command(AdvisoriesCommand::class)->daily()->onOneServer()->runInBackground();
+                $schedule->command(AdvisoriesCommand::class)->daily()->runInBackground();
             });
         }
     }
@@ -247,16 +251,18 @@ class SpyglassServiceProvider extends PackageServiceProvider
         ], $flush);
 
         // `queue:work --once` fires neither event, so it stores its counters at the end of the job.
-        $worker = false;
-        Event::listen(WorkerStarting::class, function () use (&$worker) {
-            $worker = true;
+        $defersCounters = false;
+        Event::listen(WorkerStarting::class, function (WorkerStarting $event) use (&$defersCounters) {
+            $blockFor = config("queue.connections.{$event->connectionName}.block_for");
+            // `Looping` does not come while the worker waits for a job, and 0 waits forever.
+            $defersCounters = $blockFor === null || ($blockFor > 0 && $blockFor <= Buffer::COUNTERS_DELAY);
         });
-        Event::listen(WorkerStopping::class, function () use (&$worker) {
-            $worker = false;
+        Event::listen(WorkerStopping::class, function () use (&$defersCounters) {
+            $defersCounters = false;
         });
 
-        $flushBetweenJobs = function () use ($spyglass, &$worker): void {
-            $worker ? $spyglass->flushExceptRecentCounters() : $spyglass->flush();
+        $flushBetweenJobs = function () use ($spyglass, &$defersCounters): void {
+            $defersCounters ? $spyglass->flushUnlessOnlyRecentCounters() : $spyglass->flush();
         };
 
         // The worker reports a job's exception after `JobAttempted`.

@@ -53,10 +53,10 @@ it('prunes the other modules when one fails, and reports the failure', function 
     $this->spyglassErrors = [];
 });
 
-it('schedules the prune command daily, on one server and in the background', function () {
+it('schedules the prune command daily, in the background and without a cache lock', function () {
     expect(pruneEvents())->toHaveCount(1)
         ->and(pruneEvents()[0]->expression)->toBe('0 0 * * *')
-        ->and(pruneEvents()[0]->onOneServer)->toBeTrue()
+        ->and(pruneEvents()[0]->onOneServer)->toBeFalse()
         ->and(pruneEvents()[0]->runInBackground)->toBeTrue();
 });
 
