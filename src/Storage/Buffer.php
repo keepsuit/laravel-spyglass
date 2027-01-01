@@ -10,6 +10,7 @@ use Illuminate\Database\DetectsLostConnections;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Keepsuit\Spyglass\Support\Buckets;
 use RuntimeException;
 use Throwable;
 
@@ -19,6 +20,9 @@ use Throwable;
 class Buffer
 {
     use DetectsConcurrencyErrors, DetectsLostConnections;
+
+    /** Seconds the counters of a worker can wait in memory. */
+    protected const int COUNTERS_DELAY = 5;
 
     /** Seconds without storing after a failed connection. */
     protected const int PAUSE = 5;
@@ -30,6 +34,9 @@ class Buffer
     protected array $upserts = [];
 
     protected int $buffered = 0;
+
+    /** Timestamp of the first entry in the buffer. */
+    protected int $bufferedSince = 0;
 
     protected bool $ignoring = false;
 
@@ -165,6 +172,19 @@ class Buffer
     }
 
     /**
+     * Between the jobs of a worker: a write for each job costs more than a short job itself, and the workers of a
+     * job class wait for each other on its counter row.
+     */
+    public function flushExceptRecentCounters(): void
+    {
+        if (array_keys($this->upserts) === [Buckets::TABLE] && $this->inserts === [] && now()->getTimestamp() - $this->bufferedSince < static::COUNTERS_DELAY) {
+            return;
+        }
+
+        $this->flush();
+    }
+
+    /**
      * So storage and logging done by Spyglass itself never feed back into it.
      *
      * @template T
@@ -216,6 +236,10 @@ class Buffer
      */
     protected function trackBufferSize(): void
     {
+        if ($this->buffered === 0) {
+            $this->bufferedSince = now()->getTimestamp();
+        }
+
         if (++$this->buffered > 1000) {
             $this->flush();
         }

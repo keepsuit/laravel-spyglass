@@ -344,6 +344,14 @@ class Spyglass
     }
 
     /**
+     * @internal
+     */
+    public function flushExceptRecentCounters(): void
+    {
+        $this->buffer->flushExceptRecentCounters();
+    }
+
+    /**
      * Run the callback without recording, so storage and logging done by Spyglass itself never feed back into it.
      *
      * @template T

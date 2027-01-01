@@ -6,7 +6,7 @@
 
 Spyglass is one dashboard for a Laravel application in production: scheduled tasks, queues, exceptions, logs, failed HTTP calls, request traces, mail and notification sends and health checks. It is meant to replace Telescope, Horizon's dashboard and Pulse with something that is safe to keep enabled in production.
 
-- **Low overhead.** Entries are buffered in memory and written in one batch at the end of each request, job or command. Nothing is pushed to the queue, and a storage failure never breaks the application.
+- **Low overhead.** Entries are buffered in memory and written in one batch at the end of each request, job or command. Queue workers write the job counters every 5 seconds instead of after each job. Nothing is pushed to the queue, and a storage failure never breaks the application.
 - **Driver agnostic.** Data comes from Laravel events, so queue metrics are the same with `queue:work` and with Horizon. Redis is not required.
 - **Multi-tenant aware.** Chosen [Context](https://laravel.com/docs/context) keys are stored with every entry, and a resolver turns them into a scope to filter by, for example the current tenant.
 - **Everything optional.** Each module can be turned off.
@@ -809,6 +809,7 @@ The same reports are available from the browser, behind the same authorization:
 - Exceptions with their own `report()` method, or stopped by an application `reportable` callback registered earlier (returning `false` or calling `stop()`), are not recorded.
 - With a `database` cache store, occurrences, log entries and failed HTTP calls are throttled per process only, so several processes can store the same one in a minute, and a cache query inside an open transaction could abort it on PostgreSQL. With stancl/tenancy this is often the store in use: see [Storage and cache](#storage-and-cache).
 - A console command stopped by a signal (Ctrl+C, the `SIGTERM` of a Kubernetes pod) loses the entries still in memory. Queue workers and the scheduler are not affected: they finish the current job or task first. To try Spyglass from tinker, run `php artisan tinker --execute="..."` or leave the session with `exit`.
+- A queue worker killed with `SIGKILL`, such as by the out-of-memory killer, loses the job counters of its last 5 seconds, or of the time since its current job started if longer. Failed jobs, exceptions, logs and timed out attempts are stored right away, and a worker stopped with `SIGTERM` stores everything.
 - With a scope filter, exception counts are approximate (a lower bound), and resolving or reopening an exception applies to every scope.
 - Custom modules have no `?format=agent` report, no range or scope filter and no WebMCP tools of their own.
 - Request traces start when the route is matched: queries of global middleware are not in them. Trace rules are read from the cache, so several servers need a shared cache store.

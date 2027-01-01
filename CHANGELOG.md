@@ -50,6 +50,7 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 
 - `Condition::$confirm` is replaced by `Condition::$grace`, `$severity`, `$recovery`, `$counts` and `$cooldown`, and `Alert` takes an optional `$severity` (experimental API).
 - The `state` of an alert notification's `toArray()` is `failing` or `reminder`: `resolved` is no longer sent.
+- A queue worker writes the job counters, and any other row of `spyglass_buckets`, every 5 seconds instead of after each job. Counters not yet written are lost when the worker is killed with `SIGKILL`.
 - The `spyglass` connection has a 2 second connect timeout on MySQL, MariaDB and PostgreSQL, unless the storage connection sets `PDO::ATTR_TIMEOUT` in its `options`. After a failed connection a process stores nothing for 5 seconds.
 - `spyglass:prune` and `spyglass:advisories` are scheduled in the background and on one server.
 - The scheduled `spyglass:monitor` no longer boots the application on its own: it runs in the process of `schedule:run`, which evaluates the alerts after the other due tasks and starts a second process only when there is something to send or the evaluation takes more than 10 seconds. On the Schedule page it becomes a new task, whose duration covers only the heartbeat; the previous one shows as Removed until its retention ends. The command run by hand is unchanged (#98).

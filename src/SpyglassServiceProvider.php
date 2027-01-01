@@ -19,6 +19,7 @@ use Illuminate\Log\LogManager;
 use Illuminate\Queue\Events\JobAttempted;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\Looping;
+use Illuminate\Queue\Events\WorkerStarting;
 use Illuminate\Queue\Events\WorkerStopping;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Routing\Middleware\SubstituteBindings;
@@ -221,7 +222,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
     /**
      * Also at the start of each job, scheduled task and Octane request, so nothing is carried over from a previous
-     * lifecycle.
+     * lifecycle, except the recent counters of a worker.
      */
     protected function registerLifecycle(Spyglass $spyglass): void
     {
@@ -236,8 +237,6 @@ class SpyglassServiceProvider extends PackageServiceProvider
         register_shutdown_function($flush);
 
         Event::listen([
-            // The worker reports a job's exception after `JobAttempted`.
-            Looping::class,
             WorkerStopping::class,
             ScheduledTaskStarting::class,
             ScheduledTaskFinished::class,
@@ -247,10 +246,26 @@ class SpyglassServiceProvider extends PackageServiceProvider
             'Laravel\Octane\Events\RequestTerminated',
         ], $flush);
 
+        // `queue:work --once` fires neither event, so it stores its counters at the end of the job.
+        $worker = false;
+        Event::listen(WorkerStarting::class, function () use (&$worker) {
+            $worker = true;
+        });
+        Event::listen(WorkerStopping::class, function () use (&$worker) {
+            $worker = false;
+        });
+
+        $flushBetweenJobs = function () use ($spyglass, &$worker): void {
+            $worker ? $spyglass->flushExceptRecentCounters() : $spyglass->flush();
+        };
+
+        // The worker reports a job's exception after `JobAttempted`.
+        Event::listen(Looping::class, $flushBetweenJobs);
+
         // Sync jobs run inside the dispatching lifecycle, which flushes them.
-        Event::listen([JobProcessing::class, JobAttempted::class], function (JobProcessing|JobAttempted $event) use ($spyglass) {
+        Event::listen([JobProcessing::class, JobAttempted::class], function (JobProcessing|JobAttempted $event) use ($flushBetweenJobs) {
             if (! $event->job instanceof SyncJob) {
-                $spyglass->flush();
+                $flushBetweenJobs();
             }
         });
     }
