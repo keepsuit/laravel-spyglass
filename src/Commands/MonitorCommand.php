@@ -4,6 +4,7 @@ namespace Keepsuit\Spyglass\Commands;
 
 use Illuminate\Console\Command;
 use Keepsuit\Spyglass\Alerts\Monitor;
+use Keepsuit\Spyglass\Alerts\ScheduledMonitor;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
 use Throwable;
@@ -25,7 +26,7 @@ class MonitorCommand extends Command
             $status = self::FAILURE;
         }
 
-        $monitor->run();
+        $monitor->run(ScheduledMonitor::startedKeys());
 
         return $status;
     }

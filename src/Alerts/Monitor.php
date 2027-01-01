@@ -47,6 +47,12 @@ class Monitor
     /** Seconds a run sends for: the next run sends the rest. */
     protected const int SEND_FOR = 240;
 
+    /**
+     * Seconds after which `prepare()` leaves the next conditions to a full run: a scheduler that does not overlap its
+     * runs would skip the tasks of the next minute.
+     */
+    protected const int PREPARE_FOR = 10;
+
     /** Failures after which a channel waits for the next run: its timeouts would use up the time of the others. */
     protected const int GIVE_UP_AFTER = 3;
 
@@ -63,6 +69,13 @@ class Monitor
     protected Collection $muted;
 
     protected ?CarbonInterface $deadline = null;
+
+    protected bool $sends = true;
+
+    protected bool $needsFullRun = false;
+
+    /** @var array<string, int> keys that started failing by condition, also in the `prepare()` before this run */
+    protected array $startedKeys = [];
 
     /** @var array<string, int> failures by channel, on this run */
     protected array $failures = [];
@@ -97,15 +110,41 @@ class Monitor
         return self::interval() * 120 + 30;
     }
 
-    public function run(): void
+    /**
+     * @param  array<string, int>  $startedKeys  what `prepare()` returned, for the run it left something to
+     */
+    public function run(array $startedKeys = []): void
     {
+        $this->execute(true, $startedKeys);
+    }
+
+    /**
+     * Evaluate and store the alerts without sending them: a run right after it sends them.
+     *
+     * @return array<string, int>|null the keys that started failing by condition, null when nothing is left to a run
+     */
+    public function prepare(): ?array
+    {
+        $this->execute(false, []);
+
+        return $this->needsFullRun ? $this->startedKeys : null;
+    }
+
+    /**
+     * @param  array<string, int>  $startedKeys
+     */
+    protected function execute(bool $sends, array $startedKeys): void
+    {
+        $this->sends = $sends;
+        $this->needsFullRun = false;
+        $this->startedKeys = $startedKeys;
         $channels = $this->channels();
 
         if ($channels === []) {
             return;
         }
 
-        $this->deadline = Date::now()->addSeconds(self::SEND_FOR);
+        $this->deadline = Date::now()->addSeconds($sends ? self::SEND_FOR : self::PREPARE_FOR);
         $this->failures = [];
         $lock = $this->lock();
 
@@ -204,6 +243,13 @@ class Monitor
         }
 
         foreach ($conditions as $id => $condition) {
+            // Left as they are, not interrupted: the run that follows evaluates them.
+            if (! $this->sends && $this->late()) {
+                $this->needsFullRun = true;
+
+                break;
+            }
+
             try {
                 $this->update($id, $condition, $channels);
             } catch (Throwable $e) {
@@ -316,7 +362,6 @@ class Monitor
 
         $open = array_values($rows->filter(fn (AlertRow $row) => $row->active())->keys()->map(strval(...))->all());
         $results = ($condition->evaluate)($open, Date::now()->subMinutes(self::WINDOW), self::LIMIT);
-        $started = 0;
 
         foreach ($results as $key => $alert) {
             // Unknown, as a key left out.
@@ -348,8 +393,12 @@ class Monitor
                     || ($episode !== null && $episode !== $row->alert['episode']);
 
                 // Past the limit it stays unknown: a later run starts it.
-                if ($fresh && ++$started > self::LIMIT) {
+                if ($fresh && ($this->startedKeys[$id] ?? 0) >= self::LIMIT) {
                     continue;
+                }
+
+                if ($fresh) {
+                    $this->startedKeys[$id] = ($this->startedKeys[$id] ?? 0) + 1;
                 }
 
                 $rows->forget($key);
@@ -508,6 +557,13 @@ class Monitor
                 continue;
             }
 
+            if (! $this->sends) {
+                // Untouched, for the run that follows: cleared here, a failed write would lose them.
+                $this->needsFullRun = $this->needsFullRun || $this->resolvable($row, $channels);
+
+                continue;
+            }
+
             if ($this->late()) {
                 return;
             }
@@ -518,7 +574,7 @@ class Monitor
                 $left = [];
 
                 foreach ($row->alert['closing'] as $closing) {
-                    if (Date::parse($closing['closed_at'], 'UTC')->lt(Date::now()->subHours(self::KEEP_CLOSED))) {
+                    if ($this->expired($closing)) {
                         continue;
                     }
 
@@ -540,6 +596,22 @@ class Monitor
                 $this->spyglass->report("Spyglass could not update the resolved messages of the {$row->condition} condition", $e);
             }
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $channels
+     */
+    protected function resolvable(AlertRow $row, #[SensitiveParameter] array $channels): bool
+    {
+        return Arr::first($row->alert['closing'], fn (array $closing) => ! $this->expired($closing) && array_intersect_key($closing['messages'], $channels) !== []) !== null;
+    }
+
+    /**
+     * @param  Closing  $closing
+     */
+    protected function expired(array $closing): bool
+    {
+        return Date::parse($closing['closed_at'], 'UTC')->lt(Date::now()->subHours(self::KEEP_CLOSED));
     }
 
     /**
@@ -662,6 +734,12 @@ class Monitor
      */
     protected function send(string $channel, #[SensitiveParameter] mixed $route, string $condition, array $alert, NotificationKind $kind): bool|string
     {
+        if (! $this->sends) {
+            $this->needsFullRun = true;
+
+            return false;
+        }
+
         if ($this->late() || $this->gaveUp($channel)) {
             return false;
         }

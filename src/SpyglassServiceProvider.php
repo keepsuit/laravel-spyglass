@@ -3,6 +3,7 @@
 namespace Keepsuit\Spyglass;
 
 use Illuminate\Auth\Middleware\Authorize as AuthorizeAbility;
+use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Events\ScheduledTaskFinished;
 use Illuminate\Console\Events\ScheduledTaskSkipped;
@@ -28,6 +29,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 use Keepsuit\Spyglass\Alerts\Monitor;
+use Keepsuit\Spyglass\Alerts\ScheduledMonitor;
 use Keepsuit\Spyglass\Commands\AdvisoriesCommand;
 use Keepsuit\Spyglass\Commands\DigestCommand;
 use Keepsuit\Spyglass\Commands\ExceptionsCommand;
@@ -91,6 +93,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
     {
         $this->app->singleton(Sources::class);
         $this->app->singleton(Modules::class);
+        $this->app->singleton(ScheduledMonitor::class);
         // Apart from the `Http` facade: the application's tracing of its calls would record the URLs, which hold the tokens.
         $this->app->singleton('spyglass.http', fn () => new HttpClient);
 
@@ -176,10 +179,20 @@ class SpyglassServiceProvider extends PackageServiceProvider
             $digestTimezone = config('spyglass.alerts.digest.timezone') ?? config('app.timezone');
 
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) use ($monitorCron, $digestAt, $digestTimezone) {
-                // The scheduler still runs in maintenance mode; in the background, not to delay the minute's other tasks.
-                $schedule->command(MonitorCommand::class)->cron($monitorCron)->evenInMaintenanceMode()->runInBackground();
+                // The scheduler still runs in maintenance mode.
+                $schedule->call(fn () => app(ScheduledMonitor::class)->heartbeat())->name('spyglass:monitor')->cron($monitorCron)->evenInMaintenanceMode();
+                // In the background, not to delay the minute's other tasks.
                 $schedule->command(DigestCommand::class)->dailyAt($digestAt)->timezone($digestTimezone)->onOneServer()->evenInMaintenanceMode()->runInBackground();
             });
+
+            Event::listen(CommandFinished::class, function (CommandFinished $event) {
+                if ($event->command === 'schedule:run') {
+                    app(ScheduledMonitor::class)->evaluate();
+                }
+            });
+
+            // A command that calls `schedule:run` itself fires no event for it.
+            $this->app->terminating(fn () => $this->app->resolved(ScheduledMonitor::class) && app(ScheduledMonitor::class)->evaluate());
         }
 
         if (config('spyglass.schedule_prune')) {
