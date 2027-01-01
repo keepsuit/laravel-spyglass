@@ -4,9 +4,9 @@ namespace Keepsuit\Spyglass\Alerts;
 
 use Illuminate\Console\Application;
 use Illuminate\Support\Env;
-use Illuminate\Support\Facades\Process;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
+use Symfony\Component\Process\Process;
 use Throwable;
 
 /**
@@ -77,11 +77,12 @@ class ScheduledMonitor
      */
     protected function startProcess(array $startedKeys): void
     {
-        $command = Application::formatCommandString('spyglass:monitor');
-
-        Process::path(base_path())
-            ->env([self::STARTED_KEYS => (string) json_encode((object) $startedKeys)])
-            ->run(windows_os() ? "start /b cmd /c \"{$command} > NUL 2>&1\"" : "{$command} > /dev/null 2>&1 &")
-            ->throw();
+        $process = Process::fromShellCommandline(Application::formatCommandString('spyglass:monitor'), base_path(), [
+            self::STARTED_KEYS => json_encode($startedKeys),
+        ]);
+        $process->disableOutput();
+        // Otherwise Symfony kills the process when this one ends.
+        $process->setOptions(['create_new_console' => true]);
+        $process->start();
     }
 }

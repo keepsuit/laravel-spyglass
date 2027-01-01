@@ -1,6 +1,6 @@
 <?php
 
-// An application whose scheduler starts this same file for its processes, each adding its command to `PROCESS_LOG`.
+// An application whose scheduler starts this same file for its processes, each adding its command and started keys to `PROCESS_LOG`.
 
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Date;
@@ -11,7 +11,7 @@ use Symfony\Component\Console\Input\ArgvInput;
 require __DIR__.'/../../vendor/autoload.php';
 
 define('ARTISAN_BINARY', __FILE__);
-file_put_contents(getenv('PROCESS_LOG'), ($argv[1] ?? '')."\n", FILE_APPEND | LOCK_EX);
+file_put_contents(getenv('PROCESS_LOG'), trim(($argv[1] ?? '').' '.getenv('SPYGLASS_MONITOR_STARTED_KEYS'))."\n", FILE_APPEND | LOCK_EX);
 
 $app = Application::create(options: ['extra' => ['providers' => [SpyglassServiceProvider::class]]]);
 // No daily task is due then.

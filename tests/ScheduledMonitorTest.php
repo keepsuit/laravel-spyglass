@@ -5,16 +5,15 @@ use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Notifications\AnonymousNotifiable;
-use Illuminate\Process\Factory;
-use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
-use Illuminate\Support\Facades\Process;
 use Keepsuit\Spyglass\Alerts\Alert;
 use Keepsuit\Spyglass\Alerts\AlertNotification;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Alerts\Monitor;
 use Keepsuit\Spyglass\Alerts\Mutes;
+use Keepsuit\Spyglass\Alerts\ScheduledMonitor;
 use Keepsuit\Spyglass\Alerts\Severity;
 use Keepsuit\Spyglass\Spyglass;
 use Keepsuit\Spyglass\Support\Heartbeats;
@@ -36,19 +35,23 @@ beforeEach(function () {
     AlertingModule::$conditions = null;
     AlertingModule::$failure = null;
 
-    /** @var list<PendingProcess> $processes */
+    /** @var list<array<string, int>> $processes the started keys given to each process */
     $this->processes = [];
-    Process::fake(function (PendingProcess $process) {
-        $this->processes[] = $process;
-
-        return Process::result();
+    $this->starting = null;
+    $this->app->singleton(ScheduledMonitor::class, fn ($app) => new class($app[Spyglass::class], $app[Heartbeats::class], $app[Monitor::class]) extends ScheduledMonitor
+    {
+        protected function startProcess(array $startedKeys): void
+        {
+            test()->processes = [...test()->processes, $startedKeys];
+            value(test()->starting);
+        }
     });
 });
 
 /**
  * One `schedule:run`, with the events Laravel leaves out in tests.
  *
- * @return list<PendingProcess> the processes it started
+ * @return list<array<string, int>> the started keys given to each process
  */
 function schedulerMinute(): array
 {
@@ -63,20 +66,14 @@ function schedulerMinute(): array
 /**
  * Runs `spyglass:monitor` as the process started by the scheduler does, with its environment.
  */
-function runStarted(PendingProcess $process): void
+function runStarted(array $startedKeys): void
 {
-    expect($process->command)->toContain('spyglass:monitor')->not->toContain('schedule:finish');
-
-    foreach ($process->environment as $name => $value) {
-        $_SERVER[$name] = $value;
-    }
+    $_SERVER['SPYGLASS_MONITOR_STARTED_KEYS'] = json_encode($startedKeys);
 
     try {
         test()->artisan('spyglass:monitor')->assertSuccessful();
     } finally {
-        foreach (array_keys($process->environment) as $name) {
-            unset($_SERVER[$name]);
-        }
+        unset($_SERVER['SPYGLASS_MONITOR_STARTED_KEYS']);
     }
 }
 
@@ -134,7 +131,7 @@ it('starts one PHP process in a minute with nothing to send, and a second one to
         }
 
         expect($notified())->toContain('mail')
-            ->and($processes())->toBe(['schedule:run', 'spyglass:monitor']);
+            ->and($processes())->toBe(['schedule:run', 'spyglass:monitor {"queue.failed_jobs":1}']);
     } finally {
         DB::purge('process');
         @unlink($database);
@@ -313,8 +310,7 @@ it('records the heartbeat when the evaluation fails', function () {
 
 it('reports a process that cannot be started', function () {
     AlertingModule::$results = failing('api');
-    Process::swap(new Factory);
-    Process::fake(fn () => throw new RuntimeException('Cannot fork'));
+    $this->starting = fn () => throw new RuntimeException('Cannot fork');
     schedulerMinute();
 
     expect($this->spyglassErrors)->toHaveCount(1);
@@ -375,14 +371,11 @@ it('only records the heartbeat while another run holds the lock', function () {
 it('releases the lock before it starts the process', function () {
     AlertingModule::$results = failing('api');
     $free = null;
-    Process::swap(new Factory);
-    Process::fake(function () use (&$free) {
+    $this->starting = function () use (&$free) {
         $lock = app(Spyglass::class)->cache()->getStore()->lock('spyglass:monitor', 600);
         $free = $lock->get();
         $lock->release();
-
-        return Process::result();
-    });
+    };
     schedulerMinute();
 
     expect($free)->toBeTrue();
