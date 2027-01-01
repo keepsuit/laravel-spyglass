@@ -299,7 +299,7 @@ it('is scheduled daily only while the health module and the option are on', func
     ));
 
     expect($events(['enabled' => true, 'advisories' => ['enabled' => true]]))->toHaveCount(1)
-        ->and($events(['enabled' => true, 'advisories' => ['enabled' => true]])[0]->expression)->toBe('0 0 * * *')
+        ->and($events(['enabled' => true, 'advisories' => ['enabled' => true]])[0])->expression->toBe('0 0 * * *')->onOneServer->toBeTrue()->runInBackground->toBeTrue()
         ->and($events(['enabled' => true, 'advisories' => ['enabled' => false]]))->toBeEmpty()
         ->and($events(['enabled' => true]))->toBeEmpty()
         ->and($events(['enabled' => false, 'advisories' => ['enabled' => true]]))->toBeEmpty();
