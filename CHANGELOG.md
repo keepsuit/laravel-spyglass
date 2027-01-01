@@ -52,6 +52,10 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 - The `state` of an alert notification's `toArray()` is `failing` or `reminder`: `resolved` is no longer sent.
 - The scheduled `spyglass:monitor` no longer boots the application on its own: it runs in the process of `schedule:run`, which evaluates the alerts after the other due tasks and starts a second process only when there is something to send or the evaluation takes more than 10 seconds. On the Schedule page it becomes a new task, whose duration covers only the heartbeat; the previous one shows as Removed until its retention ends. The command run by hand is unchanged (#98).
 
+### Fixed
+
+- Booting Spyglass no longer opens the default queue connection on Laravel 12 and on Laravel 13 before 13.30. An application whose default queue driver is registered by a provider that boots after Spyglass failed to boot there.
+
 ## [v1.0.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.6.0...v1.0.0) - 2026-12-17
 
 ### Upgrade

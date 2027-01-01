@@ -10,11 +10,11 @@ use Illuminate\Queue\Events\JobAttempted;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Jobs\SyncJob;
+use Illuminate\Queue\Queue;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Queue;
 use Keepsuit\Spyglass\Facades\Spyglass;
 use Keepsuit\Spyglass\Modules\Exceptions\ExceptionsModule;
 use ReflectionFunction;
@@ -83,6 +83,7 @@ final class Sources
 
     public function register(): void
     {
+        // Not through the facade: before Laravel 13.30 it opens the default queue connection, on every boot.
         Queue::createPayloadUsing(static function (?string $connection, ?string $queue, array $payload): array {
             $command = $payload['data']['command'] ?? null;
 
