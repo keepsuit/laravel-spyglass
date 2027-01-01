@@ -11,24 +11,24 @@ use Throwable;
 
 /**
  * The monitor as the package schedules it, in the process of `schedule:run`: a process of its own would boot the
- * application every minute. Only the alerts to send get one, as sending can take minutes.
+ * application every minute. Only what would hold the scheduler gets one: the alerts to send, and the conditions past the
+ * time budget.
  *
  * @internal
  */
 class ScheduledMonitor
 {
     /** Environment variable telling the started process how many keys of each condition already started failing. */
-    protected const string STARTED = 'SPYGLASS_MONITOR_STARTED';
+    protected const string STARTED_KEYS = 'SPYGLASS_MONITOR_STARTED_KEYS';
 
     protected bool $due = false;
 
     public function __construct(protected Spyglass $spyglass, protected Heartbeats $heartbeats, protected Monitor $monitor) {}
 
-    /**
-     * The scheduled task.
-     */
     public function heartbeat(): void
     {
+        // A command that calls `schedule:run` in a loop fires no `CommandFinished` for it.
+        $this->evaluate();
         $this->due = true;
 
         try {
@@ -50,10 +50,10 @@ class ScheduledMonitor
         $this->due = false;
 
         try {
-            $started = $this->monitor->prepare();
+            $startedKeys = $this->monitor->prepare();
 
-            if ($started !== null) {
-                $this->start($started);
+            if ($startedKeys !== null) {
+                $this->startProcess($startedKeys);
             }
         } catch (Throwable $e) {
             $this->spyglass->report('Spyglass could not start the process that sends the alerts', $e);
@@ -61,26 +61,26 @@ class ScheduledMonitor
     }
 
     /**
-     * In the process `start()` started, empty in any other.
+     * In the process `startProcess()` started, empty in any other.
      *
      * @return array<string, int>
      */
-    public static function started(): array
+    public static function startedKeys(): array
     {
-        return array_filter((array) json_decode((string) Env::get(self::STARTED), true), is_int(...));
+        return array_filter((array) json_decode((string) Env::get(self::STARTED_KEYS), true), is_int(...));
     }
 
     /**
      * Not through the schedule, whose background tasks boot the application once more to report their end.
      *
-     * @param  array<string, int>  $started
+     * @param  array<string, int>  $startedKeys
      */
-    protected function start(array $started): void
+    protected function startProcess(array $startedKeys): void
     {
         $command = Application::formatCommandString('spyglass:monitor');
 
         Process::path(base_path())
-            ->env([self::STARTED => (string) json_encode((object) $started)])
+            ->env([self::STARTED_KEYS => (string) json_encode((object) $startedKeys)])
             ->run(windows_os() ? "start /b cmd /c \"{$command} > NUL 2>&1\"" : "{$command} > /dev/null 2>&1 &")
             ->throw();
     }

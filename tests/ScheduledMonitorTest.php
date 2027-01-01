@@ -204,6 +204,37 @@ it('leaves the resolved messages of a live channel to the started process', func
     expect(schedulerMinute())->toBe([]);
 });
 
+it('keeps the resolved messages when the database refuses writes before the started process', function () {
+    $http = app('spyglass.http')->preventStrayRequests();
+    $http->fake(['*' => $http->response(['ok' => true, 'result' => ['message_id' => 7]])]);
+    config()->set('spyglass.alerts.channels', ['telegram' => ['token' => '1:secret', 'chat' => '-100']]);
+    AlertingModule::$results = failing('api');
+    runStarted(schedulerMinute()[0]);
+    AlertingModule::$results = ['api' => false];
+    $this->travel(5)->minutes();
+    schedulerMinute();
+    $this->travel(5)->minutes();
+
+    $refusing = true;
+    $closed = false;
+    app(Spyglass::class)->connection()->beforeExecuting(function (string $query, array $bindings) use (&$refusing, &$closed) {
+        if (! $refusing || ! str_starts_with($query, 'update') || ! str_contains($query, 'spyglass_alerts')) {
+            return;
+        }
+
+        // The evaluation closes the alert first, then every write that follows fails but the one clearing the messages.
+        $clears = str_contains(json_encode($bindings), '\\"closing\\":[]');
+        throw_if($closed && ! $clears, new RuntimeException('Lock timeout'));
+        $closed = true;
+    });
+    $started = schedulerMinute();
+    $refusing = false;
+    $this->spyglassErrors = [];
+    runStarted($started[0]);
+
+    $http->assertSentCount(2);
+});
+
 it('starts no process for resolved messages of a channel no longer configured', function () {
     $http = app('spyglass.http')->preventStrayRequests();
     $http->fake(['*' => $http->response(['ok' => true, 'result' => ['message_id' => 7]])]);
@@ -389,4 +420,25 @@ it('is listed on the Schedule page by its name', function () {
 
     expect($task->type)->toBe('closure')
         ->and(array_filter(app(Schedule::class)->events(), fn (Event $event) => $event->description === 'spyglass:monitor'))->toHaveCount(1);
+});
+
+it('evaluates the alerts when a command of the application calls schedule:run', function () {
+    AlertingModule::$results = failing('api');
+    // Without `CommandFinished`, as `$this->call('schedule:run')` in a command.
+    $this->artisan('schedule:run')->assertSuccessful();
+    $this->app->terminate();
+
+    expect($this->processes)->toHaveCount(1)->and(storedAlerts())->toBe(['api' => 'failing']);
+});
+
+it('evaluates the alerts of the previous run when a command calls schedule:run in a loop', function () {
+    AlertingModule::$results = failing('api');
+    $this->artisan('schedule:run')->assertSuccessful();
+
+    expect($this->processes)->toBe([]);
+
+    $this->travel(5)->minutes();
+    $this->artisan('schedule:run')->assertSuccessful();
+
+    expect($this->processes)->toHaveCount(1);
 });

@@ -190,6 +190,9 @@ class SpyglassServiceProvider extends PackageServiceProvider
                     app(ScheduledMonitor::class)->evaluate();
                 }
             });
+
+            // A command that calls `schedule:run` itself fires no event for it.
+            $this->app->terminating(fn () => $this->app->resolved(ScheduledMonitor::class) && app(ScheduledMonitor::class)->evaluate());
         }
 
         if (config('spyglass.schedule_prune')) {

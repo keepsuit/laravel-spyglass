@@ -45,7 +45,8 @@ return [
     /*
      * Register `spyglass:monitor` (every minute) and `spyglass:digest` (daily) in the application schedule. The monitor
      * sends the alerts and records the scheduler heartbeat. Set a number of minutes, up to 30, to run it less often: the
-     * alerts can arrive that much later. It runs in the process of `schedule:run`, and starts another only to send.
+     * alerts can arrive that much later. It runs in the process of `schedule:run`, and starts another
+     * to send, or past 10 seconds.
      */
     'schedule_monitor' => true,
 

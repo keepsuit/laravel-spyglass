@@ -70,14 +70,12 @@ class Monitor
 
     protected ?CarbonInterface $deadline = null;
 
-    /** False in `prepare()`. */
     protected bool $sends = true;
 
-    /** Whether `prepare()` left something to a full run. */
-    protected bool $left = false;
+    protected bool $needsFullRun = false;
 
     /** @var array<string, int> keys that started failing by condition, also in the `prepare()` before this run */
-    protected array $started = [];
+    protected array $startedKeys = [];
 
     /** @var array<string, int> failures by channel, on this run */
     protected array $failures = [];
@@ -113,11 +111,11 @@ class Monitor
     }
 
     /**
-     * @param  array<string, int>  $started  what `prepare()` returned, for the run it left something to
+     * @param  array<string, int>  $startedKeys  what `prepare()` returned, for the run it left something to
      */
-    public function run(array $started = []): void
+    public function run(array $startedKeys = []): void
     {
-        $this->start(true, $started);
+        $this->execute(true, $startedKeys);
     }
 
     /**
@@ -127,19 +125,19 @@ class Monitor
      */
     public function prepare(): ?array
     {
-        $this->start(false, []);
+        $this->execute(false, []);
 
-        return $this->left ? $this->started : null;
+        return $this->needsFullRun ? $this->startedKeys : null;
     }
 
     /**
-     * @param  array<string, int>  $started
+     * @param  array<string, int>  $startedKeys
      */
-    protected function start(bool $sends, array $started): void
+    protected function execute(bool $sends, array $startedKeys): void
     {
         $this->sends = $sends;
-        $this->left = false;
-        $this->started = $started;
+        $this->needsFullRun = false;
+        $this->startedKeys = $startedKeys;
         $channels = $this->channels();
 
         if ($channels === []) {
@@ -247,7 +245,7 @@ class Monitor
         foreach ($conditions as $id => $condition) {
             // Left as they are, not interrupted: the run that follows evaluates them.
             if (! $this->sends && $this->late()) {
-                $this->left = true;
+                $this->needsFullRun = true;
 
                 break;
             }
@@ -395,12 +393,12 @@ class Monitor
                     || ($episode !== null && $episode !== $row->alert['episode']);
 
                 // Past the limit it stays unknown: a later run starts it.
-                if ($fresh && ($this->started[$id] ?? 0) >= self::LIMIT) {
+                if ($fresh && ($this->startedKeys[$id] ?? 0) >= self::LIMIT) {
                     continue;
                 }
 
                 if ($fresh) {
-                    $this->started[$id] = ($this->started[$id] ?? 0) + 1;
+                    $this->startedKeys[$id] = ($this->startedKeys[$id] ?? 0) + 1;
                 }
 
                 $rows->forget($key);
@@ -559,9 +557,14 @@ class Monitor
                 continue;
             }
 
-            if ($this->late()) {
-                $this->left = true;
+            if (! $this->sends) {
+                // Untouched, for the run that follows: cleared here, a failed write would lose them.
+                $this->needsFullRun = $this->needsFullRun || $this->resolvable($row, $channels);
 
+                continue;
+            }
+
+            if ($this->late()) {
                 return;
             }
 
@@ -571,7 +574,7 @@ class Monitor
                 $left = [];
 
                 foreach ($row->alert['closing'] as $closing) {
-                    if (Date::parse($closing['closed_at'], 'UTC')->lt(Date::now()->subHours(self::KEEP_CLOSED))) {
+                    if ($this->expired($closing)) {
                         continue;
                     }
 
@@ -593,6 +596,22 @@ class Monitor
                 $this->spyglass->report("Spyglass could not update the resolved messages of the {$row->condition} condition", $e);
             }
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $channels
+     */
+    protected function resolvable(AlertRow $row, #[SensitiveParameter] array $channels): bool
+    {
+        return Arr::first($row->alert['closing'], fn (array $closing) => ! $this->expired($closing) && array_intersect_key($closing['messages'], $channels) !== []) !== null;
+    }
+
+    /**
+     * @param  Closing  $closing
+     */
+    protected function expired(array $closing): bool
+    {
+        return Date::parse($closing['closed_at'], 'UTC')->lt(Date::now()->subHours(self::KEEP_CLOSED));
     }
 
     /**
@@ -638,7 +657,7 @@ class Monitor
      */
     protected function resolveMessage(string $channel, #[SensitiveParameter] mixed $route, string $message, string $condition, array $alert): bool
     {
-        if ($this->held() || $this->gaveUp($channel)) {
+        if ($this->late() || $this->gaveUp($channel)) {
             return false;
         }
 
@@ -715,7 +734,13 @@ class Monitor
      */
     protected function send(string $channel, #[SensitiveParameter] mixed $route, string $condition, array $alert, NotificationKind $kind): bool|string
     {
-        if ($this->held() || $this->gaveUp($channel)) {
+        if (! $this->sends) {
+            $this->needsFullRun = true;
+
+            return false;
+        }
+
+        if ($this->late() || $this->gaveUp($channel)) {
             return false;
         }
 
@@ -756,18 +781,6 @@ class Monitor
     protected function gaveUp(string $channel): bool
     {
         return ($this->failures[$channel] ?? 0) >= self::GIVE_UP_AFTER;
-    }
-
-    /**
-     * Whether the message waits for a later run.
-     */
-    protected function held(): bool
-    {
-        if ($this->sends) {
-            return $this->late();
-        }
-
-        return $this->left = true;
     }
 
     protected function late(): bool

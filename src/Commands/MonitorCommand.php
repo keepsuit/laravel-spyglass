@@ -26,7 +26,7 @@ class MonitorCommand extends Command
             $status = self::FAILURE;
         }
 
-        $monitor->run(ScheduledMonitor::started());
+        $monitor->run(ScheduledMonitor::startedKeys());
 
         return $status;
     }
