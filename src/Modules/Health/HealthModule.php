@@ -135,8 +135,17 @@ class HealthModule extends Module
      */
     protected function advisoryRows(array $open, array $resolved): array
     {
+        // One item per recovery: the highest severity is read over all of them.
+        $recoveries = [];
+
+        foreach ($resolved as $advisory => $own) {
+            foreach ($own as $recovery) {
+                $recoveries[] = [...$recovery, 'advisory' => $advisory];
+            }
+        }
+
         return [
-            $this->packageRows($open, 'group', function (string $package, Collection $advisories) {
+            $this->packageRows($open, function (string $package, Collection $advisories) {
                 $groups = $advisories->pluck('group');
                 $fixed = Advisories::fixedVersion($groups->all());
                 $new = $advisories->filter(fn (array $advisory) => $advisory['since'] !== null && Date::parse($advisory['since'], 'UTC')->gte(Date::now()->subDay()))->count();
@@ -152,13 +161,14 @@ class HealthModule extends Module
                     },
                 ]];
             }),
-            $this->packageRows($resolved, '0.group', function (string $package, Collection $advisories) {
-                $failures = $advisories->collapse()->whereNotNull('since')
+            $this->packageRows($recoveries, function (string $package, Collection $recoveries) {
+                $advisories = $recoveries->unique('advisory')->count();
+                $failures = $recoveries->whereNotNull('since')
                     ->map(fn (array $recovery) => Date::parse($recovery['since'], 'UTC')->diffInSeconds(Date::parse($recovery['ok_since'], 'UTC')));
 
                 $longest = $failures->max();
 
-                return ["{$package}: ".self::countAdvisories($advisories->count()).' no longer '.($advisories->count() === 1 ? 'applies' : 'apply'), [
+                return ["{$package}: ".self::countAdvisories($advisories).' no longer '.($advisories === 1 ? 'applies' : 'apply'), [
                     $longest === null ? null : 'failed for '.($failures->count() > 1 ? 'up to ' : '').Text::interval($longest),
                 ]];
             }),
@@ -168,24 +178,23 @@ class HealthModule extends Module
     /**
      * Most severe first, then by name.
      *
-     * @template TAdvisory of array<mixed>
+     * @template TItem of array<mixed>
      *
-     * @param  list<TAdvisory>  $advisories
-     * @param  string  $group  the path to the group of an advisory
-     * @param  Closure(string $package, Collection<int, TAdvisory> $advisories): array{string, list<?string>}  $describe  the title and the details after the severity
+     * @param  list<TItem>  $items  each with the `group` of an advisory
+     * @param  Closure(string $package, Collection<int, TItem> $items): array{string, list<?string>}  $describe  the title and the details after the severity
      * @return list<DigestRow>
      */
-    protected function packageRows(array $advisories, string $group, Closure $describe): array
+    protected function packageRows(array $items, Closure $describe): array
     {
-        return array_values((new Collection($advisories))
-            ->groupBy("{$group}.package")
-            ->map(function (Collection $advisories, string $package) use ($group, $describe) {
-                $rank = (int) $advisories->min(function (array $advisory) use ($group) {
-                    $rank = array_search(data_get($advisory, "{$group}.severity"), self::SEVERITIES, true);
+        return array_values((new Collection($items))
+            ->groupBy('group.package')
+            ->map(function (Collection $items, string $package) use ($describe) {
+                $rank = (int) $items->min(function (array $item) {
+                    $rank = array_search(data_get($item, 'group.severity'), self::SEVERITIES, true);
 
                     return $rank === false ? count(self::SEVERITIES) : $rank;
                 });
-                [$title, $details] = $describe($package, $advisories);
+                [$title, $details] = $describe($package, $items);
 
                 return [
                     'rank' => $rank,

@@ -4,7 +4,6 @@ namespace Keepsuit\Spyglass\Modules\Health;
 
 use Composer\InstalledVersions;
 use Composer\Semver\Semver;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -224,8 +223,9 @@ class Advisories
 
     /**
      * The first version none of the advisories affects, reached from the installed one through the exclusive upper bounds
-     * of their ranges: Packagist splits them by minor version, so a single bound is often still affected. Null when a
-     * range has no such bound, or the advisories were refreshed against different installed versions.
+     * of their ranges: Packagist splits them by minor version, so a single bound is often still affected. Every range
+     * containing a version counts, else one without such a bound could be jumped over. Null when one of them has none, or
+     * the advisories were refreshed against different installed versions.
      *
      * @param  array<array{installed_version: string, affected_versions: string}>  $advisories  of one package
      */
@@ -244,12 +244,19 @@ class Advisories
         $version = $installed[0];
 
         try {
-            while (($range = Arr::first($ranges, fn (string $range) => Semver::satisfies($version, $range))) !== null) {
-                if (preg_match('/<(?![=>])\s*([^\s,]+)/', $range, $bound) !== 1) {
-                    return null;
+            while (($matching = array_filter($ranges, fn (string $range) => Semver::satisfies($version, $range))) !== []) {
+                $bounds = [];
+
+                foreach ($matching as $range) {
+                    // Without the stability flag, such as `@dev`, which is not part of the version.
+                    if (! preg_match_all('/<(?![=>])\s*([^\s,@]+)/', $range, $found)) {
+                        return null;
+                    }
+
+                    $bounds[] = Semver::sort($found[1])[0];
                 }
 
-                $version = $bound[1];
+                $version = Semver::rsort($bounds)[0];
             }
         } catch (UnexpectedValueException) {
             return null;

@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Keepsuit\Spyglass\Alerts\AlertNotification;
 use Keepsuit\Spyglass\Alerts\DigestNotification;
 use Keepsuit\Spyglass\Alerts\Mutes;
@@ -572,6 +573,18 @@ function installVersions(array $versions): void
     InstalledVersions::reload($data);
 }
 
+/**
+ * An alert of another condition, open from the second run of the monitor.
+ */
+function failPaymentsCheck(): void
+{
+    config()->set(moduleKey('health').'.alerts.error', true);
+    config()->set(moduleKey('health').'.connections', []);
+    config()->set(moduleKey('health').'.cache_stores', []);
+    config()->set('spyglass.modules.'.CheckedModule::class, ['enabled' => true]);
+    CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => Result::error())];
+}
+
 function digest(): DigestNotification
 {
     Notification::fake();
@@ -603,11 +616,7 @@ describe('digest', function () {
     });
 
     it('lists the packages after the other alerts, by severity and then by name', function () {
-        config()->set(moduleKey('health').'.alerts.error', true);
-        config()->set(moduleKey('health').'.connections', []);
-        config()->set(moduleKey('health').'.cache_stores', []);
-        config()->set('spyglass.modules.'.CheckedModule::class, ['enabled' => true]);
-        CheckedModule::$checks = fn () => [new Check('payments', 'Payments', fn () => Result::error())];
+        failPaymentsCheck();
         $severities = ['acme/a' => 'low', 'acme/b' => 'unheard', 'acme/c' => 'critical', 'acme/d' => null, 'acme/e' => 'medium', 'acme/f' => 'high', 'acme/g' => 'critical'];
         installVersions(array_fill_keys(array_keys($severities), '2.1.0'));
 
@@ -639,6 +648,10 @@ describe('digest', function () {
         'later major version' => ['2.1.0', ['>=2.0.0,<3.0.1'], '3.0.1'],
         'no exclusive upper bound' => ['2.1.0', ['>=2.0.0,<2.2.0', '<=4.0.5'], null],
         'no exclusive upper bound further on' => ['2.1.0', ['>=2.0.0,<2.2.0', '>=2.0.0,<2.1.5|>=2.2.0'], null],
+        'no exclusive upper bound, after a higher one' => ['2.1.0', ['>=2.0.0,<5.0.0', '<=4.0.5'], null],
+        'no exclusive upper bound, before a higher one' => ['2.1.0', ['<=4.0.5', '>=2.0.0,<5.0.0'], null],
+        'two exclusive upper bounds in a range' => ['2.1.0', ['>=2.0.0,<4.0.0,<3.0.0'], '3.0.0'],
+        'stability flag on the bound' => ['2.1.0', ['>=2.0.0,<3.0.0@dev'], '3.0.0'],
     ]);
 
     it('shows the most recently refreshed installed version, and no fixed one, when they differ within a package', function () {
@@ -713,6 +726,49 @@ describe('digest', function () {
         $fail(2);
 
         expect(digest()->resolved)->toBe([['title' => 'acme/shop: 1 security advisory no longer applies', 'note' => 'high · failed for up to ~4m', 'path' => 'health']]);
+    });
+
+    it('shows and sorts a resolved package by the highest severity of all its recoveries', function () {
+        installVersions(['acme/other' => '2.1.0']);
+        $fail = function (?string $severity) {
+            trackAdvisories([
+                'acme/shop' => [packagistAdvisory('PKSA-aaaa', attributes: ['severity' => $severity])],
+                'acme/other' => [packagistAdvisory('PKSA-bbbb')],
+            ]);
+            trackAdvisories([]);
+            monitorEveryMinute(6);
+        };
+
+        $fail('low');
+        $fail('critical');
+        $fail(null);
+
+        expect(array_map(fn (array $row) => $row['title'].' | '.Str::before($row['note'], ' · '), digest()->resolved))->toBe([
+            'acme/shop: 1 security advisory no longer applies | critical',
+            'acme/other: 1 security advisory no longer applies | high',
+        ]);
+    });
+
+    it('lists the alerts one by one, and reports why, when the rows of their packages cannot be built', function () {
+        failPaymentsCheck();
+        trackAdvisories(['acme/shop' => [packagistAdvisory('PKSA-aaaa'), packagistAdvisory('PKSA-bbbb')]]);
+        trackAdvisories(['acme/shop' => [packagistAdvisory('PKSA-aaaa')]]);
+        monitorEveryMinute(6);
+        // As another version of Spyglass could have stored it.
+        $row = DB::table('spyglass_alerts')->where('key', sha1('PKSA-aaaaacme/shop'))->first();
+        $alert = json_decode($row->alert, true);
+        unset($alert['group']['affected_versions']);
+        DB::table('spyglass_alerts')->where('id', $row->id)->update(['alert' => json_encode($alert)]);
+
+        $digest = digest();
+
+        expect(array_column($digest->open, 'title'))->toBe(['Health check in error: Payments', 'Security advisory for acme/shop: Title of PKSA-aaaa'])
+            ->and(array_column($digest->resolved, 'title'))->toBe(['Advisory no longer applies to acme/shop: Title of PKSA-bbbb'])
+            ->and(DB::table('spyglass_alerts')->where('key', sha1('PKSA-bbbbacme/shop'))->exists())->toBeFalse()
+            ->and(array_column($this->spyglassErrors, 'message'))->toHaveCount(1)
+            ->and($this->spyglassErrors[0]->message)->toStartWith('Spyglass could not group the health.advisories alerts for the digest');
+
+        $this->spyglassErrors = [];
     });
 
     it('keeps its own row for a recovery stored without its package', function () {

@@ -65,7 +65,7 @@ class Digest
         $resolved = [];
         /** @var array<int, list<string>> $reported closed_at of the recoveries, by row */
         $reported = [];
-        /** @var array<string, array{list<array{group: array<string, mixed>, since: ?string, muted: bool}>, list<non-empty-list<Recovery>>}> $grouped open and resolved, by condition */
+        /** @var array<string, array{open: list<array{group: array<string, mixed>, since: ?string, muted: bool}>, resolved: list<non-empty-list<Recovery>>, ungrouped: list<DigestRow>}> $grouped by condition, with the open rows for when it cannot group them */
         $grouped = [];
 
         foreach ($rows as $row) {
@@ -74,15 +74,17 @@ class Digest
 
             if ($row->status === AlertStatus::Failing) {
                 $isMuted = $muted->has(Mutes::id($row->condition, $row->keyHash));
+                $single = self::row($alert['subject'], $alert['path'], array_filter([
+                    $alert['since'] === null ? null : 'since '.self::time($alert['since']),
+                    $isMuted ? 'muted' : null,
+                ]));
 
                 if ($groupable && $alert['group'] !== null) {
-                    $grouped[$row->condition] ??= [[], []];
-                    $grouped[$row->condition][0][] = ['group' => $alert['group'], 'since' => $alert['since'], 'muted' => $isMuted];
+                    $grouped[$row->condition] ??= ['open' => [], 'resolved' => [], 'ungrouped' => []];
+                    $grouped[$row->condition]['open'][] = ['group' => $alert['group'], 'since' => $alert['since'], 'muted' => $isMuted];
+                    $grouped[$row->condition]['ungrouped'][] = $single;
                 } else {
-                    $open[] = self::row($alert['subject'], $alert['path'], array_filter([
-                        $alert['since'] === null ? null : 'since '.self::time($alert['since']),
-                        $isMuted ? 'muted' : null,
-                    ]));
+                    $open[] = $single;
                 }
             }
 
@@ -98,8 +100,8 @@ class Digest
                 }
 
                 if ($together !== []) {
-                    $grouped[$row->condition] ??= [[], []];
-                    $grouped[$row->condition][1][] = $together;
+                    $grouped[$row->condition] ??= ['open' => [], 'resolved' => [], 'ungrouped' => []];
+                    $grouped[$row->condition]['resolved'][] = $together;
                 }
 
                 if ($apart !== []) {
@@ -112,7 +114,13 @@ class Digest
 
         foreach ($conditions as $id => $condition) {
             if ($condition->digestRows !== null && isset($grouped[$id])) {
-                [$openRows, $resolvedRows] = ($condition->digestRows)(...$grouped[$id]);
+                try {
+                    [$openRows, $resolvedRows] = ($condition->digestRows)($grouped[$id]['open'], $grouped[$id]['resolved']);
+                } catch (Throwable $e) {
+                    $this->spyglass->report("Spyglass could not group the {$id} alerts for the digest", $e);
+                    [$openRows, $resolvedRows] = [$grouped[$id]['ungrouped'], array_map(self::resolved(...), $grouped[$id]['resolved'])];
+                }
+
                 array_push($open, ...$openRows);
                 array_push($resolved, ...$resolvedRows);
             }
