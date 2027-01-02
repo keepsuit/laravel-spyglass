@@ -131,3 +131,10 @@ it('keeps the source of a command task out of the scheduler process once it ende
 
     expect(Context::hasHidden(Sources::CONTEXT_SOURCE))->toBeFalse();
 });
+
+it('opens no queue connection when the application boots', function () {
+    // As a driver registered by a provider that boots after Spyglass.
+    $app = $this->bootApplication(['queue.default' => 'late', 'queue.connections.late' => ['driver' => 'late']]);
+
+    expect($app->make('queue')->connected('late'))->toBeFalse();
+});

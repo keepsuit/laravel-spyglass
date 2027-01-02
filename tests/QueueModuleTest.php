@@ -2,6 +2,9 @@
 
 use Illuminate\Queue\Events\JobQueued;
 use Illuminate\Queue\Events\JobTimedOut;
+use Illuminate\Queue\Events\Looping;
+use Illuminate\Queue\Events\WorkerStarting;
+use Illuminate\Queue\Events\WorkerStopping;
 use Illuminate\Queue\QueueManager;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
@@ -82,6 +85,105 @@ it('counts a job that already exceeded its tries as failed', function () {
     queueWork(1);
 
     expect(queueCounters())->toBe(['queued' => 1, 'processed' => 0, 'failed' => 1, 'released' => 0, 'timed_out' => 0]);
+});
+
+/**
+ * @param  Closure(): mixed  $callback
+ */
+function counterWrites(Closure $callback): int
+{
+    $writes = 0;
+    SpyglassFacade::connection()->beforeExecuting(function (string $query) use (&$writes) {
+        $writes += (int) (str_starts_with($query, 'insert') && str_contains($query, Buckets::TABLE));
+    });
+
+    $callback();
+
+    return $writes;
+}
+
+it('stores the counters of the jobs a worker runs in one write', function () {
+    $this->freezeSecond();
+    QueueJob::dispatch();
+    QueueJob::dispatch();
+    QueueJob::dispatch();
+    SpyglassFacade::flush();
+
+    $writes = counterWrites(fn () => app('queue.worker')->daemon('database', 'default', new WorkerOptions(memory: 4096, sleep: 0, stopWhenEmpty: true)));
+
+    expect($writes)->toBe(1)
+        ->and(queueCounters())->toBe(['queued' => 3, 'processed' => 3, 'failed' => 0, 'released' => 0, 'timed_out' => 0]);
+});
+
+it('keeps the counters of a worker in memory for a few seconds at most', function () {
+    $this->freezeSecond();
+    event(new WorkerStarting('database', 'default', new WorkerOptions));
+    QueueJob::dispatch();
+
+    event(new Looping('database', 'default'));
+    expect(queueCounters()['queued'])->toBe(0);
+
+    $this->travel(5)->seconds();
+    event(new Looping('database', 'default'));
+    expect(queueCounters()['queued'])->toBe(1);
+
+    QueueJob::dispatch();
+    event(new WorkerStopping);
+    expect(queueCounters()['queued'])->toBe(2);
+});
+
+it('keeps the counters of a worker in memory only if its connection does not block for longer', function (mixed $blockFor, int $stored) {
+    $this->freezeSecond();
+    config()->set('queue.connections.redis.block_for', $blockFor);
+    event(new WorkerStarting('redis', 'default', new WorkerOptions));
+    QueueJob::dispatch();
+
+    event(new Looping('redis', 'default'));
+
+    expect(queueCounters()['queued'])->toBe($stored);
+})->with([
+    'no blocking' => [null, 0],
+    'up to the delay' => [5, 0],
+    'longer than the delay' => [6, 1],
+    'forever' => [0, 1],
+]);
+
+it('stores the counters of a worker on a failover connection after each job', function () {
+    $this->freezeSecond();
+    config()->set('queue.connections.failover', ['driver' => 'failover', 'connections' => ['redis', 'database']]);
+    event(new WorkerStarting('failover', 'default', new WorkerOptions));
+    QueueJob::dispatch();
+
+    event(new Looping('failover', 'default'));
+
+    expect(queueCounters()['queued'])->toBe(1);
+});
+
+it('stores the counters of a worker when the clock is set back', function () {
+    $this->freezeSecond();
+    event(new WorkerStarting('database', 'default', new WorkerOptions));
+    QueueJob::dispatch();
+
+    $this->travel(-1)->hours();
+    event(new Looping('database', 'default'));
+
+    expect(queueCounters()['queued'])->toBe(1);
+});
+
+it('stores a failed job of a worker right away, with the counters before it', function () {
+    $this->freezeSecond();
+    QueueJob::dispatch();
+    QueueJob::dispatch('throw');
+    SpyglassFacade::flush();
+    $stored = [];
+
+    Event::listen(Looping::class, function () use (&$stored) {
+        $stored[] = [queueCounters()['processed'], queueCounters()['failed'], count(queueFailedRows())];
+    });
+
+    app('queue.worker')->daemon('database', 'default', new WorkerOptions(memory: 4096, sleep: 0, maxTries: 1, stopWhenEmpty: true));
+
+    expect($stored)->toBe([[0, 0, 0], [0, 0, 0], [1, 1, 1]]);
 });
 
 it('stores a timed out attempt before the worker exits', function (int $tries, array $expected, int $failedRows) {

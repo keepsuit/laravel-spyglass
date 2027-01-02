@@ -19,12 +19,14 @@ use Illuminate\Log\LogManager;
 use Illuminate\Queue\Events\JobAttempted;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\Looping;
+use Illuminate\Queue\Events\WorkerStarting;
 use Illuminate\Queue\Events\WorkerStopping;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
@@ -55,14 +57,19 @@ use Keepsuit\Spyglass\Http\Middleware\Authorize;
 use Keepsuit\Spyglass\Http\Middleware\CheckCsrfToken;
 use Keepsuit\Spyglass\Modules\Health\Advisories;
 use Keepsuit\Spyglass\Modules\Modules;
+use Keepsuit\Spyglass\Storage\Buffer;
 use Keepsuit\Spyglass\Support\Sources;
 use Monolog\Handler\NoopHandler;
 use Monolog\Logger;
+use PDO;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
 class SpyglassServiceProvider extends PackageServiceProvider
 {
+    /** Connect timeout of the storage, in seconds: without one a server that does not answer holds the process for 30. */
+    protected const int STORAGE_TIMEOUT = 2;
+
     public function configurePackage(Package $package): void
     {
         $package
@@ -106,11 +113,21 @@ class SpyglassServiceProvider extends PackageServiceProvider
             $config = $app['config'];
             $connection = $config->get('spyglass.storage.connection') ?? $config->get('database.default');
 
+            $storage = $config->get("database.connections.{$connection}");
+            $storage = is_string($storage) ? ['url' => $storage] : $storage;
+            // A malformed url must fail the connection, not the boot of the application.
+            $driver = rescue(fn () => (new ConfigurationUrlParser)->parseConfiguration($storage)['driver'] ?? null, $storage['driver'] ?? null, report: false);
+
             // A connection of its own keeps writes out of the application's transactions: a rollback
             // or a deadlock on either side must not affect the other. SQLite allows a single writer,
             // so a second connection would wait on the application's own locks.
-            if ($config->get("database.connections.{$connection}.driver") !== 'sqlite') {
-                $config->set('database.connections.spyglass', $config->get("database.connections.{$connection}"));
+            if ($driver !== 'sqlite') {
+                // Only the drivers known to accept it: an unsupported attribute fails the connection.
+                if (in_array($driver, ['mysql', 'mariadb', 'pgsql'], true)) {
+                    $storage['options'] = ($storage['options'] ?? []) + [PDO::ATTR_TIMEOUT => static::STORAGE_TIMEOUT];
+                }
+
+                $config->set('database.connections.spyglass', $storage);
                 $connection = 'spyglass';
             }
 
@@ -197,20 +214,20 @@ class SpyglassServiceProvider extends PackageServiceProvider
 
         if (config('spyglass.schedule_prune')) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
-                $schedule->command(PruneCommand::class)->daily();
+                $schedule->command(PruneCommand::class)->daily()->runInBackground();
             });
         }
 
         if (Advisories::enabled()) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
-                $schedule->command(AdvisoriesCommand::class)->daily();
+                $schedule->command(AdvisoriesCommand::class)->daily()->runInBackground();
             });
         }
     }
 
     /**
      * Also at the start of each job, scheduled task and Octane request, so nothing is carried over from a previous
-     * lifecycle.
+     * lifecycle, except the recent counters of a worker.
      */
     protected function registerLifecycle(Spyglass $spyglass): void
     {
@@ -225,8 +242,6 @@ class SpyglassServiceProvider extends PackageServiceProvider
         register_shutdown_function($flush);
 
         Event::listen([
-            // The worker reports a job's exception after `JobAttempted`.
-            Looping::class,
             WorkerStopping::class,
             ScheduledTaskStarting::class,
             ScheduledTaskFinished::class,
@@ -236,10 +251,30 @@ class SpyglassServiceProvider extends PackageServiceProvider
             'Laravel\Octane\Events\RequestTerminated',
         ], $flush);
 
+        // `queue:work --once` fires neither event, so it stores its counters at the end of the job.
+        $defersCounters = false;
+        Event::listen(WorkerStarting::class, function (WorkerStarting $event) use (&$defersCounters) {
+            $blockFor = config("queue.connections.{$event->connectionName}.block_for");
+            // `Looping` does not come while the worker waits for a job, and 0 waits forever. A failover connection
+            // pops from the connections inside it, whose `block_for` is not read here.
+            $defersCounters = config("queue.connections.{$event->connectionName}.driver") !== 'failover'
+                && ($blockFor === null || ($blockFor > 0 && $blockFor <= Buffer::COUNTERS_DELAY));
+        });
+        Event::listen(WorkerStopping::class, function () use (&$defersCounters) {
+            $defersCounters = false;
+        });
+
+        $flushBetweenJobs = function () use ($spyglass, &$defersCounters): void {
+            $defersCounters ? $spyglass->flushUnlessOnlyRecentCounters() : $spyglass->flush();
+        };
+
+        // The worker reports a job's exception after `JobAttempted`.
+        Event::listen(Looping::class, $flushBetweenJobs);
+
         // Sync jobs run inside the dispatching lifecycle, which flushes them.
-        Event::listen([JobProcessing::class, JobAttempted::class], function (JobProcessing|JobAttempted $event) use ($spyglass) {
+        Event::listen([JobProcessing::class, JobAttempted::class], function (JobProcessing|JobAttempted $event) use ($flushBetweenJobs) {
             if (! $event->job instanceof SyncJob) {
-                $spyglass->flush();
+                $flushBetweenJobs();
             }
         });
     }

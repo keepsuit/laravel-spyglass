@@ -50,7 +50,14 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 
 - `Condition::$confirm` is replaced by `Condition::$grace`, `$severity`, `$recovery`, `$counts` and `$cooldown`, and `Alert` takes an optional `$severity` (experimental API).
 - The `state` of an alert notification's `toArray()` is `failing` or `reminder`: `resolved` is no longer sent.
+- A queue worker writes the job counters, and any other row of `spyglass_buckets`, at most every 5 seconds between jobs instead of after each job. During a long job, the counters of the jobs before it wait for its end. Counters not yet written are lost when the worker is killed with `SIGKILL`. An idle worker writes them after its current poll, so a `block_for` of up to 5 seconds or a long `--sleep` can add to the 5 seconds. On a `failover` connection, or with a `block_for` of `0` or above 5 on its queue connection, a worker writes them after each job as before.
+- The `spyglass` connection has a 2 second connect timeout on MySQL, MariaDB and PostgreSQL, unless the storage connection sets `PDO::ATTR_TIMEOUT` in its `options`. It bounds the wait for a server that does not accept the connection, not for one that accepts it and then stays silent on MySQL. After a failed connection, what the process would write in the next 5 seconds is lost.
+- `spyglass:prune` and `spyglass:advisories` are scheduled in the background. Where the container ends with `schedule:run`, such as a Kubernetes CronJob, both can be cut short: for the prune, set `schedule_prune` to `false` and schedule the command without `runInBackground()`; run `spyglass:advisories` as the foreground command of its own CronJob.
 - The scheduled `spyglass:monitor` no longer boots the application on its own: it runs in the process of `schedule:run`, which evaluates the alerts after the other due tasks and starts a second process only when there is something to send or the evaluation takes more than 10 seconds. On the Schedule page it becomes a new task, whose duration covers only the heartbeat; the previous one shows as Removed until its retention ends. The command run by hand is unchanged (#98).
+
+### Fixed
+
+- Booting Spyglass no longer opens the default queue connection on Laravel 12 and on Laravel 13 before 13.30. An application whose default queue driver is registered by a provider that boots after Spyglass failed to boot there.
 
 ## [v1.0.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.6.0...v1.0.0) - 2026-12-17
 
