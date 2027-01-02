@@ -57,6 +57,7 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 
 ### Fixed
 
+- The database check of the Health module reads the `url` of a connection, such as the one from `DB_URL`, or a connection configured as a URL string. It ignored the first, checking the `host` and `database` options instead, and failed on the second.
 - Booting Spyglass no longer opens the default queue connection on Laravel 12 and on Laravel 13 before 13.30. An application whose default queue driver is registered by a provider that boots after Spyglass failed to boot there.
 
 ## [v1.0.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.6.0...v1.0.0) - 2026-12-17

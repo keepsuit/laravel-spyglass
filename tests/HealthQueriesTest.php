@@ -167,6 +167,18 @@ it('checks the configured connections and cache stores', function () {
         ->and($checks['cache:second']['status'])->toBe('ok');
 });
 
+it('checks a connection configured with a url', function (array|string $connection) {
+    config([
+        'database.connections.url' => $connection,
+        moduleKey('health').'.connections' => ['url'],
+    ]);
+
+    expect(healthChecks()['database:url'])->toMatchArray(['status' => 'ok', 'message' => null]);
+})->with([
+    'as a string' => 'sqlite:///:memory:',
+    'over the other options' => [['driver' => 'sqlite', 'url' => 'sqlite:///:memory:', 'database' => '/missing/database.sqlite']],
+]);
+
 it('reports a database error with its SQLSTATE and driver code only', function () {
     config([
         'database.connections.down' => ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => 1, 'database' => 'x', 'username' => 'secret-user', 'password' => 'x'],
