@@ -206,6 +206,7 @@ class HealthQueries
     protected function server(string $connection): string
     {
         $config = config("database.connections.{$connection}");
+        $config = is_string($config) ? ['url' => $config] : $config;
 
         if (is_array($config)) {
             // The storage connection adds a connect timeout to its copy.

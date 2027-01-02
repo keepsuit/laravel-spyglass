@@ -161,6 +161,7 @@ class Buffer
                 $db = DB::connection($this->connection);
                 // Connect once, so an unreachable server costs one timeout per flush instead of one per table.
                 $db->getPdo();
+                $this->connectionFailedAt = null;
             } catch (Throwable $e) {
                 $this->connectionFailedAt = now()->getTimestamp();
                 $this->report('Spyglass failed to store entries', $e);

@@ -114,6 +114,7 @@ class SpyglassServiceProvider extends PackageServiceProvider
             $connection = $config->get('spyglass.storage.connection') ?? $config->get('database.default');
 
             $storage = $config->get("database.connections.{$connection}");
+            $storage = is_string($storage) ? ['url' => $storage] : $storage;
             // A malformed url must fail the connection, not the boot of the application.
             $driver = rescue(fn () => (new ConfigurationUrlParser)->parseConfiguration($storage)['driver'] ?? null, $storage['driver'] ?? null, report: false);
 
@@ -254,8 +255,10 @@ class SpyglassServiceProvider extends PackageServiceProvider
         $defersCounters = false;
         Event::listen(WorkerStarting::class, function (WorkerStarting $event) use (&$defersCounters) {
             $blockFor = config("queue.connections.{$event->connectionName}.block_for");
-            // `Looping` does not come while the worker waits for a job, and 0 waits forever.
-            $defersCounters = $blockFor === null || ($blockFor > 0 && $blockFor <= Buffer::COUNTERS_DELAY);
+            // `Looping` does not come while the worker waits for a job, and 0 waits forever. A failover connection
+            // pops from the connections inside it, whose `block_for` is not read here.
+            $defersCounters = config("queue.connections.{$event->connectionName}.driver") !== 'failover'
+                && ($blockFor === null || ($blockFor > 0 && $blockFor <= Buffer::COUNTERS_DELAY));
         });
         Event::listen(WorkerStopping::class, function () use (&$defersCounters) {
             $defersCounters = false;

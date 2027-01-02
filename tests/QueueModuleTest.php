@@ -148,6 +148,17 @@ it('keeps the counters of a worker in memory only if its connection does not blo
     'forever' => [0, 1],
 ]);
 
+it('stores the counters of a worker on a failover connection after each job', function () {
+    $this->freezeSecond();
+    config()->set('queue.connections.failover', ['driver' => 'failover', 'connections' => ['redis', 'database']]);
+    event(new WorkerStarting('failover', 'default', new WorkerOptions));
+    QueueJob::dispatch();
+
+    event(new Looping('failover', 'default'));
+
+    expect(queueCounters()['queued'])->toBe(1);
+});
+
 it('stores the counters of a worker when the clock is set back', function () {
     $this->freezeSecond();
     event(new WorkerStarting('database', 'default', new WorkerOptions));

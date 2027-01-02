@@ -134,7 +134,7 @@ it('stores the entries buffered before a fork once, and those of the child', fun
 
     // One `inherited` of the parent and one that a child recorded itself.
     expect($counters)->toEqual(['child' => 1, 'inherited' => 2]);
-})->skip(! extension_loaded('pcntl'), 'Requires pcntl');
+})->skip(! extension_loaded('pcntl') || ! function_exists('posix_kill'), 'Requires pcntl and posix');
 
 it('flushes after each scheduled task', function () {
     $this->travelTo(now()->setTime(12, 0));
