@@ -70,12 +70,12 @@ class Digest
 
         foreach ($rows as $row) {
             $alert = $row->alert;
-            $groups = $conditions[$row->condition]->digestRows !== null;
+            $groupable = $conditions[$row->condition]->digestRows !== null;
 
             if ($row->status === AlertStatus::Failing) {
                 $isMuted = $muted->has(Mutes::id($row->condition, $row->keyHash));
 
-                if ($groups && $alert['group'] !== null) {
+                if ($groupable && $alert['group'] !== null) {
                     $grouped[$row->condition] ??= [[], []];
                     $grouped[$row->condition][0][] = ['group' => $alert['group'], 'since' => $alert['since'], 'muted' => $isMuted];
                 } else {
@@ -90,7 +90,7 @@ class Digest
                 $together = $apart = [];
 
                 foreach ($alert['recovered'] as $recovery) {
-                    if ($groups && isset($recovery['group'])) {
+                    if ($groupable && isset($recovery['group'])) {
                         $together[] = $recovery;
                     } else {
                         $apart[] = $recovery;
