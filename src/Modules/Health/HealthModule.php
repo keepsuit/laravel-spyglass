@@ -3,9 +3,15 @@
 namespace Keepsuit\Spyglass\Modules\Health;
 
 use Carbon\CarbonInterface;
+use Closure;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Route;
 use Keepsuit\Spyglass\Alerts\Alert;
+use Keepsuit\Spyglass\Alerts\AlertRow;
 use Keepsuit\Spyglass\Alerts\Condition;
+use Keepsuit\Spyglass\Alerts\DigestNotification;
 use Keepsuit\Spyglass\Alerts\Severity;
 use Keepsuit\Spyglass\Http\Controllers\HealthController;
 use Keepsuit\Spyglass\Metrics\Family;
@@ -17,9 +23,15 @@ use Keepsuit\Spyglass\Support\Text;
  * Not on the overview: its checks can take seconds when a service is down, and the overview refreshes every minute.
  *
  * @internal
+ *
+ * @phpstan-import-type Recovery from AlertRow
+ * @phpstan-import-type DigestRow from DigestNotification
  */
 class HealthModule extends Module
 {
+    /** Of the advisories, highest first. */
+    protected const array SEVERITIES = ['critical', 'high', 'medium', 'low'];
+
     public static function name(): string
     {
         return 'health';
@@ -84,7 +96,7 @@ class HealthModule extends Module
     {
         return [
             new Condition('error', $this->checksInError(...), grace: 1),
-            ...(Advisories::enabled() ? [new Condition('advisories', $this->advisories(...), severity: Severity::Digest)] : []),
+            ...(Advisories::enabled() ? [new Condition('advisories', $this->advisories(...), severity: Severity::Digest, digestRows: $this->advisoryRows(...))] : []),
         ];
     }
 
@@ -107,10 +119,89 @@ class HealthModule extends Module
                     $advisory['severity'] === null ? null : "Severity: {$advisory['severity']}",
                 ]),
                 path: 'health',
+                group: Arr::only($advisory, ['package', 'installed_version', 'affected_versions', 'severity', 'last_seen_at']),
             );
         }
 
         return $results;
+    }
+
+    /**
+     * One digest row per package.
+     *
+     * @param  list<array{group: array<string, mixed>, since: ?string, muted: bool}>  $open
+     * @param  list<non-empty-list<Recovery>>  $resolved  of one advisory each
+     * @return array{list<DigestRow>, list<DigestRow>}
+     */
+    protected function advisoryRows(array $open, array $resolved): array
+    {
+        return [
+            $this->packageRows($open, 'group', function (string $package, Collection $advisories) {
+                $groups = $advisories->pluck('group');
+                $fixed = Advisories::fixedVersion($groups->all());
+                $new = $advisories->filter(fn (array $advisory) => $advisory['since'] !== null && Date::parse($advisory['since'], 'UTC')->gte(Date::now()->subDay()))->count();
+                $muted = $advisories->where('muted', true)->count();
+
+                return ["{$package} {$groups->sortByDesc('last_seen_at')->value('installed_version')}: ".self::countAdvisories($advisories->count()), [
+                    $fixed === null ? null : "fixed in {$fixed}",
+                    $new === 0 ? null : "{$new} new",
+                    match ($muted) {
+                        0 => null,
+                        $advisories->count() => 'muted',
+                        default => "{$muted} muted",
+                    },
+                ]];
+            }),
+            $this->packageRows($resolved, '0.group', function (string $package, Collection $advisories) {
+                $failures = $advisories->collapse()->whereNotNull('since')
+                    ->map(fn (array $recovery) => Date::parse($recovery['since'], 'UTC')->diffInSeconds(Date::parse($recovery['ok_since'], 'UTC')));
+
+                $longest = $failures->max();
+
+                return ["{$package}: ".self::countAdvisories($advisories->count()).' no longer '.($advisories->count() === 1 ? 'applies' : 'apply'), [
+                    $longest === null ? null : 'failed for '.($failures->count() > 1 ? 'up to ' : '').Text::interval($longest),
+                ]];
+            }),
+        ];
+    }
+
+    /**
+     * Most severe first, then by name.
+     *
+     * @template TAdvisory of array<mixed>
+     *
+     * @param  list<TAdvisory>  $advisories
+     * @param  string  $group  the path to the group of an advisory
+     * @param  Closure(string $package, Collection<int, TAdvisory> $advisories): array{string, list<?string>}  $describe  the title and the details after the severity
+     * @return list<DigestRow>
+     */
+    protected function packageRows(array $advisories, string $group, Closure $describe): array
+    {
+        return array_values((new Collection($advisories))
+            ->groupBy("{$group}.package")
+            ->map(function (Collection $advisories, string $package) use ($group, $describe) {
+                $rank = (int) $advisories->min(function (array $advisory) use ($group) {
+                    $rank = array_search(data_get($advisory, "{$group}.severity"), self::SEVERITIES, true);
+
+                    return $rank === false ? count(self::SEVERITIES) : $rank;
+                });
+                [$title, $details] = $describe($package, $advisories);
+
+                return [
+                    'rank' => $rank,
+                    'package' => $package,
+                    'title' => $title,
+                    'note' => implode(' · ', array_filter([self::SEVERITIES[$rank] ?? 'unknown severity', ...$details])),
+                ];
+            })
+            ->sortBy([['rank', 'asc'], ['package', 'asc']])
+            ->map(fn (array $row) => ['title' => $row['title'], 'note' => $row['note'], 'path' => 'health'])
+            ->all());
+    }
+
+    protected static function countAdvisories(int $count): string
+    {
+        return $count.($count === 1 ? ' security advisory' : ' security advisories');
     }
 
     /**

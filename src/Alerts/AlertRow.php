@@ -10,9 +10,9 @@ use stdClass;
  *
  * @internal
  *
- * @phpstan-type Recovery array{resolved: string, path: ?string, since: ?string, ok_since: string, closed_at: string, unsent: bool}
+ * @phpstan-type Recovery array{resolved: string, path: ?string, since: ?string, ok_since: string, closed_at: string, unsent: bool, group?: ?array<string, mixed>}
  * @phpstan-type Closing array{resolved: string, path: ?string, since: ?string, ok_since: string, closed_at: string, messages: array<string, list<string>>}
- * @phpstan-type StoredAlert array{subject: string, resolved: string, message: ?string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity: string, since: ?string, ok_since: ?string, recovered: list<Recovery>, messages: array<string, list<string>>, closing: list<Closing>, unknown?: true}
+ * @phpstan-type StoredAlert array{subject: string, resolved: string, message: ?string, lines: list<string>, path: ?string, prompt: ?string, episode: ?string, active_at: ?string, severity: string, since: ?string, ok_since: ?string, recovered: list<Recovery>, messages: array<string, list<string>>, closing: list<Closing>, group: ?array<string, mixed>, unknown?: true}
  */
 final readonly class AlertRow
 {
@@ -38,7 +38,7 @@ final readonly class AlertRow
 
         /** @var StoredAlert $alert */
         $alert = [
-            ...['subject' => $fallback, 'resolved' => $fallback, 'message' => null, 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null],
+            ...['subject' => $fallback, 'resolved' => $fallback, 'message' => null, 'lines' => [], 'path' => null, 'prompt' => null, 'episode' => null, 'active_at' => null, 'group' => null],
             ...['severity' => Severity::Immediate->value, 'since' => null, 'ok_since' => null, 'recovered' => [], 'messages' => [], 'closing' => []],
             ...$alert,
         ];

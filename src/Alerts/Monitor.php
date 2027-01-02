@@ -528,6 +528,7 @@ class Monitor
                 'ok_since' => $alert['ok_since'] ?? $now,
                 'closed_at' => $now,
                 'unsent' => $alert['severity'] === Severity::Immediate->value && $row->notified === [],
+                'group' => $alert['group'],
             ]];
         }
 
@@ -831,6 +832,7 @@ class Monitor
             'recovered' => [],
             'messages' => [],
             'closing' => [],
+            'group' => $alert->group,
         ];
     }
 

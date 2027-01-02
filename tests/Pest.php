@@ -5,7 +5,10 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Foundation\Application;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Keepsuit\Spyglass\Alerts\DigestNotification;
 use Keepsuit\Spyglass\Modules\Queue\QueueModule;
 use Keepsuit\Spyglass\Support\Buckets;
 use Keepsuit\Spyglass\Support\Sources;
@@ -222,4 +225,37 @@ function queueAggregates(?array $columns = null): array
     }
 
     return array_values(array_map(fn (array $row) => $columns === null ? $row : array_combine($columns, array_map(fn (string $column) => $row[$column], $columns)), $rows));
+}
+
+/**
+ * @param  list<array{title: string, note: ?string, path: ?string}>  $rows
+ * @return list<string>
+ */
+function digestLines(array $rows): array
+{
+    return array_map(fn (array $row) => $row['title'].($row['note'] === null ? '' : " ({$row['note']})"), $rows);
+}
+
+function sentDigest(): ?DigestNotification
+{
+    foreach (Notification::sentNotifications()[AnonymousNotifiable::class] ?? [] as $notifications) {
+        foreach ($notifications[DigestNotification::class] ?? [] as $sent) {
+            return $sent['notification'];
+        }
+    }
+
+    return null;
+}
+
+function monitor(): void
+{
+    test()->artisan('spyglass:monitor')->assertSuccessful();
+}
+
+function monitorEveryMinute(int $runs): void
+{
+    foreach (range(1, $runs) as $run) {
+        monitor();
+        test()->travel(1)->minutes();
+    }
 }

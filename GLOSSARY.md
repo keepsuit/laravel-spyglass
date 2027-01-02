@@ -265,7 +265,7 @@ The minutes after a notification during which an **Alert condition** counting ev
 _Avoid_: Throttle, snooze, rate limit
 
 **Digest**:
-The daily mail of what the **Alerts** did: the open ones, the events of the last 24 hours with counts, the ones resolved since the last digest, with how long each failed, and the number of **Muted** keys. Sent only when there is something to report.
+The daily mail of what the **Alerts** did: the open ones, the events of the last 24 hours with counts, the ones resolved since the last digest, with how long each failed, and the number of **Muted** keys. Sent only when there is something to report. The **Advisories** of one package share a line, in the open and in the resolved ones; each keeps its own **Alert**.
 _Avoid_: Summary, report, newsletter
 
 **Muted**:

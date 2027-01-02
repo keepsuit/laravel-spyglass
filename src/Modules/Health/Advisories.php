@@ -4,6 +4,7 @@ namespace Keepsuit\Spyglass\Modules\Health;
 
 use Composer\InstalledVersions;
 use Composer\Semver\Semver;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -219,6 +220,42 @@ class Advisories
                 'last_seen_at' => (string) data_get($row, 'last_seen_at'),
             ];
         }, $rows));
+    }
+
+    /**
+     * The first version none of the advisories affects, reached from the installed one through the exclusive upper bounds
+     * of their ranges: Packagist splits them by minor version, so a single bound is often still affected. Null when a
+     * range has no such bound, or the advisories were refreshed against different installed versions.
+     *
+     * @param  array<array{installed_version: string, affected_versions: string}>  $advisories  of one package
+     */
+    public static function fixedVersion(array $advisories): ?string
+    {
+        $installed = array_unique(array_column($advisories, 'installed_version'));
+
+        if (count($installed) !== 1) {
+            return null;
+        }
+
+        $ranges = array_merge(...array_map(
+            fn (array $advisory) => preg_split('/\s*\|\|?\s*/', trim($advisory['affected_versions'])) ?: [],
+            array_values($advisories),
+        ));
+        $version = $installed[0];
+
+        try {
+            while (($range = Arr::first($ranges, fn (string $range) => Semver::satisfies($version, $range))) !== null) {
+                if (preg_match('/<(?![=>])\s*([^\s,]+)/', $range, $bound) !== 1) {
+                    return null;
+                }
+
+                $version = $bound[1];
+            }
+        } catch (UnexpectedValueException) {
+            return null;
+        }
+
+        return $version === $installed[0] ? null : $version;
     }
 
     protected static function string(mixed $value): ?string

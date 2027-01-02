@@ -65,20 +65,56 @@ class Digest
         $resolved = [];
         /** @var array<int, list<string>> $reported closed_at of the recoveries, by row */
         $reported = [];
+        /** @var array<string, array{list<array{group: array<string, mixed>, since: ?string, muted: bool}>, list<non-empty-list<Recovery>>}> $grouped open and resolved, by condition */
+        $grouped = [];
 
         foreach ($rows as $row) {
             $alert = $row->alert;
+            $groups = $conditions[$row->condition]->digestRows !== null;
 
             if ($row->status === AlertStatus::Failing) {
-                $open[] = self::row($alert['subject'], $alert['path'], array_filter([
-                    $alert['since'] === null ? null : 'since '.self::time($alert['since']),
-                    $muted->has(Mutes::id($row->condition, $row->keyHash)) ? 'muted' : null,
-                ]));
+                $isMuted = $muted->has(Mutes::id($row->condition, $row->keyHash));
+
+                if ($groups && $alert['group'] !== null) {
+                    $grouped[$row->condition] ??= [[], []];
+                    $grouped[$row->condition][0][] = ['group' => $alert['group'], 'since' => $alert['since'], 'muted' => $isMuted];
+                } else {
+                    $open[] = self::row($alert['subject'], $alert['path'], array_filter([
+                        $alert['since'] === null ? null : 'since '.self::time($alert['since']),
+                        $isMuted ? 'muted' : null,
+                    ]));
+                }
             }
 
             if ($alert['recovered'] !== []) {
-                $resolved[] = self::resolved($alert['recovered']);
+                $together = $apart = [];
+
+                foreach ($alert['recovered'] as $recovery) {
+                    if ($groups && isset($recovery['group'])) {
+                        $together[] = $recovery;
+                    } else {
+                        $apart[] = $recovery;
+                    }
+                }
+
+                if ($together !== []) {
+                    $grouped[$row->condition] ??= [[], []];
+                    $grouped[$row->condition][1][] = $together;
+                }
+
+                if ($apart !== []) {
+                    $resolved[] = self::resolved($apart);
+                }
+
                 $reported[$row->id] = array_column($alert['recovered'], 'closed_at');
+            }
+        }
+
+        foreach ($conditions as $id => $condition) {
+            if ($condition->digestRows !== null && isset($grouped[$id])) {
+                [$openRows, $resolvedRows] = ($condition->digestRows)(...$grouped[$id]);
+                array_push($open, ...$openRows);
+                array_push($resolved, ...$resolvedRows);
             }
         }
 
