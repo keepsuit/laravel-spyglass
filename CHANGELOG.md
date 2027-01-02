@@ -52,6 +52,10 @@ A custom module that declares an alert condition replaces `confirm: true` with `
 - The `state` of an alert notification's `toArray()` is `failing` or `reminder`: `resolved` is no longer sent.
 - The scheduled `spyglass:monitor` no longer boots the application on its own: it runs in the process of `schedule:run`, which evaluates the alerts after the other due tasks and starts a second process only when there is something to send or the evaluation takes more than 10 seconds. On the Schedule page it becomes a new task, whose duration covers only the heartbeat; the previous one shows as Removed until its retention ends. The command run by hand is unchanged (#98).
 
+### Fixed
+
+- The database check of the Health module reads the `url` of a connection, such as the one from `DB_URL`, or a connection configured as a URL string. It ignored the first, checking the `host` and `database` options instead, and failed on the second.
+
 ## [v1.0.0](https://github.com/keepsuit/laravel-spyglass/compare/v0.6.0...v1.0.0) - 2026-12-17
 
 ### Upgrade

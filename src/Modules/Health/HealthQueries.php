@@ -4,6 +4,7 @@ namespace Keepsuit\Spyglass\Modules\Health;
 
 use Composer\InstalledVersions;
 use Generator;
+use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -222,6 +223,8 @@ class HealthQueries
     protected function database(string $name): Result
     {
         $config = config("database.connections.{$name}") ?? throw new InvalidArgumentException("Database connection [{$name}] is not configured.");
+        // `connectUsing()` does not read the `url` of a connection, unlike `DB::connection()`.
+        $config = (new ConfigurationUrlParser)->parseConfiguration($config);
 
         try {
             $start = hrtime(true);
