@@ -129,6 +129,13 @@ it('flushes entries recorded after the terminating flush when the process ends',
     expect(runToProcessEnd('terminating')->table('spyglass_test_entries')->pluck('name')->all())->toBe(['late']);
 });
 
+it('stores the entries buffered before a fork once, and those of the child', function () {
+    $counters = runToProcessEnd('fork')->table('spyglass_test_counters')->orderBy('name')->pluck('count', 'name')->all();
+
+    // One `inherited` of the parent and one that a child recorded itself.
+    expect($counters)->toEqual(['child' => 1, 'inherited' => 2]);
+})->skip(! extension_loaded('pcntl') || ! function_exists('posix_kill'), 'Requires pcntl and posix');
+
 it('flushes after each scheduled task', function () {
     $this->travelTo(now()->setTime(12, 0));
 

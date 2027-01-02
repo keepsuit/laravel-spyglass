@@ -133,6 +133,16 @@ it('checks once two connections to the same server', function () {
     expect(array_keys(healthChecksOf('database')))->toBe(['database:'.config('database.default')]);
 });
 
+it('checks once a connection configured as a bare string and its copy', function () {
+    config([
+        'database.connections.original' => 'sqlite:///:memory:',
+        'database.connections.copy' => ['url' => 'sqlite:///:memory:', 'options' => [PDO::ATTR_TIMEOUT => 2]],
+        moduleKey('health').'.connections' => ['copy', 'original'],
+    ]);
+
+    expect(array_keys(healthChecksOf('database')))->toBe(['database:copy']);
+});
+
 it('reports a storage connection that is not configured as a failed check', function () {
     config([moduleKey('health').'.packages' => null]);
     app()->instance(Spyglass::class, new Spyglass(connection: 'missing', cacheStore: 'array'));
