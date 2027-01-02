@@ -35,6 +35,14 @@ final readonly class Alert
         public ?DateTimeInterface $activeAt = null,
         public ?Severity $severity = null,
         public ?string $message = null,
+        /**
+         * What the `$digestRows` of the condition build its rows from.
+         *
+         * @internal
+         *
+         * @var ?array<string, mixed>
+         */
+        public ?array $group = null,
     ) {}
 
     /**

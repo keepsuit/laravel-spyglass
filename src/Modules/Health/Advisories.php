@@ -221,6 +221,50 @@ class Advisories
         }, $rows));
     }
 
+    /**
+     * The first version none of the advisories affects, reached from the installed one through the exclusive upper bounds
+     * of their ranges: Packagist splits them by minor version, so a single bound is often still affected. Every range
+     * containing a version counts, else one without such a bound could be jumped over. Null when one of them has none, or
+     * the advisories were refreshed against different installed versions.
+     *
+     * @param  array<array{installed_version: string, affected_versions: string}>  $advisories  of one package
+     */
+    public static function fixedVersion(array $advisories): ?string
+    {
+        $installed = array_unique(array_column($advisories, 'installed_version'));
+
+        if (count($installed) !== 1) {
+            return null;
+        }
+
+        $ranges = array_merge(...array_map(
+            fn (array $advisory) => preg_split('/\s*\|\|?\s*/', trim($advisory['affected_versions'])) ?: [],
+            array_values($advisories),
+        ));
+        $version = $installed[0];
+
+        try {
+            while (($matching = array_filter($ranges, fn (string $range) => Semver::satisfies($version, $range))) !== []) {
+                $bounds = [];
+
+                foreach ($matching as $range) {
+                    // Without the stability flag, such as `@dev`, which is not part of the version.
+                    if (! preg_match_all('/<(?![=>])\s*([^\s,@]+)/', $range, $found)) {
+                        return null;
+                    }
+
+                    $bounds[] = Semver::sort($found[1])[0];
+                }
+
+                $version = Semver::rsort($bounds)[0];
+            }
+        } catch (UnexpectedValueException) {
+            return null;
+        }
+
+        return $version === $installed[0] ? null : $version;
+    }
+
     protected static function string(mixed $value): ?string
     {
         return is_string($value) ? $value : null;

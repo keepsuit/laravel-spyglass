@@ -13,6 +13,9 @@ use InvalidArgumentException;
  * state.
  *
  * @experimental
+ *
+ * @phpstan-import-type Recovery from AlertRow
+ * @phpstan-import-type DigestRow from DigestNotification
  */
 final readonly class Condition
 {
@@ -35,6 +38,14 @@ final readonly class Condition
         public bool $recovery = true,
         public ?Closure $counts = null,
         ?int $cooldown = null,
+        /**
+         * In place of one digest row per alert with a `$group`, after every other row.
+         *
+         * @internal
+         *
+         * @var (Closure(list<array{group: array<string, mixed>, since: ?string, muted: bool}> $open, list<non-empty-list<Recovery>> $resolved): array{list<DigestRow>, list<DigestRow>})|null
+         */
+        public ?Closure $digestRows = null,
     ) {
         $this->cooldown = $recovery ? null : $cooldown;
 
@@ -62,6 +73,7 @@ final readonly class Condition
             $this->recovery,
             $this->counts,
             is_numeric($cooldown) ? max(0, (int) $cooldown) : $this->cooldown,
+            $this->digestRows,
         );
     }
 }

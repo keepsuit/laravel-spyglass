@@ -81,26 +81,6 @@ function sentAlerts(string $channel = 'mail'): array
 }
 
 /**
- * @param  list<array{title: string, note: ?string, path: ?string}>  $rows
- * @return list<string>
- */
-function digestLines(array $rows): array
-{
-    return array_map(fn (array $row) => $row['title'].($row['note'] === null ? '' : " ({$row['note']})"), $rows);
-}
-
-function sentDigest(): ?DigestNotification
-{
-    foreach (Notification::sentNotifications()[AnonymousNotifiable::class] ?? [] as $notifications) {
-        foreach ($notifications[DigestNotification::class] ?? [] as $sent) {
-            return $sent['notification'];
-        }
-    }
-
-    return null;
-}
-
-/**
  * @return list<AlertNotification>
  */
 function sentNotifications(): array
@@ -118,19 +98,6 @@ function failAlertDeletes(): void
             throw new RuntimeException('Lock timeout');
         }
     });
-}
-
-function monitor(): void
-{
-    test()->artisan('spyglass:monitor')->assertSuccessful();
-}
-
-function monitorEveryMinute(int $runs): void
-{
-    foreach (range(1, $runs) as $run) {
-        monitor();
-        test()->travel(1)->minutes();
-    }
 }
 
 function alertRow(string $condition): ?stdClass
